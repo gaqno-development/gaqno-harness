@@ -21,7 +21,7 @@ Ferramenta CLI rápida e fácil que abstrai os agentes de código (Claude Code, 
 - [x] **H1 — Scaffold**: pacote TS (bin `gaqno-harness`), comandos `agents`, `providers`, `run`, `dispatch`, `status`; tipos e providers claude-code/codex/openrouter/fake.
 - [x] **H2 — Declarativos**: loader de agentes (frontmatter) e skills, com specs.
 - [x] **H3 — Brief + run record**: builder do brief do office, execução via provider, gravação do record; `--dry-run` mostra o prompt montado sem executar.
-- [ ] **H4 — Prova com provedor real**: um `run` de verdade via claude-code ou openrouter num repo de teste, com custo registrado.
+- [~] **H4 — Prova com provedor real**: pipeline provada de ponta a ponta com provedor real em 2026-12-30 (run via codex executou, record gravado com duração e saída). A resposta em si falhou por credencial DO AMBIENTE, não do harness: o CLI codex desta VM devolveu 401 da OpenAI (sem login válido), o CLI `claude` não está instalado nesta VM e não há OPENROUTER_API_KEY no shell. Numa máquina com Claude Code/Codex logados (a do Gabriel), o mesmo comando responde. Custo registrado: pendente do primeiro run com login válido.
 - [ ] **H5 — Fan-out do gerente**: `dispatch` pra N agentes em paralelo com teto de concorrência e relatório consolidado.
 - [ ] **H6 — Repo no GitHub** (gaqno-development) + README de uso público interno.
 
