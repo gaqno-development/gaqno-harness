@@ -45,6 +45,19 @@ node dist/cli.js improve dev "tarefa" --k 2   # loop de melhoria do prompt (Harn
 
 O board abre com tela de loading (logo ASCII + spinner), mostra CPU/RAM da máquina no cabeçalho e o consumo por épico (tempo de parede, CPU e pico de RAM dos processos dos provedores, medidos via /proc no Linux, mais o custo). Durante `run`/`dispatch`, um spinner roda no stderr enquanto o provedor trabalha.
 
+## Pipeline v2 (`work`)
+
+O Harness v2 (blueprint em `docs/HARNESS-V2.md`) roda o item ponta a ponta com controle de estado e aprovação humana:
+
+```bash
+node dist/cli.js work MTPLK-123 "Título do item" --verify "npm test" --max-attempts 3 --budget 200000
+node dist/cli.js runs              # runs v2 e seus estados
+node dist/cli.js approve <runId>   # retoma um run parado no Approval Gate
+node dist/cli.js reject <runId>
+```
+
+Fluxo: **Context Loader** (o item do Jira vira contexto) → **Planner** (tarefas + critérios de aceite em JSON) → **Runner** (provedor executa) → **Verifier** (comandos reais de teste/lint; falhou, a saída realimenta a próxima tentativa até o teto) → **Approval Gate** (resumo com passos, verificações, tokens e custo; `[a]` aprova, `[e]` edita a mensagem do commit, `[r]` rejeita; sem terminal, o run estaciona em `waiting_approval` com snapshot) → **Committer idempotente** (git commit + comentário da entrega no Jira, com chave `runId:stepId` no trace pra nunca repetir). Cada transição grava evento no Trace Store (`.harness/traces/<runId>.jsonl`) e o snapshot em `.harness/v2-runs/` permite resume e replay. Circuit breakers: `maxAttempts`, `budgetTokens` e o timeout do provedor.
+
 ## Improve (método Harness², Google Research)
 
 `improve` roda o loop Propose–Probe–Compose do [Harness²](https://github.com/google-research/harness2) (Apache-2.0) sobre os agentes declarativos: um improver propõe K variantes do prompt do agente, a mesma tarefa roda na base e em cada variante, um juiz escolhe a vencedora contra os critérios do brief, a lição é registrada em `harness/lessons.md` e o prompt vencedor substitui o do agente (o original fica em backup `.bak-<data>` ao lado). Os pesos do modelo nunca mudam: quem evolui é o harness.

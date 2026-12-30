@@ -78,15 +78,17 @@ export const claudeCodeProvider: Provider = {
     const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("claude", args, input.cwd, input.timeoutMs);
     let text = stdout.trim();
     let costUsd: number | undefined;
+    let tokensUsed: number | undefined;
     try {
-      const parsed = JSON.parse(stdout) as { result?: string; total_cost_usd?: number };
+      const parsed = JSON.parse(stdout) as { result?: string; total_cost_usd?: number; usage?: { input_tokens?: number; output_tokens?: number } };
       if (parsed.result) text = parsed.result;
       if (typeof parsed.total_cost_usd === "number") costUsd = parsed.total_cost_usd;
+      if (parsed.usage) tokensUsed = (parsed.usage.input_tokens ?? 0) + (parsed.usage.output_tokens ?? 0);
     } catch {
       // saída não-JSON: usa o stdout cru
     }
     if (code !== 0 && stderr) text = `${text}\n[stderr] ${stderr.trim()}`.trim();
-    return { text, exitCode: code, durationMs: Date.now() - started, costUsd, cpuMs, peakMemMb };
+    return { text, exitCode: code, durationMs: Date.now() - started, costUsd, tokensUsed, cpuMs, peakMemMb };
   },
 };
 
@@ -130,13 +132,14 @@ export const openRouterProvider: Provider = {
     }
     const data = (await res.json()) as {
       choices?: { message?: { content?: string } }[];
-      usage?: { cost?: number };
+      usage?: { cost?: number; prompt_tokens?: number; completion_tokens?: number };
     };
     return {
       text: data.choices?.[0]?.message?.content ?? "",
       exitCode: 0,
       durationMs: Date.now() - started,
       costUsd: data.usage?.cost,
+      tokensUsed: data.usage ? (data.usage.prompt_tokens ?? 0) + (data.usage.completion_tokens ?? 0) : undefined,
     };
   },
 };

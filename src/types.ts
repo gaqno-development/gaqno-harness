@@ -12,6 +12,8 @@ export interface ProviderRunResult {
   exitCode: number;
   durationMs: number;
   costUsd?: number;
+  /** Tokens consumidos (input+output) quando o provedor reporta; alimenta o circuit breaker de orçamento do v2. */
+  tokensUsed?: number;
   /** CPU do processo filho (ms de usuário+sistema, via /proc no Linux). Ausente em provedor via API. */
   cpuMs?: number;
   /** Pico de memória residente do processo filho em MB (VmHWM do /proc). Ausente em provedor via API. */

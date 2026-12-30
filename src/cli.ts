@@ -41,6 +41,10 @@ function usage(): string {
     `  tracker epic <KEY>           mostra o épico e as issues filhas no Jira`,
     `  connect                      wizard de conexão: valida e salva OpenRouter e Jira`,
     `  improve <agente> "<tarefa>"  loop do Harness² (Google): propõe variantes do prompt, sonda, compõe e adota a vencedora (--k variantes)`,
+    `  work <KEY|título>            pipeline v2: contexto → plano → execução → verificação → aprovação → commit (--agent, --verify, --max-attempts, --budget)`,
+    `  runs                         runs v2 e seus estados (queued…done|failed)`,
+    `  approve <runId>              aprova um run parado no Approval Gate e commita`,
+    `  reject <runId>               rejeita um run parado no Approval Gate`,
     ``,
     `Opções: --dry-run (só mostra o prompt montado), --provider <id> (sobrepõe o do agente), --model <id>, --epic <KEY> (liga o run a um épico)`,
     `Ambiente: HARNESS_DIR (default ./harness), OPENROUTER_API_KEY (provedor openrouter)`,
@@ -103,7 +107,9 @@ async function main() {
     return i >= 0 ? rest[i + 1] : undefined;
   };
   const positional = rest.filter(
-    (a, i) => !a.startsWith("--") && !["--provider", "--model", "--epic", "--k"].includes(rest[i - 1]),
+    (a, i) =>
+      !a.startsWith("--") &&
+      !["--provider", "--model", "--epic", "--k", "--agent", "--verify", "--max-attempts", "--budget", "--message"].includes(rest[i - 1]),
   );
 
   // Sem comando: a porta de entrada é o wizard — pendências na tela e
@@ -203,6 +209,132 @@ async function main() {
         `improve concluído · variantes sondadas: ${result.variants} · escolha: ${result.choice === "base" ? "base (prompt atual venceu)" : `variante ${result.choice}`} · adotada no arquivo: ${result.adopted ? "sim (backup criado)" : "não"}`,
       );
       if (result.lesson) console.log(`lição registrada: ${result.lesson}`);
+      break;
+    }
+    case "work": {
+      const { TraceStore } = await import("./trace.js");
+      const { runWork, defaultVerifyRunner } = await import("./loop.js");
+      const { defaultCommit, JIRA_KEY } = await import("./commit.js");
+      const { createInterface } = await import("node:readline");
+      const store = new TraceStore(join(RUNS_DIR, "..", "v2-runs"), join(RUNS_DIR, "..", "traces"));
+      const first = positional[0] ?? "";
+      const restText = positional.slice(1).join(" ");
+      const isKey = JIRA_KEY.test(first);
+      const itemKey = isKey ? first : "LOCAL";
+      const title = isKey ? restText || first : [first, restText].filter(Boolean).join(" ");
+      if (!title) throw new Error(`Uso: gaqno-harness work <KEY|título> [--agent dev] [--verify "npm test"]`);
+
+      // Context Loader: item do board vira contexto do Planner.
+      let context = "";
+      const tracker = new JiraRestTracker(jiraConfigFromEnv());
+      if (isKey && tracker.configured().ok) {
+        const issue = await tracker.getIssue(itemKey);
+        const children = await tracker.listEpicChildren(itemKey).catch(() => []);
+        context = `${issue.key} · ${issue.status} · ${issue.summary}\nFilhas: ${children.map((c) => `${c.key} [${c.status}]`).join(", ") || "nenhuma"}`;
+        console.error(`[harness] contexto do board: ${issue.key} · ${issue.summary}`);
+      }
+
+      const agentName = optValue("--agent") ?? "dev";
+      const agent = await loadAgent(join(HARNESS_DIR, "agents"), agentName);
+      const skillTexts: string[] = [];
+      for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
+      const provider = getProvider(optValue("--provider") ?? agent.provider);
+      const availability = await provider.available();
+      if (!availability.ok) throw new Error(`Provider ${provider.id} indisponível: ${availability.detail}`);
+
+      const verifyCommands = rest.filter((a, i) => rest[i - 1] === "--verify");
+      const effectiveVerify = verifyCommands.length
+        ? verifyCommands
+        : (await import("node:fs")).existsSync(join(process.cwd(), "package.json"))
+          ? ["npm test"]
+          : [];
+
+      class DeferApproval extends Error {}
+      const approve = async (run: import("./contract.js").HarnessRun) => {
+        console.log(`\n── Approval Gate · ${run.itemKey} — ${run.title}`);
+        for (const s of run.steps) console.log(`  ${s.status === "ok" ? "✓" : "✗"} ${s.id} · ${String((s.input as { title?: string })?.title ?? "")}`);
+        for (const v of run.verifyResults ?? []) console.log(`  verificação: ${v.command} → exit ${v.code}`);
+        console.log(`  tokens: ${run.usedTokens}${run.budgetTokens ? `/${run.budgetTokens}` : ""} · custo US$ ${run.usedCostUsd.toFixed(4)} · tentativas: ${run.attempt}/${run.maxAttempts}`);
+        if (!process.stdout.isTTY) {
+          console.log(`  Sem terminal interativo: o run fica em waiting_approval. Depois: gaqno-harness approve ${run.runId} (ou reject)`);
+          throw new DeferApproval();
+        }
+        const answer = await new Promise<string>((resolve) => {
+          const rl = createInterface({ input: process.stdin, output: process.stdout });
+          rl.question("[a] aprovar · [e] editar a mensagem do commit · [r] rejeitar: ", (a) => {
+            rl.close();
+            resolve(a.trim().toLowerCase());
+          });
+        });
+        if (answer === "r") return { decision: "reject" as const };
+        if (answer === "e") {
+          const message = await new Promise<string>((resolve) => {
+            const rl = createInterface({ input: process.stdin, output: process.stdout });
+            rl.question("Mensagem do commit: ", (a) => {
+              rl.close();
+              resolve(a.trim());
+            });
+          });
+          return { decision: "approve" as const, commitMessage: message || undefined };
+        }
+        return { decision: "approve" as const };
+      };
+
+      try {
+        const run = await runWork(
+          { itemKey, title, maxAttempts: Number(optValue("--max-attempts") ?? 3), budgetTokens: Number(optValue("--budget") ?? 0) },
+          {
+            planner: provider,
+            executor: provider,
+            agentPrompt: agent.prompt,
+            skills: skillTexts,
+            store,
+            cwd: process.cwd(),
+            verifyCommands: effectiveVerify,
+            runVerify: defaultVerifyRunner,
+            approve,
+            commit: (r, s) => defaultCommit(r, s, { cwd: process.cwd(), tracker: tracker.configured().ok ? tracker : null }),
+            context,
+          },
+        );
+        console.log(`\n[harness] run ${run.runId} → ${run.state}${run.diff ? ` · ${run.diff}` : ""} · tokens ${run.usedTokens} · US$ ${run.usedCostUsd.toFixed(4)}`);
+        if (run.state === "failed") process.exitCode = 1;
+      } catch (err) {
+        if (err instanceof DeferApproval) {
+          console.log("[harness] run salvo em waiting_approval (snapshot em .harness/v2-runs/).");
+        } else {
+          throw err;
+        }
+      }
+      break;
+    }
+    case "runs": {
+      const { TraceStore } = await import("./trace.js");
+      const store = new TraceStore(join(RUNS_DIR, "..", "v2-runs"), join(RUNS_DIR, "..", "traces"));
+      const runs = await store.list();
+      if (!runs.length) console.log("Nenhum run v2 ainda. Rode: gaqno-harness work <KEY|título>");
+      for (const r of runs.slice(0, 15)) {
+        const dot = r.state === "done" ? statusDot("ok") : r.state === "failed" ? statusDot("fail") : statusDot("running");
+        console.log(`${dot} ${bold(padEndVisible(r.state, 17))} ${muted(r.runId)} · ${r.itemKey} · ${r.title.slice(0, 48)} ${muted(`· tokens ${r.usedTokens} · US$ ${r.usedCostUsd.toFixed(4)}`)}`);
+      }
+      break;
+    }
+    case "approve":
+    case "reject": {
+      const { TraceStore } = await import("./trace.js");
+      const { resumeApproval } = await import("./loop.js");
+      const { defaultCommit } = await import("./commit.js");
+      const runId = positional[0];
+      if (!runId) throw new Error(`Uso: gaqno-harness ${cmd} <runId>`);
+      const store = new TraceStore(join(RUNS_DIR, "..", "v2-runs"), join(RUNS_DIR, "..", "traces"));
+      const tracker = new JiraRestTracker(jiraConfigFromEnv());
+      const run = await resumeApproval(
+        runId,
+        { decision: cmd === "approve" ? "approve" : "reject", commitMessage: optValue("--message") },
+        { store, commit: (r, s) => defaultCommit(r, s, { cwd: process.cwd(), tracker: tracker.configured().ok ? tracker : null }) },
+      );
+      if (!run) throw new Error(`Run ${runId} não está em waiting_approval (ou não existe).`);
+      console.log(`[harness] run ${run.runId} → ${run.state}${run.diff ? ` · ${run.diff}` : ""}`);
       break;
     }
     case "connect": {
