@@ -2,7 +2,17 @@
 
 O fluxo do office em CLI: uma abstração sobre Claude Code, Codex e OpenRouter com agentes e skills declarativos. Despacho no formato da operação (resultado, critérios de aceite, evidência, parada), provedor trocável por uma linha, custo registrado por run.
 
-## Uso
+## Rodar de qualquer máquina (npx)
+
+```bash
+npx github:gaqno-development/gaqno-harness agents
+npx github:gaqno-development/gaqno-harness board
+npx github:gaqno-development/gaqno-harness dispatch dev "sua tarefa" --epic GAQ-123
+```
+
+Sem projeto local, os agentes e skills de exemplo que vêm no pacote respondem. Com um `harness/` no diretório atual (ou `HARNESS_DIR` apontado), ele usa os seus declarativos.
+
+## Uso (clone)
 
 ```bash
 npm install
