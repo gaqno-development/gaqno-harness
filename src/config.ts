@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
  */
 export interface HarnessConfig {
   openrouterApiKey?: string;
+  ollama?: { host: string; model: string };
   jira?: { baseUrl: string; email: string; apiToken: string };
 }
 
@@ -33,6 +34,10 @@ export async function saveConfig(partial: HarnessConfig, path: string = CONFIG_P
 export async function applyConfigToEnv(path: string = CONFIG_PATH): Promise<void> {
   const cfg = await loadConfig(path);
   if (cfg.openrouterApiKey && !process.env.OPENROUTER_API_KEY) process.env.OPENROUTER_API_KEY = cfg.openrouterApiKey;
+  if (cfg.ollama) {
+    if (!process.env.OLLAMA_HOST) process.env.OLLAMA_HOST = cfg.ollama.host;
+    if (!process.env.OLLAMA_MODEL) process.env.OLLAMA_MODEL = cfg.ollama.model;
+  }
   if (cfg.jira) {
     if (!process.env.JIRA_BASE_URL) process.env.JIRA_BASE_URL = cfg.jira.baseUrl;
     if (!process.env.JIRA_EMAIL) process.env.JIRA_EMAIL = cfg.jira.email;

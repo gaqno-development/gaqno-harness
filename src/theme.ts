@@ -49,6 +49,26 @@ export function visibleWidth(text: string): number {
   return [...text.replace(ANSI, "")].length;
 }
 
+/** Corta o texto na largura visível dada, preservando os códigos ANSI já abertos e fechando a cor no fim. */
+export function truncateVisible(text: string, width: number): string {
+  if (visibleWidth(text) <= width) return text;
+  let out = "";
+  let count = 0;
+  let i = 0;
+  while (i < text.length && count < width) {
+    const ansi = /^\x1b\[[0-9;]*m/.exec(text.slice(i));
+    if (ansi) {
+      out += ansi[0];
+      i += ansi[0].length;
+      continue;
+    }
+    out += text[i];
+    i++;
+    count++;
+  }
+  return out + "\x1b[0m";
+}
+
 /** Alinha à esquerda pela largura VISÍVEL (ignora os códigos ANSI). */
 export function padEndVisible(text: string, width: number): string {
   return text + " ".repeat(Math.max(0, width - visibleWidth(text)));

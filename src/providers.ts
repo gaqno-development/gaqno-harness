@@ -152,10 +152,48 @@ export const fakeProvider: Provider = {
   },
 };
 
+/**
+ * Ollama: IA local, sem chave e sem custo. Fala com o servidor em
+ * OLLAMA_HOST (default http://localhost:11434); o modelo vem do
+ * frontmatter do agente ou de OLLAMA_MODEL.
+ */
+export const ollamaProvider: Provider = {
+  id: "ollama",
+  async available() {
+    const host = process.env.OLLAMA_HOST ?? "http://localhost:11434";
+    try {
+      const res = await fetch(`${host}/api/tags`, { signal: AbortSignal.timeout(3_000) });
+      if (!res.ok) return { ok: false, detail: `Ollama respondeu ${res.status} em ${host}` };
+      const data = (await res.json()) as { models?: { name: string }[] };
+      const names = (data.models ?? []).map((m) => m.name);
+      return { ok: true, detail: `Ollama em ${host} · ${names.length} modelo(s)${names.length ? `: ${names.slice(0, 3).join(", ")}` : " — baixe um com: ollama pull llama3.1"}` };
+    } catch {
+      return { ok: false, detail: `Ollama fora do ar em ${host} — instale em ollama.com e rode: ollama serve` };
+    }
+  },
+  async run(input: ProviderRunInput): Promise<ProviderRunResult> {
+    const host = process.env.OLLAMA_HOST ?? "http://localhost:11434";
+    const model = input.model ?? process.env.OLLAMA_MODEL ?? "llama3.1";
+    const started = Date.now();
+    const res = await fetch(`${host}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model, messages: [{ role: "user", content: input.prompt }], stream: false }),
+      signal: AbortSignal.timeout(input.timeoutMs ?? 1_800_000),
+    });
+    if (!res.ok) {
+      return { text: `Ollama respondeu ${res.status}: ${(await res.text()).slice(0, 300)}`, exitCode: 1, durationMs: Date.now() - started, costUsd: 0 };
+    }
+    const data = (await res.json()) as { message?: { content?: string } };
+    return { text: data.message?.content ?? "", exitCode: 0, durationMs: Date.now() - started, costUsd: 0 };
+  },
+};
+
 export const PROVIDERS: Record<string, Provider> = {
   [claudeCodeProvider.id]: claudeCodeProvider,
   [codexProvider.id]: codexProvider,
   [openRouterProvider.id]: openRouterProvider,
+  [ollamaProvider.id]: ollamaProvider,
   [fakeProvider.id]: fakeProvider,
 };
 

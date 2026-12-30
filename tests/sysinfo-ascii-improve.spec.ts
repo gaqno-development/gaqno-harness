@@ -33,8 +33,9 @@ describe("sysinfo", () => {
 });
 
 describe("ascii", () => {
-  it("o logo tem 6 linhas e o splash traz logo + spinner + rótulo", () => {
-    expect(LOGO.split("\n")).toHaveLength(6);
+  it("o logo é ASCII puro (qualquer fonte renderiza) e o splash traz logo + spinner + rótulo", () => {
+    expect(LOGO.split("\n")).toHaveLength(5);
+    expect(/^[\x20-\x7e\n]+$/.test(LOGO)).toBe(true);
     const frame = splashFrame(0, "carregando…");
     expect(frame).toContain("H A R N E S S");
     expect(frame).toContain("carregando…");

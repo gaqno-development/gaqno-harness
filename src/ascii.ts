@@ -6,13 +6,15 @@ import { SPINNER } from "./tui.js";
  * e spinner de operação. Tudo em stderr ou na TUI — o stdout dos
  * comandos continua limpo pra pipe.
  */
+// Logo em ASCII puro (sem box-drawing): fonte de terminal que não tem
+// os glifos ╗/╔/═ renderiza o logo como blocos sólidos — ilegível.
+// Estas letras usam só caracteres que qualquer fonte monospace tem.
 export const LOGO = [
-  " ██████╗  █████╗  ██████╗ ███╗   ██╗ ██████╗ ",
-  "██╔════╝ ██╔══██╗██╔═══██╗████╗  ██║██╔═══██╗",
-  "██║  ███╗███████║██║   ██║██╔██╗ ██║██║   ██║",
-  "██║   ██║██╔══██║██║▄▄ ██║██║╚██╗██║██║   ██║",
-  "╚██████╔╝██║  ██║╚██████╔╝██║ ╚████║╚██████╔╝",
-  " ╚═════╝ ╚═╝  ╚═╝ ╚══▀▀═╝ ╚═╝  ╚═══╝ ╚═════╝ ",
+  "  ____    _     ___   _   _   ___  ",
+  " / ___|  / \\   / _ \\ | \\ | | / _ \\ ",
+  "| |  _  / _ \\ | | | ||  \\| || | | |",
+  "| |_| |/ ___ \\| |_| || |\\  || |_| |",
+  " \\____/_/   \\_\\\\__\\_\\|_| \\_| \\___/ ",
 ].join("\n");
 
 export const TAGLINE = "H A R N E S S · o fluxo do office em CLI";

@@ -74,33 +74,75 @@ function askSecret(question: string): Promise<string> {
   });
 }
 
+/** Detecta o Ollama e lista os modelos instalados. */
+export async function validateOllama(
+  host: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<{ ok: boolean; detail: string; models: string[] }> {
+  try {
+    const res = await fetchFn(`${host.replace(/\/$/, "")}/api/tags`, { signal: AbortSignal.timeout(3_000) });
+    if (!res.ok) return { ok: false, detail: `o Ollama respondeu ${res.status} em ${host}`, models: [] };
+    const data = (await res.json()) as { models?: { name: string }[] };
+    const models = (data.models ?? []).map((m) => m.name);
+    return {
+      ok: true,
+      detail: models.length ? `${models.length} modelo(s) instalado(s)` : "servidor no ar, nenhum modelo instalado (rode: ollama pull llama3.1)",
+      models,
+    };
+  } catch {
+    return { ok: false, detail: `Ollama fora do ar em ${host} — instale em ollama.com e rode: ollama serve`, models: [] };
+  }
+}
+
+const CLI_GUIDANCE: Record<string, { install: string; login: string }> = {
+  "claude-code": { install: "npm i -g @anthropic-ai/claude-code", login: "o login é o do próprio Claude Code: rode `claude` uma vez e entre na sua conta" },
+  codex: { install: "npm i -g @openai/codex", login: "o login é o do próprio Codex: rode `codex login` uma vez" },
+};
+
 /**
- * O wizard de conexão: confere os CLIs locais, pede o que falta de
- * OpenRouter e Jira, VALIDA cada conexão com uma chamada real e só salva
- * o que passou. Enter vazio pula a etapa; o que já existe é mantido.
+ * O wizard de conexão: passa pelos provedores de IA (Claude Code,
+ * Codex, OpenRouter, Ollama) e pelo Jira. CLI se detecta e orienta
+ * (instalar/logar é no próprio CLI); API se valida com chamada real;
+ * Ollama se detecta e escolhe o modelo. Só salva o que passou.
+ * Enter vazio pula a etapa; o que já existe é mantido.
  */
 export async function runConnectWizard(): Promise<void> {
   console.log("🔌 Wizard de conexão do gaqno-harness\n");
-  console.log("Provedores locais:");
-  for (const p of [PROVIDERS["claude-code"], PROVIDERS["codex"]]) {
-    const a = await p.available();
-    console.log(`  ${p.id} · ${a.ok ? "✓" : "✗"} ${a.detail}`);
-  }
-
   const existing = await loadConfig();
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const saved: string[] = [];
 
-  console.log("\nOpenRouter (provedor via API):");
-  if (existing.openrouterApiKey && !process.env.OPENROUTER_API_KEY) console.log("  já configurado no arquivo (Enter mantém)");
-  const orKey = await askSecret("  Chave de API (Enter pula): ");
+  console.log("Provedores de IA:");
+  for (const id of ["claude-code", "codex"]) {
+    const a = await PROVIDERS[id].available();
+    const guide = CLI_GUIDANCE[id];
+    console.log(`  ${id} · ${a.ok ? "✓" : "✗"} ${a.detail}`);
+    console.log(a.ok ? `      ${guide.login}` : `      instale: ${guide.install} · depois, ${guide.login}`);
+  }
+
+  console.log("\n  OpenRouter (provedor via API):");
+  if (existing.openrouterApiKey && !process.env.OPENROUTER_API_KEY) console.log("    já configurado no arquivo (Enter mantém)");
+  const orKey = await askSecret("    Chave de API (Enter pula): ");
   if (orKey) {
     const v = await validateOpenRouterKey(orKey);
-    console.log(`  ${v.ok ? "✓" : "✗"} ${v.detail}`);
+    console.log(`    ${v.ok ? "✓" : "✗"} ${v.detail}`);
     if (v.ok) {
       await saveConfig({ openrouterApiKey: orKey });
       saved.push("OpenRouter");
     }
+  }
+
+  console.log("\n  Ollama (IA local, sem chave):");
+  const ollamaHost = process.env.OLLAMA_HOST ?? existing.ollama?.host ?? "http://localhost:11434";
+  const ollama = await validateOllama(ollamaHost);
+  console.log(`    ${ollama.ok ? "✓" : "✗"} ${ollama.detail}`);
+  if (ollama.ok && ollama.models.length) {
+    ollama.models.forEach((m, i) => console.log(`      ${i + 1}. ${m}`));
+    const pick = await ask(rl, `    Modelo padrão (número, Enter = ${existing.ollama?.model ?? ollama.models[0]}): `);
+    const chosen = ollama.models[Number(pick) - 1] ?? existing.ollama?.model ?? ollama.models[0];
+    await saveConfig({ ollama: { host: ollamaHost, model: chosen } });
+    saved.push(`Ollama (${chosen})`);
+    console.log(`    ✓ modelo padrão: ${chosen}`);
   }
 
   console.log("\nJira (tracker):");

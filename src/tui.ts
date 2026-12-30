@@ -1,7 +1,7 @@
 import { emitKeypressEvents } from "node:readline";
 import { groupRunsByEpic } from "./board.js";
 import { machineLine, resourcesLabel } from "./sysinfo.js";
-import { accent, bold, dim, muted, progressBarColored, selected as selectedStyle, statusDot } from "./theme.js";
+import { accent, bold, dim, muted, progressBarColored, selected as selectedStyle, statusDot, truncateVisible } from "./theme.js";
 import type { RunRecord } from "./types.js";
 
 /**
@@ -139,9 +139,20 @@ export async function runTui(
   stdin.resume();
   emitKeypressEvents(stdin);
 
+  let firstDraw = true;
   const draw = () => {
     state = { ...state, frame: state.frame + 1 };
-    process.stdout.write("\x1b[H" + renderTui(data.records, data.commits, state, Date.now(), data.epics) + "\x1b[J");
+    const cols = process.stdout.columns ?? 120;
+    // Trunca cada linha na largura do terminal: linha que quebra vira
+    // duas, desalinha o quadro e deixa resíduo da tela anterior.
+    const content = renderTui(data.records, data.commits, state, Date.now(), data.epics)
+      .split("\n")
+      .map((line) => truncateVisible(line, cols))
+      .join("\n");
+    // Primeiro quadro depois do loading: clear total uma vez; depois,
+    // redesenho no lugar (home + apaga-abaixo).
+    process.stdout.write((firstDraw ? "\x1b[2J" : "") + "\x1b[H" + content + "\x1b[J");
+    firstDraw = false;
   };
   const onResize = () => draw();
   process.stdout.on("resize", onResize);
