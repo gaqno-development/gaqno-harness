@@ -318,6 +318,20 @@ export function renderEpicDetail(data: TuiData, state: TuiState, now: number): s
   return lines.join("\n");
 }
 
+/**
+ * Prepara o frame pro redraw no lugar: trunca cada linha na largura
+ * do terminal e fecha com ESC[K (apaga até o fim da linha). Sem o
+ * ESC[K, quando a linha nova é mais curta que a do frame anterior, o
+ * resto da antiga fica vazando na tela — foi o que o print do Gabriel
+ * mostrou ("desenvolvimentoto", cabeçalhos sobrepostos).
+ */
+export function frameLines(content: string, cols: number): string {
+  return content
+    .split("\n")
+    .map((line) => truncateVisible(line, cols) + "\x1b[K")
+    .join("\n");
+}
+
 /** Loop da TUI: só roda com TTY de verdade; quem chama decide o fallback. */
 export async function runTui(
   load: (view: { detailKey?: string }) => Promise<TuiData>,
@@ -336,10 +350,7 @@ export async function runTui(
   const draw = () => {
     state = { ...state, frame: state.frame + 1 };
     const cols = process.stdout.columns || 120; // 0 (PTY sem tamanho) também cai no padrão — senão toda linha trunca pra ""
-    const content = renderTui(data, state, Date.now())
-      .split("\n")
-      .map((line) => truncateVisible(line, cols))
-      .join("\n");
+    const content = frameLines(renderTui(data, state, Date.now()), cols);
     process.stdout.write((firstDraw ? "\x1b[2J" : "") + "\x1b[H" + content + "\x1b[J");
     firstDraw = false;
   };

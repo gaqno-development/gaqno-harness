@@ -21,7 +21,8 @@ export interface EpicProgress {
  * sem ETA (nada de chute disfarçado de data).
  */
 export function estimateEta(createdIso: string | undefined, done: number, total: number, now = Date.now()): string | undefined {
-  if (!createdIso || total === 0 || done === 0 || done >= total) return undefined;
+  // done < 2 não é ritmo, é um evento só: 1/12 em 23 dias "projetava" a ETA pra 9 meses depois.
+  if (!createdIso || total === 0 || done < 2 || done >= total) return undefined;
   const daysElapsed = Math.max(1, (now - Date.parse(createdIso)) / 86_400_000);
   const ratePerDay = done / daysElapsed;
   if (ratePerDay <= 0) return undefined;

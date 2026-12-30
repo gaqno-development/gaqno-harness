@@ -50,6 +50,9 @@ describe("estimateEta (projeção pelo ritmo das filhas)", () => {
     expect(estimateEta("2026-12-20T12:00:00.000Z", 0, 0, now)).toBeUndefined();
     expect(estimateEta("2026-12-20T12:00:00.000Z", 10, 10, now)).toBeUndefined();
   });
+  it("só 1 filha concluída não é ritmo: sem ETA (o print do Gabriel: 1/12 em 23 dias projetava set/2027)", () => {
+    expect(estimateEta("2026-12-07T12:00:00.000Z", 1, 12, now)).toBeUndefined();
+  });
   it("10 dias, 5 de 10 feitas → faltam ~10 dias", () => {
     const eta = estimateEta("2026-12-20T12:00:00.000Z", 5, 10, now);
     expect(eta).toBeDefined();

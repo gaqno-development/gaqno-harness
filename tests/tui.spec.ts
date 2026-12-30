@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HarnessRun } from "../src/contract.js";
 import type { EpicProgress } from "../src/epics.js";
 import type { TrackerIssue } from "../src/tracker.js";
-import { allEpicKeys, applyKey, initialTuiState, normalizeKey, progressBar, renderEpicDetail, renderTui, type TuiData } from "../src/tui.js";
+import { allEpicKeys, applyKey, frameLines, initialTuiState, normalizeKey, progressBar, renderEpicDetail, renderTui, type TuiData } from "../src/tui.js";
 import type { RunRecord } from "../src/types.js";
 
 const keys = ["MTPLK-1", "MTPLK-2", "MTPLK-3"];
@@ -158,6 +158,17 @@ describe("renderTui (board)", () => {
     const out = renderTui({ records: [], commits: [] }, state, Date.now());
     expect(out).toContain("Andamento normal.");
     expect(out).toContain("como está o MTPLK-1?");
+  });
+});
+
+describe("frameLines (o redraw da TUI)", () => {
+  it("toda linha termina com ESC[K — sem isso, o resto da linha anterior vaza na tela (print do Gabriel)", () => {
+    const out = frameLines("linha longa anterior\ncurta", 120);
+    for (const line of out.split("\n")) expect(line.endsWith("\u001b[K")).toBe(true);
+  });
+  it("trunca pela largura visível, fecha o estilo e apaga o resto da linha", () => {
+    const out = frameLines("abcdefghij", 5);
+    expect(out).toBe("abcde\u001b[0m\u001b[K");
   });
 });
 
