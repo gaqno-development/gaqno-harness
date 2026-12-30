@@ -39,6 +39,8 @@ export interface RunRecord {
   mode: "run" | "dispatch";
   /** Chave do épico no tracker (ex.: GAQ-123) quando o run nasce de um despacho de épico. */
   epic?: string;
+  /** "running" enquanto o provedor executa (record gravado no início e regravado no fim); ausente = done (records antigos). */
+  status?: "running" | "done";
   task: string;
   startedAt: string;
   durationMs: number;

@@ -14,8 +14,11 @@ node dist/cli.js run dev "corrigir o teste X"            # execução direta
 node dist/cli.js dispatch dev "corrigir o teste X"       # com o brief do office
 node dist/cli.js dispatch dev "corrigir o teste X" --dry-run   # só o prompt montado
 node dist/cli.js status          # últimos runs (custo, duração, saída)
-node dist/cli.js board           # a segunda visão: épicos, subagentes, commits
-node dist/cli.js board --watch   # idem, redesenhando a cada 3s (tempo real)
+node dist/cli.js board           # a segunda visão: TUI de épicos, subagentes, commits
+node dist/cli.js board --watch   # idem, redesenho simples a cada 3s (sem interação)
+```
+
+Na TUI: **↑/↓** ou **j/k** navegam entre épicos · **Enter** expande/recolhe os runs do épico · **r** atualiza na hora · **p** pausa a atualização · **?** mostra a ajuda · **q** sai. Cada épico tem barra de progresso (runs ok × total) e custo acumulado; runs em execução aparecem com spinner e tempo decorrido, porque o record nasce `running` e é regravado `done` quando o provedor volta.
 node dist/cli.js dispatch dev "tarefa" --epic GAQ-123   # run ligado a um épico
 node dist/cli.js tracker         # status da integração com o Jira
 node dist/cli.js tracker epic GAQ-123   # épico e issues filhas, ao vivo no Jira

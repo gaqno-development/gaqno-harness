@@ -49,7 +49,6 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
   if (!availability.ok) throw new Error(`Provider ${provider.id} indisponível: ${availability.detail}`);
 
   const startedAt = new Date();
-  const result = await provider.run({ prompt, model, cwd: process.cwd() });
   const record: RunRecord = {
     id: `${startedAt.toISOString().replace(/[:.]/g, "-")}-${agent.name}`,
     agent: agent.name,
@@ -59,13 +58,25 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     epic: opts.epic,
     task,
     startedAt: startedAt.toISOString(),
+    durationMs: 0,
+    exitCode: 0,
+    output: "",
+    status: "running",
+  };
+  await mkdir(RUNS_DIR, { recursive: true });
+  const recordPath = join(RUNS_DIR, `${record.id}.json`);
+  // O record nasce "running" pra o board/TUI mostrarem progresso ao vivo;
+  // o mesmo arquivo é regravado como "done" quando o provedor volta.
+  await writeFile(recordPath, JSON.stringify(record, null, 2));
+  const result = await provider.run({ prompt, model, cwd: process.cwd() });
+  Object.assign(record, {
     durationMs: result.durationMs,
     exitCode: result.exitCode,
     costUsd: result.costUsd,
     output: result.text,
-  };
-  await mkdir(RUNS_DIR, { recursive: true });
-  await writeFile(join(RUNS_DIR, `${record.id}.json`), JSON.stringify(record, null, 2));
+    status: "done" as const,
+  });
+  await writeFile(recordPath, JSON.stringify(record, null, 2));
   console.log(result.text);
   const cost = result.costUsd !== undefined ? ` · custo US$ ${result.costUsd.toFixed(4)}` : "";
   console.error(`\n[harness] ${agent.name} via ${provider.id} em ${(result.durationMs / 1000).toFixed(1)}s${cost} · record: .harness/runs/${record.id}.json`);
@@ -115,13 +126,22 @@ async function main() {
       break;
     }
     case "board": {
-      const draw = async () => {
-        const board = renderBoard(await readAllRuns(), await recentCommits(process.cwd()));
-        if (rest.includes("--watch")) console.clear();
-        console.log(board);
-      };
-      await draw();
-      if (rest.includes("--watch")) setInterval(draw, 3_000);
+      const load = async () => ({ records: await readAllRuns(), commits: await recentCommits(process.cwd()) });
+      if (rest.includes("--watch")) {
+        const draw = async () => {
+          const data = await load();
+          console.clear();
+          console.log(renderBoard(data.records, data.commits));
+        };
+        await draw();
+        setInterval(draw, 3_000);
+      } else if (process.stdout.isTTY) {
+        const { runTui } = await import("./tui.js");
+        await runTui(load);
+      } else {
+        const data = await load();
+        console.log(renderBoard(data.records, data.commits));
+      }
       break;
     }
     case "tracker": {
