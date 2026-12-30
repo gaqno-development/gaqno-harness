@@ -24,6 +24,9 @@ Ferramenta CLI rápida e fácil que abstrai os agentes de código (Claude Code, 
 - [~] **H4 — Prova com provedor real**: pipeline provada de ponta a ponta com provedor real em 2026-12-30 (run via codex executou, record gravado com duração e saída). A resposta em si falhou por credencial DO AMBIENTE, não do harness: o CLI codex desta VM devolveu 401 da OpenAI (sem login válido), o CLI `claude` não está instalado nesta VM e não há OPENROUTER_API_KEY no shell. Numa máquina com Claude Code/Codex logados (a do Gabriel), o mesmo comando responde. Custo registrado: pendente do primeiro run com login válido.
 - [ ] **H5 — Fan-out do gerente**: `dispatch` pra N agentes em paralelo com teto de concorrência e relatório consolidado.
 - [ ] **H6 — Repo no GitHub** (gaqno-development) + README de uso público interno.
+- [ ] **H7 — Duas visões** (Gabriel, 2026-12-30 19:37): (1) visão de execução (run/dispatch/status, o que já existe) e (2) visão de épicos: quadro com vários épicos, seus subagentes trabalhando, commits pousando e progresso em tempo real (`board --watch`, renderizado dos run records + git log + status do tracker; sem daemon, polling curto sobre os arquivos).
+- [ ] **H8 — Épicos como objeto do harness**: épico declarativo (arquivo ou issue do tracker) com subagentes despachados por épico, cada um no seu worktree/branch, commitando no branch do épico; progresso do épico = runs concluídos × commits × status das issues filhas.
+- [ ] **H9 — Integração Jira**: interface `Tracker` (épico ↔ issue, transição de status no despacho/entrega, comentário com o relatório de entrega). Adaptador 1: REST do Jira com e-mail + API token (headless, simples). Adaptador 2: Atlassian MCP oficial (OAuth) atrás da mesma interface, sem mudar o resto.
 
 ## Fora do v1 (não construir)
 - TUI/daemon/watch; retomada de sessão interativa; marketplace de skills; billing próprio (o custo vem do provedor, quando ele informa).
