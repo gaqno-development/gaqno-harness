@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { renderEpics, type EpicProgress } from "./epics.js";
 import { machineLine, resourcesLabel } from "./sysinfo.js";
+import { accent, bold, dim, muted } from "./theme.js";
 import type { RunRecord } from "./types.js";
 
 /**
@@ -19,19 +20,19 @@ export function groupRunsByEpic(records: RunRecord[]): Map<string, RunRecord[]> 
 }
 
 export function renderBoard(records: RunRecord[], commits: string[], epics?: EpicProgress[]): string {
-  const lines: string[] = [`ÉPICOS · ${new Date().toLocaleString("pt-BR")} · ${machineLine()}`, ``];
-  if (epics) lines.push(renderEpics(epics), ``, `RUNS LOCAIS POR ÉPICO`);
+  const lines: string[] = [`${bold("ÉPICOS")} ${muted(`· ${new Date().toLocaleString("pt-BR")} ·`)} ${machineLine()}`, ``];
+  if (epics) lines.push(renderEpics(epics), ``, muted(`RUNS LOCAIS POR ÉPICO`));
   if (!records.length) lines.push("Nenhum run registrado ainda. Despache com --epic <KEY> pra ligar um run a um épico.");
   for (const [epic, runs] of groupRunsByEpic(records)) {
     const agents = [...new Set(runs.map((r) => r.agent))].join(", ");
     const ok = runs.filter((r) => r.exitCode === 0).length;
     const last = runs[runs.length - 1];
-    lines.push(`▸ ${epic} — ${runs.length} runs (${ok} ok) · agentes: ${agents} · ${resourcesLabel(runs)}`);
-    lines.push(`  último: ${last.startedAt} · ${last.agent} via ${last.provider} · ${last.task.slice(0, 70)}`);
+    lines.push(`${accent("▸")} ${bold(epic)} — ${runs.length} runs (${ok} ok) · agentes: ${agents} · ${resourcesLabel(runs)}`);
+    lines.push(muted(`  último: ${last.startedAt} · ${last.agent} via ${last.provider} · ${last.task.slice(0, 70)}`));
   }
   if (commits.length) {
-    lines.push(``, `COMMITS RECENTES (repo atual)`);
-    for (const c of commits) lines.push(`  ${c}`);
+    lines.push(``, muted(`COMMITS RECENTES (repo atual)`));
+    for (const c of commits) lines.push(`  ${dim(c)}`);
   }
   return lines.join("\n");
 }

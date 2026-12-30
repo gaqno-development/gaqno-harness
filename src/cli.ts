@@ -6,8 +6,10 @@ import { renderBoard, recentCommits } from "./board.js";
 import { applyConfigToEnv } from "./config.js";
 import { assemblePrompt, buildBrief } from "./brief.js";
 import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
+import { LOGO, TAGLINE } from "./ascii.js";
 import { PROVIDERS, getProvider } from "./providers.js";
 import { runAndRecord } from "./run.js";
+import { accent, bold, dim, muted, padEndVisible, statusDot } from "./theme.js";
 import type { RunRecord } from "./types.js";
 
 // Ordem dos declarativos: HARNESS_DIR > ./harness do projeto atual > o
@@ -23,9 +25,11 @@ const RUNS_DIR = resolve(process.env.HARNESS_RUNS_DIR ?? join(process.cwd(), ".h
 
 function usage(): string {
   return [
-    `gaqno-harness — o fluxo do office em CLI`,
+    LOGO.split("\n").map((line) => accent(line)).join("\n"),
     ``,
-    `Comandos:`,
+    `  ${bold(TAGLINE)}`,
+    ``,
+    bold(`Comandos:`),
     `  agents                       lista os agentes declarativos de harness/agents/`,
     `  providers                    lista os provedores e a disponibilidade de cada um`,
     `  run <agente> "<tarefa>"      executa a tarefa direto no provedor do agente`,
@@ -105,14 +109,16 @@ async function main() {
   switch (cmd) {
     case "agents": {
       const agents = await loadAgents(join(HARNESS_DIR, "agents"));
-      for (const a of agents) console.log(`${a.name} · provider=${a.provider} · modelo=${a.model ?? "-"} · skills=${a.skills.join(", ") || "-"}`);
+      for (const a of agents) {
+        console.log(`${bold(padEndVisible(a.name, 14))} ${muted("provider")} ${padEndVisible(a.provider, 12)} ${muted("modelo")} ${padEndVisible(a.model ?? "-", 22)} ${muted("skills")} ${a.skills.join(", ") || "-"}`);
+      }
       if (!agents.length) console.log("Nenhum agente em harness/agents/.");
       break;
     }
     case "providers": {
       for (const p of Object.values(PROVIDERS)) {
         const a = await p.available();
-        console.log(`${p.id} · ${a.ok ? "disponível" : "indisponível"} · ${a.detail}`);
+        console.log(`${statusDot(a.ok ? "ok" : "fail")} ${bold(padEndVisible(p.id, 12))} ${a.ok ? "disponível" : "indisponível"} ${muted(`· ${a.detail}`)}`);
       }
       break;
     }
@@ -221,7 +227,8 @@ async function main() {
       for (const f of files.slice(0, 10)) {
         const r = JSON.parse(await readFile(join(RUNS_DIR, f), "utf8")) as RunRecord;
         const cost = r.costUsd !== undefined ? ` · US$ ${r.costUsd.toFixed(4)}` : "";
-        console.log(`${r.startedAt} · ${r.agent} via ${r.provider} (${r.mode}) · ${(r.durationMs / 1000).toFixed(1)}s${cost} · exit ${r.exitCode} · ${r.task.slice(0, 60)}`);
+        const dot = r.status === "running" ? statusDot("running") : statusDot(r.exitCode === 0 ? "ok" : "fail");
+        console.log(`${dot} ${muted(r.startedAt)} · ${bold(r.agent)} ${muted(`via ${r.provider} (${r.mode})`)} · ${(r.durationMs / 1000).toFixed(1)}s${cost} ${muted(`· exit ${r.exitCode} ·`)} ${dim(r.task.slice(0, 60))}`);
       }
       break;
     }

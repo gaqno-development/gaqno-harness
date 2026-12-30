@@ -1,4 +1,5 @@
 import { cpus, freemem, loadavg, totalmem } from "node:os";
+import { muted, usageBar } from "./theme.js";
 
 /**
  * Recursos da máquina e do processo: leitura via node:os e /proc
@@ -23,13 +24,11 @@ export function machineInfo(): MachineInfo {
 }
 
 export function ramBar(usedGb: number, totalGb: number, width = 12): string {
-  if (totalGb <= 0) return "░".repeat(width);
-  const filled = Math.min(width, Math.round((usedGb / totalGb) * width));
-  return "█".repeat(filled) + "░".repeat(width - filled);
+  return usageBar(usedGb, totalGb, width);
 }
 
 export function machineLine(info: MachineInfo = machineInfo()): string {
-  return `CPU ${info.load1.toFixed(2)}/${info.cores} núcleos · RAM ${ramBar(info.usedGb, info.totalGb)} ${info.usedGb.toFixed(1)}/${info.totalGb.toFixed(1)} GB`;
+  return muted(`CPU ${info.load1.toFixed(2)}/${info.cores} núcleos · RAM `) + `${ramBar(info.usedGb, info.totalGb)} ${info.usedGb.toFixed(1)}/${info.totalGb.toFixed(1)} GB`;
 }
 
 /** VmHWM (pico residente, kB) do /proc/<pid>/status. */

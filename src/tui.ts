@@ -1,6 +1,7 @@
 import { emitKeypressEvents } from "node:readline";
 import { groupRunsByEpic } from "./board.js";
 import { machineLine, resourcesLabel } from "./sysinfo.js";
+import { accent, bold, dim, muted, progressBarColored, selected as selectedStyle, statusDot } from "./theme.js";
 import type { RunRecord } from "./types.js";
 
 /**
@@ -83,14 +84,14 @@ export function renderTui(records: RunRecord[], commits: string[], state: TuiSta
   const keys = [...groups.keys()];
   const spin = SPINNER[state.frame % SPINNER.length];
   const lines: string[] = [
-    `GAQNO HARNESS · ÉPICOS ${state.paused ? "· ⏸ pausado (p retoma)" : ""}`,
+    `${accent("◆")} ${bold("GAQNO HARNESS")} ${muted("· ÉPICOS")}${state.paused ? ` ${muted("· ⏸ pausado (p retoma)")}` : ""}`,
     machineLine(),
     ``,
   ];
   if (epics) {
     for (const { epic, childrenTotal, childrenDone } of epics) {
-      const progress = childrenTotal ? `${progressBar(childrenDone, childrenTotal)} ${childrenDone}/${childrenTotal}` : "sem filhas";
-      lines.push(`◆ ${epic.key} · ${epic.status} · ${progress} · ${epic.summary.slice(0, 60)}`);
+      const progress = childrenTotal ? `${progressBarColored(childrenDone, childrenTotal)} ${childrenDone}/${childrenTotal}` : muted("sem filhas");
+      lines.push(`${accent("◆")} ${bold(epic.key)} ${muted(`· ${epic.status} ·`)} ${progress} ${muted(`· ${epic.summary.slice(0, 60)}`)}`);
     }
     lines.push(``);
   }
@@ -99,24 +100,26 @@ export function renderTui(records: RunRecord[], commits: string[], state: TuiSta
     const runs = groups.get(epic)!;
     const ok = runs.filter((r) => r.exitCode === 0 && r.status !== "running").length;
     const running = runs.filter((r) => r.status === "running");
-    const cursor = i === state.selected ? "❯" : " ";
-    const runMark = running.length ? ` ${spin} ${running.length} rodando` : "";
-    lines.push(`${cursor} ${epic}  ${progressBar(ok, runs.length)} ${ok}/${runs.length} ok · ${resourcesLabel(runs)}${runMark}`);
+    const isSelected = i === state.selected;
+    const cursor = isSelected ? "❯" : " ";
+    const runMark = running.length ? ` ${accent(spin)} ${running.length} rodando` : "";
+    const row = `${cursor} ${bold(epic)}  ${progressBarColored(ok, runs.length)} ${ok}/${runs.length} ok · ${resourcesLabel(runs)}${runMark}`;
+    lines.push(isSelected ? selectedStyle(row) : row);
     if (state.expanded.has(epic)) {
       for (const r of [...runs].reverse().slice(0, 6)) {
-        const mark = r.status === "running" ? `${spin} rodando` : r.exitCode === 0 ? "✓ ok" : `✗ exit ${r.exitCode}`;
+        const mark = r.status === "running" ? `${accent(spin)} ${muted("rodando")}` : r.exitCode === 0 ? `${statusDot("ok")} ok` : `${statusDot("fail")} exit ${r.exitCode}`;
         const res = r.status === "done" && (r.cpuMs !== undefined || r.peakMemMb !== undefined)
-          ? ` · CPU ${((r.cpuMs ?? 0) / 1000).toFixed(1)}s · RAM pico ${(r.peakMemMb ?? 0).toFixed(0)} MB`
+          ? muted(` · CPU ${((r.cpuMs ?? 0) / 1000).toFixed(1)}s · RAM pico ${(r.peakMemMb ?? 0).toFixed(0)} MB`)
           : "";
-        lines.push(`    ${mark} · ${r.agent} via ${r.provider} · ${elapsed(r, now)}${res} · ${r.task.slice(0, 64)}`);
+        lines.push(`    ${mark} ${muted("·")} ${r.agent} ${muted(`via ${r.provider}`)} · ${elapsed(r, now)}${res} ${muted("·")} ${r.task.slice(0, 64)}`);
       }
     }
   });
   if (commits.length) {
-    lines.push(``, `COMMITS RECENTES`);
-    for (const c of commits.slice(0, 5)) lines.push(`  ${c}`);
+    lines.push(``, muted(`COMMITS RECENTES`));
+    for (const c of commits.slice(0, 5)) lines.push(`  ${dim(c)}`);
   }
-  lines.push(``, state.help ? "↑/↓ ou j/k: navegar · Enter: expandir · r: atualizar · p: pausar · ?: ajuda · q: sair" : "?: ajuda · q: sair");
+  lines.push(``, dim(state.help ? "↑/↓ ou j/k: navegar · Enter: expandir · r: atualizar · p: pausar · ?: ajuda · q: sair" : "?: ajuda · q: sair"));
   return lines.join("\n");
 }
 
@@ -125,18 +128,23 @@ export async function runTui(
   load: () => Promise<{ records: RunRecord[]; commits: string[]; epics?: import("./epics.js").EpicProgress[] }>,
 ): Promise<void> {
   let state = initialTuiState();
-  const { withSplash } = await import("./ascii.js");
-  let data = await withSplash("carregando épicos, agentes e tracker…", load);
   const stdin = process.stdin;
+  // Tela alternativa (1049): a TUI vive numa tela própria, redesenha NO
+  // LUGAR (cursor-home + apaga-abaixo) e ao sair o terminal volta ao que
+  // estava — sem empilhar quadros no scrollback.
+  process.stdout.write("\x1b[?1049h\x1b[?25l");
+  const { splashFrames } = await import("./ascii.js");
+  let data = await splashFrames("carregando épicos, agentes e tracker…", load);
   stdin.setRawMode?.(true);
   stdin.resume();
   emitKeypressEvents(stdin);
-  process.stdout.write("\x1b[?25l"); // esconde o cursor
 
   const draw = () => {
     state = { ...state, frame: state.frame + 1 };
-    process.stdout.write("\x1b[H\x1b[2J" + renderTui(data.records, data.commits, state, Date.now(), data.epics));
+    process.stdout.write("\x1b[H" + renderTui(data.records, data.commits, state, Date.now(), data.epics) + "\x1b[J");
   };
+  const onResize = () => draw();
+  process.stdout.on("resize", onResize);
   const timer = setInterval(async () => {
     if (!state.paused) data = await load();
     draw();
@@ -155,6 +163,7 @@ export async function runTui(
   });
 
   clearInterval(timer);
+  process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
-  process.stdout.write("\x1b[?25h\n"); // devolve o cursor
+  process.stdout.write("\x1b[?25h\x1b[?1049l"); // devolve cursor e a tela original
 }

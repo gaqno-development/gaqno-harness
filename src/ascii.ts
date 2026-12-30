@@ -1,3 +1,4 @@
+import { accent, bold, dim } from "./theme.js";
 import { SPINNER } from "./tui.js";
 
 /**
@@ -18,19 +19,18 @@ export const TAGLINE = "H A R N E S S · o fluxo do office em CLI";
 
 export function splashFrame(frame: number, label: string): string {
   const spin = SPINNER[frame % SPINNER.length];
-  return `\n${LOGO}\n\n  ${TAGLINE}\n\n  ${spin} ${label}`;
+  const logo = LOGO.split("\n").map((line) => accent(line)).join("\n");
+  return `\n${logo}\n\n  ${bold(TAGLINE)}\n\n  ${accent(spin)} ${dim(label)}`;
 }
 
 /**
- * Tela de loading: mostra o logo com spinner enquanto `work` roda
- * (mínimo de 900ms pra arte ser vista; some sozinha no fim). Só em
- * TTY — em pipe, nem aparece.
+ * Frames do loading DENTRO da tela atual (quem chama controla a tela
+ * alternativa): redesenha no lugar com cursor-home + apaga-abaixo,
+ * nunca empilha quadro novo no scrollback.
  */
-export async function withSplash<T>(label: string, work: () => Promise<T>): Promise<T> {
-  if (!process.stdout.isTTY) return work();
+export async function splashFrames<T>(label: string, work: () => Promise<T>): Promise<T> {
   let frame = 0;
-  process.stdout.write("\x1b[?25l");
-  const draw = () => process.stdout.write("\x1b[H\x1b[2J" + splashFrame(frame++, label));
+  const draw = () => process.stdout.write("\x1b[H" + splashFrame(frame++, label) + "\x1b[J");
   draw();
   const timer = setInterval(draw, 90);
   const started = Date.now();
@@ -41,7 +41,21 @@ export async function withSplash<T>(label: string, work: () => Promise<T>): Prom
     return result;
   } finally {
     clearInterval(timer);
-    process.stdout.write("\x1b[2J\x1b[H\x1b[?25h");
+  }
+}
+
+/**
+ * Tela de loading standalone: entra na tela alternativa (some do
+ * scrollback ao sair), mostra o logo com spinner enquanto `work`
+ * roda e devolve o terminal como estava. Só em TTY.
+ */
+export async function withSplash<T>(label: string, work: () => Promise<T>): Promise<T> {
+  if (!process.stdout.isTTY) return work();
+  process.stdout.write("\x1b[?1049h\x1b[?25l");
+  try {
+    return await splashFrames(label, work);
+  } finally {
+    process.stdout.write("\x1b[?25h\x1b[?1049l");
   }
 }
 

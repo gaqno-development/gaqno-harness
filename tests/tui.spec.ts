@@ -54,6 +54,6 @@ describe("progressBar e renderTui", () => {
     expect(out).toContain("GAQ-1");
     expect(out).toContain("1/2 ok");
     expect(out).toContain("rodando");
-    expect(out).toContain("✓ ok");
+    expect(out).toContain("● ok");
   });
 });
