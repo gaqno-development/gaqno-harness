@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HarnessRun } from "../src/contract.js";
 import type { EpicProgress } from "../src/epics.js";
 import type { TrackerIssue } from "../src/tracker.js";
-import { allEpicKeys, applyKey, initialTuiState, progressBar, renderEpicDetail, renderTui, type TuiData } from "../src/tui.js";
+import { allEpicKeys, applyKey, initialTuiState, normalizeKey, progressBar, renderEpicDetail, renderTui, type TuiData } from "../src/tui.js";
 import type { RunRecord } from "../src/types.js";
 
 const keys = ["MTPLK-1", "MTPLK-2", "MTPLK-3"];
@@ -66,6 +66,32 @@ describe("applyKey — navegação e detalhe", () => {
     expect(applyKey(s, "r", keys).refresh).toBe(true);
     expect(applyKey(s, "q", keys).state.quit).toBe(true);
     expect(applyKey(s, "\u0003", keys).state.quit).toBe(true);
+  });
+});
+
+describe("teclas direcionais — todas as formas que um terminal manda", () => {
+  it("SS3 (modo aplicação, comum no Windows Terminal): ↑↓ navegam, → abre, ← volta", () => {
+    let s = applyKey(initialTuiState(), "\u001bOB", keys).state; // ↓ SS3
+    expect(s.selected).toBe(1);
+    s = applyKey(s, "\u001bOA", keys).state; // ↑ SS3
+    expect(s.selected).toBe(0);
+    s = applyKey(s, "\u001bOC", keys).state; // → SS3
+    expect(s.view).toBe("detail");
+    s = applyKey(s, "\u001bOD", keys).state; // ← SS3
+    expect(s.view).toBe("board");
+  });
+
+  it("normalizeKey traduz o objeto do readline (name) pras sequências canônicas", () => {
+    expect(normalizeKey("", { name: "up" })).toBe("\u001b[A");
+    expect(normalizeKey("", { name: "down" })).toBe("\u001b[B");
+    expect(normalizeKey("", { name: "right" })).toBe("\u001b[C");
+    expect(normalizeKey("", { name: "left" })).toBe("\u001b[D");
+    expect(normalizeKey("", { name: "return" })).toBe("\r");
+    expect(normalizeKey("", { name: "escape" })).toBe("\u001b");
+    expect(normalizeKey("", { name: "backspace" })).toBe("\u007f");
+    expect(normalizeKey("", { name: "c", ctrl: true })).toBe("\u0003");
+    expect(normalizeKey("x", { name: "x" })).toBe("x");
+    expect(normalizeKey("\u001bOB", { name: "down" })).toBe("\u001b[B");
   });
 });
 

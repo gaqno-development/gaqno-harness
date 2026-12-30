@@ -63,8 +63,42 @@ export function allEpicKeys(records: RunRecord[], epics?: EpicProgress[]): strin
   return [...fromTracker, ...local];
 }
 
+const SS3_TO_CSI: Record<string, string> = {
+  "\u001bOA": "\u001b[A",
+  "\u001bOB": "\u001b[B",
+  "\u001bOC": "\u001b[C",
+  "\u001bOD": "\u001b[D",
+};
+const NAME_TO_SEQ: Record<string, string> = {
+  up: "\u001b[A",
+  down: "\u001b[B",
+  right: "\u001b[C",
+  left: "\u001b[D",
+  return: "\r",
+  enter: "\r",
+  escape: "\u001b",
+  backspace: "\u007f",
+  space: " ",
+};
+
+/**
+ * Normaliza a tecla pras sequências canônicas que o applyKey entende.
+ * Terminais mandam as setas de três jeitos: CSI (ESC[A), SS3 (ESC OA —
+ * modo aplicação, comum no Windows Terminal) ou só o `name` do evento
+ * keypress do Node. Sem isso, direcional "não funciona" em metade dos
+ * terminais.
+ */
+export function normalizeKey(sequence: string, key?: { name?: string; ctrl?: boolean }): string {
+  if (key?.ctrl && key.name === "c") return "\u0003";
+  if (sequence && SS3_TO_CSI[sequence]) return SS3_TO_CSI[sequence];
+  if (sequence && sequence.length > 0 && !sequence.startsWith("\u001b")) return sequence;
+  if (key?.name && NAME_TO_SEQ[key.name]) return NAME_TO_SEQ[key.name];
+  return sequence;
+}
+
 /** Redutor puro de teclas: testável sem TTY. `submit` = mensagem pronta pro Maestro. */
-export function applyKey(state: TuiState, key: string, epicKeys: string[]): { state: TuiState; refresh: boolean; submit?: string } {
+export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): { state: TuiState; refresh: boolean; submit?: string } {
+  const key = SS3_TO_CSI[rawKey] ?? rawKey;
   const next: TuiState = { ...state, chat: [...state.chat] };
   let refresh = false;
   let submit: string | undefined;
@@ -321,7 +355,7 @@ export async function runTui(
 
   await new Promise<void>((resolve) => {
     stdin.on("keypress", async (_str, key: { sequence?: string; name?: string; ctrl?: boolean }) => {
-      const seq = key.ctrl && key.name === "c" ? "\u0003" : (key.sequence ?? "");
+      const seq = normalizeKey(key.sequence ?? "", key);
       const result = applyKey(state, seq, allEpicKeys(data.records, data.epics));
       state = result.state;
       if (result.submit) {
