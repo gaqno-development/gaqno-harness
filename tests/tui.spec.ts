@@ -284,4 +284,26 @@ describe("renderEpicDetail", () => {
     expect(out).toContain("rodando há 1m05s");
     expect(out).toContain("└─");
   });
+
+  it("o thinking aparece como 💭 na árvore, e a tecla t abre a tela do thinking", () => {
+    const data: TuiData = {
+      records: [
+        record({ epic: "MTPLK-1", agent: "clara", thinking: "vou mapear a grade antes de codar", output: "grade pronta" }),
+      ],
+      commits: [],
+      epics: [epicProgress({})],
+      detail: { children: [], v2runs: [] },
+    };
+    const detail = { ...initialTuiState(), view: "detail" as const, detailKey: "MTPLK-1" };
+    const out = renderEpicDetail(data, detail, Date.now());
+    expect(out).toContain("💭");
+    expect(out).toContain("vou mapear a grade antes de codar");
+    const thinkingState = applyKey(detail, "t", ["MTPLK-1"]).state;
+    expect(thinkingState.view).toBe("thinking");
+    const view = renderTui(data, thinkingState, Date.now());
+    expect(view).toContain("THINKING");
+    expect(view).toContain("clara");
+    expect(view).toContain("vou mapear a grade antes de codar");
+    expect(applyKey(thinkingState, "\u001b", ["MTPLK-1"]).state.view).toBe("detail");
+  });
 });

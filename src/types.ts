@@ -5,10 +5,14 @@ export interface ProviderRunInput {
   model?: string;
   cwd: string;
   timeoutMs?: number;
+  /** Progresso ao vivo: o provider chama com o texto/thinking parciais conforme o stream chega. */
+  onProgress?: (partial: { text?: string; thinking?: string }) => void | Promise<void>;
 }
 
 export interface ProviderRunResult {
   text: string;
+  /** O raciocínio do modelo, quando o provider o expõe (thinking/reasoning). */
+  thinking?: string;
   exitCode: number;
   durationMs: number;
   costUsd?: number;
@@ -53,6 +57,8 @@ export interface RunRecord {
   exitCode: number;
   costUsd?: number;
   tokensUsed?: number;
+  /** Thinking do agente neste run (parcial enquanto roda, completo no fim), quando o provider expõe. */
+  thinking?: string;
   cpuMs?: number;
   peakMemMb?: number;
   output: string;

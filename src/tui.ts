@@ -36,7 +36,7 @@ export interface ChatEntry {
 
 export interface TuiState {
   selected: number;
-  view: "board" | "detail" | "console";
+  view: "board" | "detail" | "console" | "thinking";
   detailKey?: string;
   mode: "nav" | "input" | "thinking" | "command" | "executing";
   input: string;
@@ -148,6 +148,20 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
       next.view = "board";
       next.output = undefined;
     }
+    return { state: next, refresh, submit, command };
+  }
+
+  if (next.view === "thinking") {
+    if (key === "\u001b" || key === "\u001b[D") {
+      next.view = "detail";
+      refresh = true;
+    }
+    return { state: next, refresh, submit, command };
+  }
+
+  if (next.view === "detail" && key === "t") {
+    next.view = "thinking";
+    refresh = true;
     return { state: next, refresh, submit, command };
   }
 
@@ -263,8 +277,36 @@ export function renderConsole(state: TuiState): string {
   return lines.join("\n");
 }
 
+/** A tela do thinking: o raciocínio do agente mais recente do épico, ao vivo. */
+export function renderThinking(data: TuiData, state: TuiState, now: number): string {
+  const key = state.detailKey ?? "";
+  const runs = data.records.filter((r) => r.epic === key);
+  const run = runs.find((r) => r.status === "running") ?? runs[runs.length - 1];
+  const lines: string[] = [`${accent("◆")} ${bold("GAQNO HARNESS")} ${muted("· THINKING")}`, machineLine(), ``];
+  if (!run) {
+    lines.push(muted(`nenhum run neste épico ainda — sem thinking pra mostrar`));
+  } else {
+    const status = run.status === "running" ? accent(`rodando há ${elapsed(run, now)}`) : run.exitCode === 0 ? "concluído" : `exit ${run.exitCode}`;
+    lines.push(`${bold(run.agent)} ${muted(`via ${run.provider} · ${status}`)}`);
+    lines.push(muted(run.task.slice(0, 100)), ``);
+    if (run.thinking) {
+      const thinkingLines = run.thinking.split("\n");
+      lines.push(...thinkingLines.slice(0, 34));
+      if (thinkingLines.length > 34) lines.push(muted(`… +${thinkingLines.length - 34} linhas de thinking`));
+      if (run.status === "running") lines.push(``, muted("thinking parcial — atualiza ao vivo conforme o provider streama"));
+    } else if (run.output) {
+      lines.push(muted("este provider não expôs thinking neste run — a última mensagem dele:"), ``, ...run.output.split("\n").slice(-12));
+    } else {
+      lines.push(muted("este provider não expôs thinking neste run"));
+    }
+  }
+  lines.push(``, dim("←/Esc: voltar pro épico"));
+  return lines.join("\n");
+}
+
 export function renderTui(data: TuiData, state: TuiState, now: number): string {
   if (state.view === "console") return renderConsole(state);
+  if (state.view === "thinking" && state.detailKey) return renderThinking(data, state, now);
   if (state.view === "detail" && state.detailKey) return renderEpicDetail(data, state, now);
   const { records, commits, epics } = data;
   const spin = SPINNER[state.frame % SPINNER.length];
@@ -353,13 +395,17 @@ export function renderEpicDetail(data: TuiData, state: TuiState, now: number): s
     lines.push(`${accent("◆")} ${bold(key)} ${muted("· épico só local (sem dados do tracker)")}`, ``);
   }
   const tree = epicTree(data.detail?.children ?? [], runs, data.detail?.v2runs ?? [], key);
-  const runLine = (r: RunRecord): string => {
+  const runLine = (r: RunRecord): string[] => {
+    const out: string[] = [];
     if (r.status === "running") {
-      return `${accent(spin)} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${r.task.slice(0, 56)}`;
+      out.push(`${accent(spin)} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${r.task.slice(0, 56)}`);
+    } else {
+      const mark = r.exitCode === 0 ? "✓" : "✗";
+      const message = lastMessage(r.output);
+      out.push(`${mark} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${elapsed(r, now)}${message ? ` ${muted("·")} "${message}"` : ` ${muted("·")} ${r.task.slice(0, 56)}`}`);
     }
-    const mark = r.exitCode === 0 ? "✓" : "✗";
-    const message = lastMessage(r.output);
-    return `${mark} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${elapsed(r, now)}${message ? ` ${muted("·")} "${message}"` : ` ${muted("·")} ${r.task.slice(0, 56)}`}`;
+    if (r.thinking) out.push(`   💭 ${muted(lastMessage(r.thinking, 90))}`);
+    return out;
   };
   const v2Lines = (v2: HarnessRun, indent: string): string[] => {
     const stateMark = v2.state === "done" ? statusDot("ok") : v2.state === "failed" ? statusDot("fail") : `${accent(spin)} ${v2.state}`;
@@ -377,7 +423,10 @@ export function renderEpicDetail(data: TuiData, state: TuiState, now: number): s
       const dot = child.category === "done" ? statusDot("ok") : child.category === "indeterminate" ? statusDot("running") : statusDot("fail");
       lines.push(`${dot} ${bold(child.key)} ${muted(`· ${child.status} ·`)} ${child.summary.slice(0, 64)}`);
       const ordered = [...node.runs.filter((r) => r.status === "running"), ...node.runs.filter((r) => r.status !== "running").reverse()];
-      for (const r of ordered.slice(0, 3)) lines.push(`  └─ ${runLine(r)}`);
+      for (const r of ordered.slice(0, 3)) {
+        const [first, ...rest] = runLine(r);
+        lines.push(`  └─ ${first}`, ...rest.map((l) => `     ${l}`));
+      }
       if (ordered.length > 3) lines.push(`  └─ ${muted(`… +${ordered.length - 3} runs`)}`);
       for (const v2 of node.v2runs.slice(0, 2)) lines.push(...v2Lines(v2, "  └─ "));
       if (!node.runs.length && !node.v2runs.length) lines.push(`  └─ ${muted("sem agentes ainda")}`);
@@ -390,9 +439,12 @@ export function renderEpicDetail(data: TuiData, state: TuiState, now: number): s
   if (!unRunning.length && !unFinished.length && !tree.unassignedV2.length) {
     lines.push(muted("  ninguém solto no épico agora — o trabalho aparece embaixo de cada filha"));
   }
-  for (const r of [...unRunning, ...unFinished]) lines.push(`  ${runLine(r)}`);
+  for (const r of [...unRunning, ...unFinished]) {
+    const [first, ...rest] = runLine(r);
+    lines.push(`  ${first}`, ...rest.map((l) => `  ${l}`));
+  }
   for (const v2 of tree.unassignedV2.slice(0, 3)) lines.push(...v2Lines(v2, "  "));
-  lines.push(``, dim("←/Esc: voltar · i: falar com o Maestro · :: comando · q: sair"));
+  lines.push(``, dim("←/Esc: voltar · t: thinking do agente · i: falar com o Maestro · :: comando · q: sair"));
   return lines.join("\n");
 }
 
@@ -438,7 +490,7 @@ export async function runTui(
     firstDraw = false;
   };
   const reload = async () => {
-    data = await load({ detailKey: state.view === "detail" ? state.detailKey : undefined });
+    data = await load({ detailKey: state.view === "detail" || state.view === "thinking" ? state.detailKey : undefined });
   };
   const onResize = () => draw();
   process.stdout.on("resize", onResize);

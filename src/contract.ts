@@ -17,6 +17,8 @@ export interface HarnessStep {
   input: unknown;
   status: "pending" | "ok" | "error";
   output?: unknown;
+  /** Thinking do executor neste passo, quando o provider expõe. */
+  thinking?: string;
   durationMs?: number;
 }
 

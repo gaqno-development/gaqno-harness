@@ -97,6 +97,7 @@ export async function runWork(
       run.usedCostUsd += result.costUsd ?? 0;
       step.status = result.exitCode === 0 ? "ok" : "error";
       step.output = result.text.slice(0, 4000);
+      if (result.thinking) step.thinking = result.thinking.slice(0, 4000);
       step.durationMs = Date.now() - started;
       await store.save(run);
       await store.emit({ runId: run.runId, type: "step", detail: `${step.id} ${step.status} em ${step.durationMs}ms` });

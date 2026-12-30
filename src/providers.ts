@@ -16,7 +16,7 @@ interface CaptureResult {
  * VmHWM (pico de RAM) a cada 200ms e lê utime+stime no fim. Fora do
  * Linux, os campos voltam ausentes — nunca estimados.
  */
-function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = 1_800_000): Promise<CaptureResult> {
+function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = 1_800_000, onStdoutChunk?: (chunk: string) => void): Promise<CaptureResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
     const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
@@ -39,7 +39,10 @@ function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = 1_80
           }
         }, 200)
       : undefined;
-    child.stdout.on("data", (d) => (stdout += d));
+    child.stdout.on("data", (d) => {
+      stdout += d;
+      onStdoutChunk?.(d.toString());
+    });
     child.stderr.on("data", (d) => (stderr += d));
     child.on("error", (err) => {
       clearTimeout(timer);
@@ -73,26 +76,94 @@ export const claudeCodeProvider: Provider = {
   },
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
     const started = Date.now();
-    const args = ["-p", input.prompt, "--output-format", "json"];
+    const args = ["-p", input.prompt, "--output-format", "stream-json", "--verbose"];
     if (input.model) args.push("--model", input.model);
-    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("claude", args, input.cwd, input.timeoutMs);
-    let text = stdout.trim();
-    let costUsd: number | undefined;
-    let tokensUsed: number | undefined;
-    try {
-      const parsed = JSON.parse(stdout) as { result?: string; total_cost_usd?: number; usage?: { input_tokens?: number; output_tokens?: number } };
-      if (parsed.result) text = parsed.result;
-      if (typeof parsed.total_cost_usd === "number") costUsd = parsed.total_cost_usd;
-      if (parsed.usage) tokensUsed = (parsed.usage.input_tokens ?? 0) + (parsed.usage.output_tokens ?? 0);
-    } catch {
-      // saída não-JSON: usa o stdout cru
-    }
+    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("claude", args, input.cwd, input.timeoutMs, streamProgress(input, parseClaudeStream));
+    const parsed = parseClaudeStream(stdout);
+    let text = parsed.text || stdout.trim();
     if (code !== 0 && stderr) text = `${text}\n[stderr] ${stderr.trim()}`.trim();
-    return { text, exitCode: code, durationMs: Date.now() - started, costUsd, tokensUsed, cpuMs, peakMemMb };
+    return { text, thinking: parsed.thinking, exitCode: code, durationMs: Date.now() - started, costUsd: parsed.costUsd, tokensUsed: parsed.tokensUsed, cpuMs, peakMemMb };
   },
 };
 
 /** Codex via o CLI `codex exec`. */
+/** Parser do stream-json do Claude Code: thinking e texto dos eventos assistant + o result final. */
+export function parseClaudeStream(stdout: string): { text: string; thinking?: string; costUsd?: number; tokensUsed?: number } {
+  let text = "";
+  let thinking = "";
+  let costUsd: number | undefined;
+  let tokensUsed: number | undefined;
+  for (const line of stdout.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const event = JSON.parse(line) as {
+        type?: string;
+        result?: string;
+        total_cost_usd?: number;
+        usage?: { input_tokens?: number; output_tokens?: number };
+        message?: { content?: { type: string; text?: string; thinking?: string }[] };
+      };
+      if (event.type === "assistant") {
+        for (const block of event.message?.content ?? []) {
+          if (block.type === "thinking" && block.thinking) thinking += (thinking ? "\n" : "") + block.thinking;
+          if (block.type === "text" && block.text) text += block.text;
+        }
+      }
+      if (event.type === "result") {
+        if (event.result) text = event.result;
+        if (typeof event.total_cost_usd === "number") costUsd = event.total_cost_usd;
+        if (event.usage) tokensUsed = (event.usage.input_tokens ?? 0) + (event.usage.output_tokens ?? 0);
+      }
+    } catch {
+      // linha não-JSON no stream: ignora
+    }
+  }
+  return { text, thinking: thinking || undefined, costUsd, tokensUsed };
+}
+
+/** Parser do --json do Codex: reasoning vira thinking, agent_message vira texto. Sem JSONL, o stdout cru é o texto. */
+export function parseCodexStream(stdout: string): { text: string; thinking?: string } {
+  let text = "";
+  let thinking = "";
+  let sawJson = false;
+  for (const line of stdout.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const event = JSON.parse(line) as { type?: string; item?: { type?: string; text?: string } };
+      if (event.item?.type === "reasoning" && event.item.text) {
+        sawJson = true;
+        thinking += (thinking ? "\n" : "") + event.item.text;
+      }
+      if (event.item?.type === "agent_message" && event.item.text) {
+        sawJson = true;
+        text = event.item.text;
+      }
+    } catch {
+      // não é JSONL
+    }
+  }
+  if (!sawJson) return { text: stdout.trim() };
+  return { text, thinking: thinking || undefined };
+}
+
+/** Alimenta o onProgress a cada linha completa do stream, com o acumulado parcial. */
+function streamProgress(input: ProviderRunInput, parse: (acc: string) => { text?: string; thinking?: string }): ((chunk: string) => void) | undefined {
+  if (!input.onProgress) return undefined;
+  let buffer = "";
+  let acc = "";
+  return (chunk) => {
+    buffer += chunk;
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      acc += line + "\n";
+      const partial = parse(acc);
+      void input.onProgress?.({ text: partial.text, thinking: partial.thinking });
+    }
+  };
+}
+
 export const codexProvider: Provider = {
   id: "codex",
   async available() {
@@ -101,11 +172,12 @@ export const codexProvider: Provider = {
   },
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
     const started = Date.now();
-    const args = ["exec", input.prompt];
+    const args = ["exec", "--json", input.prompt];
     if (input.model) args.push("--model", input.model);
-    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("codex", args, input.cwd, input.timeoutMs);
-    const text = (stdout.trim() || stderr.trim());
-    return { text, exitCode: code, durationMs: Date.now() - started, cpuMs, peakMemMb };
+    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("codex", args, input.cwd, input.timeoutMs, streamProgress(input, parseCodexStream));
+    const parsed = parseCodexStream(stdout);
+    const text = parsed.text || stderr.trim();
+    return { text, thinking: parsed.thinking, exitCode: code, durationMs: Date.now() - started, cpuMs, peakMemMb };
   },
 };
 
@@ -131,11 +203,12 @@ export const openRouterProvider: Provider = {
       return { text: `OpenRouter respondeu ${res.status}: ${body.slice(0, 500)}`, exitCode: 1, durationMs: Date.now() - started };
     }
     const data = (await res.json()) as {
-      choices?: { message?: { content?: string } }[];
+      choices?: { message?: { content?: string; reasoning?: string } }[];
       usage?: { cost?: number; prompt_tokens?: number; completion_tokens?: number };
     };
     return {
       text: data.choices?.[0]?.message?.content ?? "",
+      thinking: data.choices?.[0]?.message?.reasoning || undefined,
       exitCode: 0,
       durationMs: Date.now() - started,
       costUsd: data.usage?.cost,
@@ -187,8 +260,8 @@ export const ollamaProvider: Provider = {
     if (!res.ok) {
       return { text: `Ollama respondeu ${res.status}: ${(await res.text()).slice(0, 300)}`, exitCode: 1, durationMs: Date.now() - started, costUsd: 0 };
     }
-    const data = (await res.json()) as { message?: { content?: string } };
-    return { text: data.message?.content ?? "", exitCode: 0, durationMs: Date.now() - started, costUsd: 0 };
+    const data = (await res.json()) as { message?: { content?: string; thinking?: string } };
+    return { text: data.message?.content ?? "", thinking: data.message?.thinking || undefined, exitCode: 0, durationMs: Date.now() - started, costUsd: 0 };
   },
 };
 
