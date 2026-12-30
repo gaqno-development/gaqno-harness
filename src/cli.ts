@@ -57,7 +57,7 @@ function usage(): string {
   ].join("\n");
 }
 
-async function execute(mode: "run" | "dispatch", agentName: string, task: string, opts: { dryRun: boolean; provider?: string; model?: string; epic?: string }) {
+async function execute(mode: "run" | "dispatch", agentName: string, task: string, opts: { dryRun: boolean; provider?: string; model?: string; epic?: string; quiet?: boolean }) {
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), agentName);
   const skillTexts: string[] = [];
   for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
@@ -75,8 +75,10 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
   const availability = await provider.available();
   if (!availability.ok) throw new Error(`Provider ${provider.id} indisponível: ${availability.detail}`);
 
+  // quiet = chamado de dentro da TUI (despacho do Maestro): nada de spinner
+  // nem print na tela — quem mostra o trabalho é o board, pelo run record.
   const { startSpinner } = await import("./ascii.js");
-  const stopSpinner = startSpinner(`${agent.name} via ${provider.id} trabalhando…`);
+  const stopSpinner = opts.quiet ? () => {} : startSpinner(`${agent.name} via ${provider.id} trabalhando…`);
   const record = await runAndRecord(RUNS_DIR, {
     agent: agent.name,
     provider,
@@ -88,10 +90,12 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     cwd: process.cwd(),
   });
   stopSpinner();
-  console.log(record.output);
-  const cost = record.costUsd !== undefined ? ` · custo US$ ${record.costUsd.toFixed(4)}` : "";
-  console.error(`\n[harness] ${agent.name} via ${provider.id} em ${(record.durationMs / 1000).toFixed(1)}s${cost} · record: .harness/runs/${record.id}.json`);
-  if (record.exitCode !== 0) process.exitCode = record.exitCode;
+  if (!opts.quiet) {
+    console.log(record.output);
+    const cost = record.costUsd !== undefined ? ` · custo US$ ${record.costUsd.toFixed(4)}` : "";
+    console.error(`\n[harness] ${agent.name} via ${provider.id} em ${(record.durationMs / 1000).toFixed(1)}s${cost} · record: .harness/runs/${record.id}.json`);
+    if (record.exitCode !== 0) process.exitCode = record.exitCode;
+  }
 }
 
 async function readAllRuns(): Promise<RunRecord[]> {
@@ -122,7 +126,8 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
   const { TraceStore } = await import("./trace.js");
   const v2store = new TraceStore(join(RUNS_DIR, "..", "v2-runs"), join(RUNS_DIR, "..", "traces"));
   const v2runs = (await v2store.list()).slice(0, 10);
-  const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()), epics, v2runs };
+  const { loadConfig } = await import("./config.js");
+  const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()), epics, v2runs, budgets: (await loadConfig()).budgets };
   if (view?.detailKey) {
     let children: import("./tracker.js").TrackerIssue[] = [];
     const cached = childrenCache.get(view.detailKey);
@@ -170,7 +175,7 @@ async function maestroAnswer(
   const notes: string[] = [];
   for (const action of actions.slice(0, 2)) {
     try {
-      await execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic });
+      await execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, quiet: true });
       notes.push(`▶ despachei ${action.agent}${action.epic ? ` no ${action.epic}` : ""}: ${action.task}`);
     } catch (err) {
       notes.push(`⚠ despacho pro ${action.agent} falhou: ${(err as Error).message}`);

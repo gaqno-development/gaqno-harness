@@ -14,6 +14,8 @@ export interface HarnessConfig {
   github?: { token?: string; owner: string; ownerType: "org" | "user"; projectNumber: number };
   /** Board ativo: qual BoardProvider o harness usa (jira | github). */
   board?: { provider: string };
+  /** Limites por provider pra janela de 5h (o board mostra o consumo contra eles). */
+  budgets?: Record<string, { costUsd?: number; tokens?: number }>;
 }
 
 export const CONFIG_PATH = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "gaqno-harness", "config.json");

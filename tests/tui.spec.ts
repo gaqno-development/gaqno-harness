@@ -159,14 +159,39 @@ describe("progressBar", () => {
 });
 
 describe("renderTui (board)", () => {
-  it("épico do tracker vira linha selecionável com início e ETA; Maestro aparece no topo", () => {
+  it("épico do tracker vira linha de COLUNAS com o nome do épico; Maestro aparece no topo", () => {
     const data: TuiData = { records: [], commits: [], epics: [epicProgress({})] };
     const out = renderTui(data, initialTuiState(), Date.now());
     expect(out).toContain("MTPLK-1");
+    expect(out).toContain("Nova tela de Campanhas");
     expect(out).toContain("2/10");
-    expect(out).toContain("início 10/12");
-    expect(out).toContain("ETA 20/01");
+    expect(out).toContain("ÉPICO");
+    expect(out).toContain("AGENTES");
     expect(out).toContain("Maestro");
+  });
+
+  it("s cicla a coluna de ordenação e S inverte o sentido", () => {
+    let s = initialTuiState();
+    expect(s.sortKey).toBe("activity");
+    s = applyKey(s, "s", keys).state;
+    expect(s.sortKey).toBe("progress");
+    s = applyKey(s, "s", keys).state;
+    expect(s.sortKey).toBe("cost");
+    expect(applyKey(s, "S", keys).state.sortDir).toBe(1);
+  });
+
+  it("o painel de providers mostra o consumo da janela de 5h", () => {
+    const data: TuiData = {
+      records: [
+        record({ epic: "MTPLK-1", provider: "claude-code", costUsd: 1.25, tokensUsed: 4000, startedAt: new Date().toISOString() }),
+      ],
+      commits: [],
+      epics: [epicProgress({})],
+    };
+    const out = renderTui(data, initialTuiState(), Date.now());
+    expect(out).toContain("JANELA DE 5H");
+    expect(out).toContain("claude-code");
+    expect(out).toContain("$1.25");
   });
 
   it("a conversa e o input aparecem acima do board", () => {
@@ -231,5 +256,32 @@ describe("renderEpicDetail", () => {
     expect(out).toContain("pipeline v2");
     expect(out).toContain("✓ t1");
     expect(out).toContain("… t2");
+  });
+
+  it("a árvore: embaixo de cada filha, os agentes dela e a última mensagem de cada um", () => {
+    const children: TrackerIssue[] = [
+      { key: "MTPLK-11", summary: "Montar a grade", status: "Em desenvolvimento", type: "Task", category: "indeterminate" },
+      { key: "MTPLK-12", summary: "Publicar a campanha", status: "A fazer", type: "Task", category: "new" },
+    ];
+    const data: TuiData = {
+      records: [
+        record({ epic: "MTPLK-1", task: "MTPLK-11: montar a grade", agent: "clara", output: "comecei\n grade montada, faltam os testes" }),
+        record({ epic: "MTPLK-1", task: "MTPLK-11: conferir preços", agent: "rafa", status: "running", startedAt: new Date(Date.now() - 65_000).toISOString() }),
+      ],
+      commits: [],
+      epics: [epicProgress({})],
+      detail: { children, v2runs: [] },
+    };
+    const state = { ...initialTuiState(), view: "detail" as const, detailKey: "MTPLK-1" };
+    const out = renderEpicDetail(data, state, Date.now());
+    const filhaIdx = out.indexOf("MTPLK-11");
+    const claraIdx = out.indexOf("clara");
+    const outraFilhaIdx = out.indexOf("MTPLK-12");
+    expect(filhaIdx).toBeGreaterThan(-1);
+    expect(claraIdx).toBeGreaterThan(filhaIdx);
+    expect(claraIdx).toBeLessThan(outraFilhaIdx);
+    expect(out).toContain("grade montada, faltam os testes");
+    expect(out).toContain("rodando há 1m05s");
+    expect(out).toContain("└─");
   });
 });

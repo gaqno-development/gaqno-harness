@@ -52,6 +52,7 @@ export interface RunRecord {
   durationMs: number;
   exitCode: number;
   costUsd?: number;
+  tokensUsed?: number;
   cpuMs?: number;
   peakMemMb?: number;
   output: string;

@@ -35,6 +35,7 @@ export async function runAndRecord(
     durationMs: result.durationMs,
     exitCode: result.exitCode,
     costUsd: result.costUsd,
+    tokensUsed: result.tokensUsed,
     cpuMs: result.cpuMs,
     peakMemMb: result.peakMemMb,
     output: result.text,

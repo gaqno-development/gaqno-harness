@@ -1,9 +1,11 @@
 import { emitKeypressEvents } from "node:readline";
-import { groupRunsByEpic } from "./board.js";
+import { boardRows, groupRunsByEpic, sortRows, SORT_KEYS, type BoardRow, type SortKey } from "./board.js";
 import type { HarnessRun } from "./contract.js";
 import { fmtDay, fmtDayFull, type EpicProgress } from "./epics.js";
 import { machineLine, resourcesLabel } from "./sysinfo.js";
-import { accent, bold, dim, muted, progressBarColored, selected as selectedStyle, statusDot, truncateVisible } from "./theme.js";
+import { accent, bold, dim, muted, padEndVisible, progressBarColored, selected as selectedStyle, statusDot, truncateVisible } from "./theme.js";
+import { epicTree, lastMessage } from "./tree.js";
+import { providerUsage, renderProviderUsage } from "./usage.js";
 import type { TrackerIssue } from "./tracker.js";
 import type { RunRecord } from "./types.js";
 
@@ -23,6 +25,7 @@ export interface TuiData {
   commits: string[];
   epics?: EpicProgress[];
   v2runs?: HarnessRun[];
+  budgets?: import("./usage.js").Budgets;
   detail?: { children: TrackerIssue[]; v2runs: HarnessRun[] };
 }
 
@@ -39,6 +42,8 @@ export interface TuiState {
   input: string;
   chat: ChatEntry[];
   output?: { title: string; lines: string[] };
+  sortKey: SortKey;
+  sortDir: 1 | -1;
   paused: boolean;
   help: boolean;
   quit: boolean;
@@ -51,6 +56,8 @@ export const initialTuiState = (): TuiState => ({
   mode: "nav",
   input: "",
   chat: [],
+  sortKey: "activity",
+  sortDir: -1,
   paused: false,
   help: false,
   quit: false,
@@ -180,6 +187,14 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
         refresh = true;
       }
       break;
+    case "s": {
+      const i = SORT_KEYS.indexOf(next.sortKey);
+      next.sortKey = SORT_KEYS[(i + 1) % SORT_KEYS.length];
+      break;
+    }
+    case "S":
+      next.sortDir = next.sortDir === 1 ? -1 : 1;
+      break;
     case "r":
       refresh = true;
       break;
@@ -198,6 +213,16 @@ export function progressBar(ok: number, total: number, width = 16): string {
   if (total === 0) return "░".repeat(width);
   const filled = Math.round((ok / total) * width);
   return "█".repeat(filled) + "░".repeat(width - filled);
+}
+
+/** Atividade recente: hoje mostra a hora; antes, o dia/mês. */
+export function fmtActivity(iso: string, now: number): string {
+  const date = new Date(iso);
+  const today = new Date(now);
+  const sameDay = date.getDate() === today.getDate() && date.getMonth() === today.getMonth() && date.getFullYear() === today.getFullYear();
+  return sameDay
+    ? date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
 }
 
 function elapsed(r: RunRecord, now: number): string {
@@ -242,8 +267,6 @@ export function renderTui(data: TuiData, state: TuiState, now: number): string {
   if (state.view === "console") return renderConsole(state);
   if (state.view === "detail" && state.detailKey) return renderEpicDetail(data, state, now);
   const { records, commits, epics } = data;
-  const groups = groupRunsByEpic(records);
-  const keys = allEpicKeys(records, epics);
   const spin = SPINNER[state.frame % SPINNER.length];
   const lines: string[] = [
     `${accent("◆")} ${bold("GAQNO HARNESS")} ${muted("· ÉPICOS")}${state.paused ? ` ${muted("· ⏸ pausado (p retoma)")}` : ""}`,
@@ -251,31 +274,41 @@ export function renderTui(data: TuiData, state: TuiState, now: number): string {
     ``,
     ...chatLines(state, spin),
   ];
-  if (epics) {
-    epics.forEach(({ epic, childrenTotal, childrenDone, eta }, i) => {
-      const isSelected = state.selected === i;
-      const cursor = isSelected ? "❯" : " ";
-      const progress = childrenTotal ? `${progressBarColored(childrenDone, childrenTotal)} ${childrenDone}/${childrenTotal}` : muted("sem filhas");
-      const dates = epic.created ? muted(` · início ${fmtDay(epic.created)}${eta ? ` · ETA ${fmtDay(eta)}` : ""}`) : "";
-      const row = `${cursor} ${accent("◆")} ${bold(epic.key)} ${muted(`· ${epic.status} ·`)} ${progress}${dates} ${muted(`· ${epic.summary.slice(0, 52)}`)}`;
-      lines.push(isSelected ? selectedStyle(row) : row);
-    });
-    if (epics.length) lines.push(``);
+  const usage = providerUsage(records, now);
+  if (usage.size) {
+    lines.push(muted(`PROVIDERS · JANELA DE 5H`), renderProviderUsage(usage, data.budgets), ``);
   }
-  const trackerKeys = new Set((epics ?? []).map((e) => e.epic.key));
-  const localKeys = keys.filter((k) => !trackerKeys.has(k));
-  if (!keys.length) lines.push("Nenhum épico ou run ainda. Despache com --epic <KEY> ou fale com o Maestro (i).");
-  localKeys.forEach((epic) => {
-    const i = keys.indexOf(epic);
-    const runs = groups.get(epic)!;
-    const ok = runs.filter((r) => r.exitCode === 0 && r.status !== "running").length;
-    const running = runs.filter((r) => r.status === "running");
-    const isSelected = i === state.selected;
-    const cursor = isSelected ? "❯" : " ";
-    const runMark = running.length ? ` ${accent(spin)} ${running.length} rodando` : "";
-    const row = `${cursor} ${bold(epic)}  ${progressBarColored(ok, runs.length)} ${ok}/${runs.length} ok · ${resourcesLabel(runs)}${runMark} ${muted("(só local)")}`;
-    lines.push(isSelected ? selectedStyle(row) : row);
-  });
+  const rows = sortRows(boardRows(records, epics), state.sortKey, state.sortDir);
+  if (!rows.length) {
+    lines.push("Nenhum épico ou run ainda. Despache com --epic <KEY> ou fale com o Maestro (i).");
+  } else {
+    const marker = (k: SortKey, label: string) => (state.sortKey === k ? `${label}${state.sortDir === -1 ? "▼" : "▲"}` : label);
+    const header =
+      `  ${padEndVisible(muted("ÉPICO"), 13)}` +
+      `${padEndVisible(muted(marker("name", "NOME")), 36)}` +
+      `${padEndVisible(muted(marker("progress", "PROGRESSO")), 17)}` +
+      `${padEndVisible(muted(marker("agents", "AGENTES")), 24)}` +
+      `${padEndVisible(muted(marker("cost", "CUSTO")), 8)}` +
+      `${muted(marker("activity", "ATIV"))}`;
+    lines.push(header);
+    rows.forEach((row, i) => {
+      const isSelected = i === state.selected;
+      const cursor = isSelected ? "❯" : " ";
+      const agentsCell = [
+        ...row.agentsRunning.map((a) => `${a} ${accent("●")}`),
+        ...row.agentsUsed.filter((a) => !row.agentsRunning.includes(a)),
+      ].join(", ");
+      const activity = fmtActivity(row.lastActivity, now);
+      const text =
+        `${cursor} ${padEndVisible(bold(row.key), 13)}` +
+        `${padEndVisible(truncateVisible(row.name, 35), 36)}` +
+        `${padEndVisible(`${progressBarColored(row.done, row.total)} ${row.done}/${row.total}`, 17)}` +
+        `${padEndVisible(truncateVisible(agentsCell || muted("—"), 23), 24)}` +
+        `${padEndVisible(row.costUsd > 0 ? `$${row.costUsd.toFixed(2)}` : muted("—"), 8)}` +
+        `${muted(activity)}`;
+      lines.push(isSelected ? selectedStyle(text) : text);
+    });
+  }
   if (commits.length) {
     lines.push(``, muted(`COMMITS RECENTES`));
     for (const c of commits.slice(0, 5)) lines.push(`  ${dim(c)}`);
@@ -284,8 +317,8 @@ export function renderTui(data: TuiData, state: TuiState, now: number): string {
     ``,
     dim(
       state.help
-        ? "↑/↓ ou j/k: navegar · Enter/→: abrir o épico (agentes ao vivo) · i: falar com o Maestro · :: rodar um comando sem sair (roster, preset install, dispatch…) · r: atualizar · p: pausar · q: sair"
-        : "Enter: abrir épico · i: Maestro · :: comando · ?: ajuda · q: sair",
+        ? "↑/↓ ou j/k: navegar · Enter/→: abrir o épico (agentes ao vivo) · s: ordenar por outra coluna · S: inverter a ordem · i: falar com o Maestro · :: rodar um comando sem sair (roster, preset install, dispatch…) · r: atualizar · p: pausar · q: sair"
+        : "Enter: abrir épico · s: ordenar · i: Maestro · :: comando · ?: ajuda · q: sair",
     ),
   );
   return lines.join("\n");
@@ -319,37 +352,47 @@ export function renderEpicDetail(data: TuiData, state: TuiState, now: number): s
   } else {
     lines.push(`${accent("◆")} ${bold(key)} ${muted("· épico só local (sem dados do tracker)")}`, ``);
   }
-  const children = data.detail?.children ?? [];
-  if (children.length) {
+  const tree = epicTree(data.detail?.children ?? [], runs, data.detail?.v2runs ?? [], key);
+  const runLine = (r: RunRecord): string => {
+    if (r.status === "running") {
+      return `${accent(spin)} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${r.task.slice(0, 56)}`;
+    }
+    const mark = r.exitCode === 0 ? "✓" : "✗";
+    const message = lastMessage(r.output);
+    return `${mark} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${elapsed(r, now)}${message ? ` ${muted("·")} "${message}"` : ` ${muted("·")} ${r.task.slice(0, 56)}`}`;
+  };
+  const v2Lines = (v2: HarnessRun, indent: string): string[] => {
+    const stateMark = v2.state === "done" ? statusDot("ok") : v2.state === "failed" ? statusDot("fail") : `${accent(spin)} ${v2.state}`;
+    const out = [`${indent}${stateMark} ${muted("·")} ${bold("pipeline v2")} ${muted(`· tentativa ${v2.attempt}/${v2.maxAttempts} · tokens ${v2.usedTokens} ·`)} ${v2.title.slice(0, 48)}`];
+    for (const step of v2.steps.slice(0, 6)) {
+      const mark = step.status === "ok" ? "✓" : step.status === "error" ? "✗" : "…";
+      out.push(`${indent}  ${mark} ${step.id} ${muted(String((step.input as { title?: string })?.title ?? "").slice(0, 56))}`);
+    }
+    return out;
+  };
+  if (tree.children.length) {
     lines.push(bold("FILHAS"));
-    for (const child of children.slice(0, 10)) {
+    for (const node of tree.children.slice(0, 8)) {
+      const child = node.issue;
       const dot = child.category === "done" ? statusDot("ok") : child.category === "indeterminate" ? statusDot("running") : statusDot("fail");
-      lines.push(`  ${dot} ${bold(child.key)} ${muted(`· ${child.status} ·`)} ${child.summary.slice(0, 64)}`);
+      lines.push(`${dot} ${bold(child.key)} ${muted(`· ${child.status} ·`)} ${child.summary.slice(0, 64)}`);
+      const ordered = [...node.runs.filter((r) => r.status === "running"), ...node.runs.filter((r) => r.status !== "running").reverse()];
+      for (const r of ordered.slice(0, 3)) lines.push(`  └─ ${runLine(r)}`);
+      if (ordered.length > 3) lines.push(`  └─ ${muted(`… +${ordered.length - 3} runs`)}`);
+      for (const v2 of node.v2runs.slice(0, 2)) lines.push(...v2Lines(v2, "  └─ "));
+      if (!node.runs.length && !node.v2runs.length) lines.push(`  └─ ${muted("sem agentes ainda")}`);
     }
     lines.push(``);
   }
-  lines.push(bold("AGENTES TRABALHANDO"));
-  const running = runs.filter((r) => r.status === "running");
-  const finished = runs.filter((r) => r.status !== "running").slice(-4).reverse();
-  if (!running.length && !finished.length && !(data.detail?.v2runs.length ?? 0)) {
-    lines.push(muted("  ninguém neste épico agora — despache com --epic ou peça ao Maestro (i)"));
+  lines.push(bold("AGENTES NO ÉPICO"));
+  const unRunning = tree.unassigned.filter((r) => r.status === "running");
+  const unFinished = tree.unassigned.filter((r) => r.status !== "running").slice(-4).reverse();
+  if (!unRunning.length && !unFinished.length && !tree.unassignedV2.length) {
+    lines.push(muted("  ninguém solto no épico agora — o trabalho aparece embaixo de cada filha"));
   }
-  for (const r of running) {
-    lines.push(`  ${accent(spin)} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${r.task.slice(0, 64)}`);
-  }
-  for (const r of finished) {
-    const mark = r.exitCode === 0 ? `${statusDot("ok")} ok` : `${statusDot("fail")} exit ${r.exitCode}`;
-    lines.push(`  ${mark} ${muted("·")} ${r.agent} ${muted(`via ${r.provider}`)} · ${elapsed(r, now)} ${muted("·")} ${r.task.slice(0, 64)}`);
-  }
-  for (const v2 of (data.detail?.v2runs ?? []).slice(0, 3)) {
-    const stateMark = v2.state === "done" ? statusDot("ok") : v2.state === "failed" ? statusDot("fail") : `${accent(spin)} ${v2.state}`;
-    lines.push(`  ${stateMark} ${muted("·")} ${bold("pipeline v2")} ${muted(`· tentativa ${v2.attempt}/${v2.maxAttempts} · tokens ${v2.usedTokens} ·`)} ${v2.title.slice(0, 48)}`);
-    for (const step of v2.steps.slice(0, 6)) {
-      const mark = step.status === "ok" ? "✓" : step.status === "error" ? "✗" : "…";
-      lines.push(`      ${mark} ${step.id} ${muted(String((step.input as { title?: string })?.title ?? "").slice(0, 56))}`);
-    }
-  }
-  lines.push(``, dim("←/Esc: voltar · i: falar com o Maestro · q: sair"));
+  for (const r of [...unRunning, ...unFinished]) lines.push(`  ${runLine(r)}`);
+  for (const v2 of tree.unassignedV2.slice(0, 3)) lines.push(...v2Lines(v2, "  "));
+  lines.push(``, dim("←/Esc: voltar · i: falar com o Maestro · :: comando · q: sair"));
   return lines.join("\n");
 }
 
@@ -407,7 +450,8 @@ export async function runTui(
   await new Promise<void>((resolve) => {
     stdin.on("keypress", async (_str, key: { sequence?: string; name?: string; ctrl?: boolean }) => {
       const seq = normalizeKey(key.sequence ?? "", key);
-      const result = applyKey(state, seq, allEpicKeys(data.records, data.epics));
+      const sortedKeys = sortRows(boardRows(data.records, data.epics), state.sortKey, state.sortDir).map((r) => r.key);
+      const result = applyKey(state, seq, sortedKeys);
       state = result.state;
       if (result.submit) {
         const message = result.submit;
