@@ -1,0 +1,3 @@
+# Só silencia o aviso gitignore-fallback do npm ao instalar via git (npx).
+# O pacote roda do fonte + dist gerado no prepare; nada é excluído daqui.
+*.log
