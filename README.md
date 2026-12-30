@@ -32,7 +32,16 @@ Na TUI: **↑/↓** ou **j/k** navegam entre épicos · **Enter** expande/recolh
 node dist/cli.js dispatch dev "tarefa" --epic GAQ-123   # run ligado a um épico
 node dist/cli.js tracker         # status da integração com o Jira
 node dist/cli.js tracker epic GAQ-123   # épico e issues filhas, ao vivo no Jira
+node dist/cli.js epics           # épicos em andamento associados a você, ao vivo no Jira
+node dist/cli.js connect         # wizard: valida e salva OpenRouter e Jira
+node dist/cli.js improve dev "tarefa" --k 2   # loop de melhoria do prompt (Harness²)
 ```
+
+O board abre com tela de loading (logo ASCII + spinner), mostra CPU/RAM da máquina no cabeçalho e o consumo por épico (tempo de parede, CPU e pico de RAM dos processos dos provedores, medidos via /proc no Linux, mais o custo). Durante `run`/`dispatch`, um spinner roda no stderr enquanto o provedor trabalha.
+
+## Improve (método Harness², Google Research)
+
+`improve` roda o loop Propose–Probe–Compose do [Harness²](https://github.com/google-research/harness2) (Apache-2.0) sobre os agentes declarativos: um improver propõe K variantes do prompt do agente, a mesma tarefa roda na base e em cada variante, um juiz escolhe a vencedora contra os critérios do brief, a lição é registrada em `harness/lessons.md` e o prompt vencedor substitui o do agente (o original fica em backup `.bak-<data>` ao lado). Os pesos do modelo nunca mudam: quem evolui é o harness.
 
 ## Jira (REST)
 

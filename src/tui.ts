@@ -1,5 +1,6 @@
 import { emitKeypressEvents } from "node:readline";
 import { groupRunsByEpic } from "./board.js";
+import { machineLine, resourcesLabel } from "./sysinfo.js";
 import type { RunRecord } from "./types.js";
 
 /**
@@ -83,6 +84,7 @@ export function renderTui(records: RunRecord[], commits: string[], state: TuiSta
   const spin = SPINNER[state.frame % SPINNER.length];
   const lines: string[] = [
     `GAQNO HARNESS · ÉPICOS ${state.paused ? "· ⏸ pausado (p retoma)" : ""}`,
+    machineLine(),
     ``,
   ];
   if (epics) {
@@ -97,14 +99,16 @@ export function renderTui(records: RunRecord[], commits: string[], state: TuiSta
     const runs = groups.get(epic)!;
     const ok = runs.filter((r) => r.exitCode === 0 && r.status !== "running").length;
     const running = runs.filter((r) => r.status === "running");
-    const cost = runs.reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
     const cursor = i === state.selected ? "❯" : " ";
     const runMark = running.length ? ` ${spin} ${running.length} rodando` : "";
-    lines.push(`${cursor} ${epic}  ${progressBar(ok, runs.length)} ${ok}/${runs.length} ok · US$ ${cost.toFixed(4)}${runMark}`);
+    lines.push(`${cursor} ${epic}  ${progressBar(ok, runs.length)} ${ok}/${runs.length} ok · ${resourcesLabel(runs)}${runMark}`);
     if (state.expanded.has(epic)) {
       for (const r of [...runs].reverse().slice(0, 6)) {
         const mark = r.status === "running" ? `${spin} rodando` : r.exitCode === 0 ? "✓ ok" : `✗ exit ${r.exitCode}`;
-        lines.push(`    ${mark} · ${r.agent} via ${r.provider} · ${elapsed(r, now)} · ${r.task.slice(0, 64)}`);
+        const res = r.status === "done" && (r.cpuMs !== undefined || r.peakMemMb !== undefined)
+          ? ` · CPU ${((r.cpuMs ?? 0) / 1000).toFixed(1)}s · RAM pico ${(r.peakMemMb ?? 0).toFixed(0)} MB`
+          : "";
+        lines.push(`    ${mark} · ${r.agent} via ${r.provider} · ${elapsed(r, now)}${res} · ${r.task.slice(0, 64)}`);
       }
     }
   });
@@ -121,7 +125,8 @@ export async function runTui(
   load: () => Promise<{ records: RunRecord[]; commits: string[]; epics?: import("./epics.js").EpicProgress[] }>,
 ): Promise<void> {
   let state = initialTuiState();
-  let data = await load();
+  const { withSplash } = await import("./ascii.js");
+  let data = await withSplash("carregando épicos, agentes e tracker…", load);
   const stdin = process.stdin;
   stdin.setRawMode?.(true);
   stdin.resume();

@@ -12,6 +12,10 @@ export interface ProviderRunResult {
   exitCode: number;
   durationMs: number;
   costUsd?: number;
+  /** CPU do processo filho (ms de usuário+sistema, via /proc no Linux). Ausente em provedor via API. */
+  cpuMs?: number;
+  /** Pico de memória residente do processo filho em MB (VmHWM do /proc). Ausente em provedor via API. */
+  peakMemMb?: number;
 }
 
 export interface Provider {
@@ -36,7 +40,7 @@ export interface RunRecord {
   agent: string;
   provider: string;
   model?: string;
-  mode: "run" | "dispatch";
+  mode: "run" | "dispatch" | "improve";
   /** Chave do épico no tracker (ex.: GAQ-123) quando o run nasce de um despacho de épico. */
   epic?: string;
   /** "running" enquanto o provedor executa (record gravado no início e regravado no fim); ausente = done (records antigos). */
@@ -46,5 +50,7 @@ export interface RunRecord {
   durationMs: number;
   exitCode: number;
   costUsd?: number;
+  cpuMs?: number;
+  peakMemMb?: number;
   output: string;
 }

@@ -7,6 +7,7 @@ import { applyConfigToEnv } from "./config.js";
 import { assemblePrompt, buildBrief } from "./brief.js";
 import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
 import { PROVIDERS, getProvider } from "./providers.js";
+import { runAndRecord } from "./run.js";
 import type { RunRecord } from "./types.js";
 
 // Ordem dos declarativos: HARNESS_DIR > ./harness do projeto atual > o
@@ -35,6 +36,7 @@ function usage(): string {
     `  tracker                      status da integração com o tracker (Jira REST)`,
     `  tracker epic <KEY>           mostra o épico e as issues filhas no Jira`,
     `  connect                      wizard de conexão: valida e salva OpenRouter e Jira`,
+    `  improve <agente> "<tarefa>"  loop do Harness² (Google): propõe variantes do prompt, sonda, compõe e adota a vencedora (--k variantes)`,
     ``,
     `Opções: --dry-run (só mostra o prompt montado), --provider <id> (sobrepõe o do agente), --model <id>, --epic <KEY> (liga o run a um épico)`,
     `Ambiente: HARNESS_DIR (default ./harness), OPENROUTER_API_KEY (provedor openrouter)`,
@@ -59,39 +61,23 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
   const availability = await provider.available();
   if (!availability.ok) throw new Error(`Provider ${provider.id} indisponível: ${availability.detail}`);
 
-  const startedAt = new Date();
-  const record: RunRecord = {
-    id: `${startedAt.toISOString().replace(/[:.]/g, "-")}-${agent.name}`,
+  const { startSpinner } = await import("./ascii.js");
+  const stopSpinner = startSpinner(`${agent.name} via ${provider.id} trabalhando…`);
+  const record = await runAndRecord(RUNS_DIR, {
     agent: agent.name,
-    provider: provider.id,
+    provider,
     model,
     mode,
     epic: opts.epic,
     task,
-    startedAt: startedAt.toISOString(),
-    durationMs: 0,
-    exitCode: 0,
-    output: "",
-    status: "running",
-  };
-  await mkdir(RUNS_DIR, { recursive: true });
-  const recordPath = join(RUNS_DIR, `${record.id}.json`);
-  // O record nasce "running" pra o board/TUI mostrarem progresso ao vivo;
-  // o mesmo arquivo é regravado como "done" quando o provedor volta.
-  await writeFile(recordPath, JSON.stringify(record, null, 2));
-  const result = await provider.run({ prompt, model, cwd: process.cwd() });
-  Object.assign(record, {
-    durationMs: result.durationMs,
-    exitCode: result.exitCode,
-    costUsd: result.costUsd,
-    output: result.text,
-    status: "done" as const,
+    prompt,
+    cwd: process.cwd(),
   });
-  await writeFile(recordPath, JSON.stringify(record, null, 2));
-  console.log(result.text);
-  const cost = result.costUsd !== undefined ? ` · custo US$ ${result.costUsd.toFixed(4)}` : "";
-  console.error(`\n[harness] ${agent.name} via ${provider.id} em ${(result.durationMs / 1000).toFixed(1)}s${cost} · record: .harness/runs/${record.id}.json`);
-  if (result.exitCode !== 0) process.exitCode = result.exitCode;
+  stopSpinner();
+  console.log(record.output);
+  const cost = record.costUsd !== undefined ? ` · custo US$ ${record.costUsd.toFixed(4)}` : "";
+  console.error(`\n[harness] ${agent.name} via ${provider.id} em ${(record.durationMs / 1000).toFixed(1)}s${cost} · record: .harness/runs/${record.id}.json`);
+  if (record.exitCode !== 0) process.exitCode = record.exitCode;
 }
 
 async function readAllRuns(): Promise<RunRecord[]> {
@@ -112,7 +98,9 @@ async function main() {
     const i = rest.indexOf(flag);
     return i >= 0 ? rest[i + 1] : undefined;
   };
-  const positional = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--provider" && rest[i - 1] !== "--model" && rest[i - 1] !== "--epic");
+  const positional = rest.filter(
+    (a, i) => !a.startsWith("--") && !["--provider", "--model", "--epic", "--k"].includes(rest[i - 1]),
+  );
 
   switch (cmd) {
     case "agents": {
@@ -172,6 +160,35 @@ async function main() {
       if (!tracker.configured().ok) throw new Error(`Jira não configurado: ${tracker.configured().detail}. Rode: gaqno-harness connect`);
       const { fetchEpicsProgress, renderEpics } = await import("./epics.js");
       console.log(renderEpics(await fetchEpicsProgress(tracker)));
+      break;
+    }
+    case "improve": {
+      const [agentName, ...taskParts] = positional;
+      const task = taskParts.join(" ");
+      if (!agentName || !task) throw new Error(`Uso: gaqno-harness improve <agente> "<tarefa>" [--k 2]`);
+      const agent = await loadAgent(join(HARNESS_DIR, "agents"), agentName);
+      const provider = getProvider(optValue("--provider") ?? agent.provider);
+      const availability = await provider.available();
+      if (!availability.ok) throw new Error(`Provider ${provider.id} indisponível: ${availability.detail}`);
+      const { runImprove } = await import("./improve.js");
+      const k = Number(optValue("--k") ?? 2);
+      console.error(`[harness] improve: propondo ${k} variantes, sondando base + variantes e compondo…`);
+      const result = await runImprove({
+        agent,
+        task,
+        k,
+        executor: provider,
+        improver: provider,
+        judge: provider,
+        harnessDir: HARNESS_DIR,
+        runsDir: RUNS_DIR,
+        cwd: process.cwd(),
+        epic: optValue("--epic"),
+      });
+      console.log(
+        `improve concluído · variantes sondadas: ${result.variants} · escolha: ${result.choice === "base" ? "base (prompt atual venceu)" : `variante ${result.choice}`} · adotada no arquivo: ${result.adopted ? "sim (backup criado)" : "não"}`,
+      );
+      if (result.lesson) console.log(`lição registrada: ${result.lesson}`);
       break;
     }
     case "connect": {

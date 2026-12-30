@@ -1,21 +1,56 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { parseCpuTicks, parseVmHwmKb } from "./sysinfo.js";
 import type { Provider, ProviderRunInput, ProviderRunResult } from "./types.js";
 
-function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = 1_800_000): Promise<{ stdout: string; stderr: string; code: number }> {
+interface CaptureResult {
+  stdout: string;
+  stderr: string;
+  code: number;
+  cpuMs?: number;
+  peakMemMb?: number;
+}
+
+/**
+ * Spawn com medição de recursos do filho via /proc (Linux): amostra o
+ * VmHWM (pico de RAM) a cada 200ms e lê utime+stime no fim. Fora do
+ * Linux, os campos voltam ausentes — nunca estimados.
+ */
+function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = 1_800_000): Promise<CaptureResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
     const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
     let stdout = "";
     let stderr = "";
+    let peakKb = 0;
+    let lastTicks: number | undefined;
+    const sampler = child.pid
+      ? setInterval(() => {
+          try {
+            const kb = parseVmHwmKb(readFileSync(`/proc/${child.pid}/status`, "utf8"));
+            if (kb && kb > peakKb) peakKb = kb;
+            // O /proc some quando o processo fecha: guarda os ticks a cada
+            // amostra em vez de tentar ler no close (erro ≤ 200ms, honesto).
+            const ticks = parseCpuTicks(readFileSync(`/proc/${child.pid}/stat`, "utf8"));
+            if (ticks !== undefined) lastTicks = ticks;
+          } catch {
+            // processo já saiu ou /proc indisponível: para de amostrar
+            clearInterval(sampler);
+          }
+        }, 200)
+      : undefined;
     child.stdout.on("data", (d) => (stdout += d));
     child.stderr.on("data", (d) => (stderr += d));
     child.on("error", (err) => {
       clearTimeout(timer);
+      if (sampler) clearInterval(sampler);
       reject(err);
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      resolve({ stdout, stderr, code: code ?? 1 });
+      if (sampler) clearInterval(sampler);
+      const cpuMs = lastTicks !== undefined ? (lastTicks / 100) * 1000 : undefined;
+      resolve({ stdout, stderr, code: code ?? 1, cpuMs, peakMemMb: peakKb ? peakKb / 1024 : undefined });
     });
   });
 }
@@ -40,7 +75,7 @@ export const claudeCodeProvider: Provider = {
     const started = Date.now();
     const args = ["-p", input.prompt, "--output-format", "json"];
     if (input.model) args.push("--model", input.model);
-    const { stdout, stderr, code } = await spawnCapture("claude", args, input.cwd, input.timeoutMs);
+    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("claude", args, input.cwd, input.timeoutMs);
     let text = stdout.trim();
     let costUsd: number | undefined;
     try {
@@ -51,7 +86,7 @@ export const claudeCodeProvider: Provider = {
       // saída não-JSON: usa o stdout cru
     }
     if (code !== 0 && stderr) text = `${text}\n[stderr] ${stderr.trim()}`.trim();
-    return { text, exitCode: code, durationMs: Date.now() - started, costUsd };
+    return { text, exitCode: code, durationMs: Date.now() - started, costUsd, cpuMs, peakMemMb };
   },
 };
 
@@ -66,9 +101,9 @@ export const codexProvider: Provider = {
     const started = Date.now();
     const args = ["exec", input.prompt];
     if (input.model) args.push("--model", input.model);
-    const { stdout, stderr, code } = await spawnCapture("codex", args, input.cwd, input.timeoutMs);
+    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("codex", args, input.cwd, input.timeoutMs);
     const text = (stdout.trim() || stderr.trim());
-    return { text, exitCode: code, durationMs: Date.now() - started };
+    return { text, exitCode: code, durationMs: Date.now() - started, cpuMs, peakMemMb };
   },
 };
 
