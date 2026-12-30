@@ -1,0 +1,38 @@
+{
+  "name": "exemplos",
+  "description": "Times de exemplo no molde do escritório: Maestro no topo, um lead por time, membros executores, skills de protocolo (despacho, entrega, SDD, TDD) e prestígio por entrega verificada.",
+  "epicTeamRules": [
+    {
+      "pattern": "ux|usabilidade|design|fluxo|tela|interface",
+      "team": "ux"
+    },
+    {
+      "pattern": "marketing|campanha|conteúdo|conteudo|lançamento|lancamento|marca|social",
+      "team": "marketing"
+    },
+    {
+      "pattern": "financ|concilia|fechamento|faturamento|cobrança|cobranca|fluxo de caixa|orçamento|orcamento",
+      "team": "financeiro"
+    },
+    {
+      "pattern": "produto|roadmap|descoberta|pesquisa de mercado|prioriza",
+      "team": "produto"
+    },
+    {
+      "pattern": "engenharia|código|codigo|refator|bug|deploy|infra|api",
+      "team": "engenharia"
+    },
+    {
+      "pattern": "dados|relatório|relatorio|dashboard|métrica|metrica|etl|sql",
+      "team": "dados"
+    },
+    {
+      "pattern": "comercial|venda|prospec|funil",
+      "team": "comercial"
+    },
+    {
+      "pattern": "atendimento|suporte|cliente|chamado|satisfação|satisfacao",
+      "team": "atendimento"
+    }
+  ]
+}

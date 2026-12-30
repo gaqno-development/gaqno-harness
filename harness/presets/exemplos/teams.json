@@ -1,0 +1,84 @@
+{
+  "teams": [
+    {
+      "id": "ux",
+      "name": "UX",
+      "lead": "ux-lead",
+      "members": [
+        "ux-designer",
+        "ux-researcher"
+      ],
+      "focus": "experiência do usuário, fluxos, telas e usabilidade"
+    },
+    {
+      "id": "marketing",
+      "name": "Marketing",
+      "lead": "marketing-lead",
+      "members": [
+        "marketing-conteudo",
+        "marketing-growth"
+      ],
+      "focus": "conteúdo, campanhas, marca e aquisição"
+    },
+    {
+      "id": "financeiro",
+      "name": "Financeiro",
+      "lead": "financeiro-lead",
+      "members": [
+        "financeiro-analista",
+        "financeiro-planejamento"
+      ],
+      "focus": "fechamento, conciliação, fluxo de caixa e planejamento"
+    },
+    {
+      "id": "produto",
+      "name": "Produto",
+      "lead": "produto-lead",
+      "members": [
+        "produto-analista",
+        "produto-pesquisa"
+      ],
+      "focus": "roadmap, descoberta e priorização"
+    },
+    {
+      "id": "engenharia",
+      "name": "Engenharia",
+      "lead": "engenharia-lead",
+      "members": [
+        "engenharia-dev",
+        "engenharia-qa"
+      ],
+      "focus": "código, qualidade, testes e entrega contínua"
+    },
+    {
+      "id": "dados",
+      "name": "Dados",
+      "lead": "dados-lead",
+      "members": [
+        "dados-analista",
+        "dados-engenheiro"
+      ],
+      "focus": "relatórios, métricas, SQL e pipelines"
+    },
+    {
+      "id": "comercial",
+      "name": "Comercial",
+      "lead": "comercial-lead",
+      "members": [
+        "comercial-sdr",
+        "comercial-executivo"
+      ],
+      "focus": "prospecção, funil e fechamento"
+    },
+    {
+      "id": "atendimento",
+      "name": "Atendimento",
+      "lead": "atendimento-lead",
+      "members": [
+        "atendimento-agente",
+        "atendimento-qualidade"
+      ],
+      "focus": "suporte, chamados e satisfação do cliente"
+    }
+  ]
+}

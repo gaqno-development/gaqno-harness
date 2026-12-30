@@ -46,6 +46,9 @@ function usage(): string {
     `  approve <runId>              aprova um run parado no Approval Gate e commita`,
     `  reject <runId>               rejeita um run parado no Approval Gate`,
     `  maestro "<mensagem>"         conversa com o Maestro (gere e acompanha todos os épicos; pode despachar)`,
+    `  preset list                  os presets disponíveis (pacotes de times/agentes/skills)`,
+    `  preset install <nome>        instala um preset no diretório do harness (nunca sobrescreve suas edições)`,
+    `  roster                       o prestígio dos agentes, derivado dos runs (10 pts por entrega verificada)`,
     `  boards                       os BoardProviders (Jira, GitHub Projects, …), o ativo e o estado de cada um`,
     `  items                        itens do board ativo, agrupados por status`,
     ``,
@@ -151,7 +154,16 @@ async function maestroAnswer(
   const availability = await provider.available();
   if (!availability.ok) throw new Error(`Maestro indisponível: provedor ${provider.id} — ${availability.detail}`);
   const data = await loadBoardData();
-  const context = buildMaestroContext({ epics: data.epics, records: data.records, v2runs: data.v2runs });
+  let context = buildMaestroContext({ epics: data.epics, records: data.records, v2runs: data.v2runs });
+  try {
+    const { loadTeams, teamsContext } = await import("./teams.js");
+    const { loadPreset } = await import("./preset.js");
+    const teams = await loadTeams(join(HARNESS_DIR, "teams.json"));
+    const preset = await loadPreset(HARNESS_DIR);
+    context += teamsContext(teams, preset.epicTeamRules, (data.epics ?? []).map((e) => ({ key: e.epic.key, summary: e.epic.summary })));
+  } catch {
+    // sem preset instalado, o Maestro trabalha só com o board
+  }
   const logPath = join(RUNS_DIR, "..", "maestro.jsonl");
   await logMaestro(logPath, { role: "user", text: message });
   const { reply, actions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts });
@@ -428,6 +440,31 @@ async function main() {
       );
       if (!run) throw new Error(`Run ${runId} não está em waiting_approval (ou não existe).`);
       console.log(`[harness] run ${run.runId} → ${run.state}${run.diff ? ` · ${run.diff}` : ""}`);
+      break;
+    }
+    case "preset": {
+      const { listPresets, loadPreset, installPreset } = await import("./preset.js");
+      const presetsDir = join(HARNESS_DIR, "presets");
+      const sub = positional[0] ?? "list";
+      if (sub === "list") {
+        for (const name of await listPresets(presetsDir)) {
+          const preset = await loadPreset(join(presetsDir, name));
+          console.log(`${bold(name)} — ${preset.description}`);
+        }
+      } else if (sub === "install") {
+        const name = positional[1];
+        if (!name) throw new Error("Uso: gaqno-harness preset install <nome>");
+        const result = await installPreset(join(presetsDir, name), HARNESS_DIR);
+        console.log(`✓ preset ${name}: ${result.installed.length} arquivo(s) instalado(s) em ${HARNESS_DIR}`);
+        if (result.skipped.length) console.log(`  ${result.skipped.length} já existia(m) e foram preservados: ${result.skipped.slice(0, 5).join(", ")}${result.skipped.length > 5 ? "…" : ""}`);
+      } else {
+        throw new Error(`Subcomando desconhecido: preset ${sub} (use list | install)`);
+      }
+      break;
+    }
+    case "roster": {
+      const { prestigeFromRuns, renderRoster } = await import("./roster.js");
+      console.log(renderRoster(prestigeFromRuns(await readAllRuns())));
       break;
     }
     case "maestro": {

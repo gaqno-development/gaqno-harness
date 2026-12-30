@@ -97,16 +97,19 @@ apagado por ordem do Gabriel em 2026-12-23; o time não entra até ele mandar.
   por entrega com exit 0, a regra do office), exibido no `agents` e no
   detalhe do agente. *Aceite:* runs fake sobem o placar certo.
 
-## 6. Decisões que são do Gabriel (não travam o plano; travam a fase indicada)
+## 6. Decisões do Gabriel (resolvidas em 2026-12-30 20:27–20:28)
 
-1. **Repo público** (trava a Fase 2): o gaqno-harness é público no GitHub.
-   Os prompts do preset seriam públicos também. Alternativas: (a) preset
-   público saneado (só papel/regra genérica); (b) preset num repo privado
-   separado que o `preset install` clona; (c) preset só local, fora do git.
-2. **Stark Bank e Comercial/Marketing** entram no preset ou ficam só no
-   office? (afeta a Fase 2)
-3. **Providers default dos funcionários**: `codex` (login próprio dele) ou
-   `openrouter` (custo por uso, chave dele)? (afeta a Fase 1)
+1. **"Aplique"** — plano aprovado, construção liberada.
+2. **Stark Bank NÃO entra.** E o preset não é o elenco da operação Gaqno:
+   são **times de exemplo, genéricos** — UX, Marketing, Financeiro e pares
+   (Produto, Engenharia, Dados, Comercial, Atendimento). Isso resolve
+   também o item do repo público: prompt de time-exemplo é genérico por
+   natureza, nada interno vaza. A **estrutura** do office permanece (é o
+   valor do preset): Maestro no topo, lead por time, membros executores,
+   skills de protocolo e prestígio. Os agentes são nomeados por papel
+   (`ux-lead`, `marketing-conteudo`…), não pelas pessoas do office.
+3. Providers por camada seguem o default do plano (lead = julgamento,
+   membro = executor econômico), tudo sobrescrevível no frontmatter.
 
 ## 7. Fora de escopo
 

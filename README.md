@@ -47,6 +47,18 @@ node dist/cli.js improve dev "tarefa" --k 2   # loop de melhoria do prompt (Harn
 
 O board abre com tela de loading (logo ASCII + spinner), mostra CPU/RAM da máquina no cabeçalho e o consumo por épico (tempo de parede, CPU e pico de RAM dos processos dos provedores, medidos via /proc no Linux, mais o custo). Durante `run`/`dispatch`, um spinner roda no stderr enquanto o provedor trabalha.
 
+## Presets de times
+
+O harness traz um preset no molde de um escritório de verdade (Maestro no topo, um lead por time, membros executores, protocolos como skills), com **times de exemplo** genéricos — UX, Marketing, Financeiro, Produto, Engenharia, Dados, Comercial e Atendimento:
+
+```bash
+node dist/cli.js preset list
+node dist/cli.js preset install exemplos   # 39 arquivos; nunca sobrescreve o que você já editou
+node dist/cli.js roster                    # prestígio: 10 pts por entrega verificada (run com exit 0)
+```
+
+Instalado, o Maestro passa a saber **qual time é dono de cada épico** (regra épico→time do preset) e despacha nomeando o lead certo.
+
 ## O Maestro e o detalhe do épico
 
 No dashboard, **Enter** abre o épico: filhas com status, **início, atualizado, prazo e ETA** (projetada pelo ritmo das filhas — sem ritmo, sem ETA) e os **agentes trabalhando em tempo real**, com os passos dos runs v2. Por cima do board mora o **Maestro**, o regente que gere e acompanha todos os épicos:
