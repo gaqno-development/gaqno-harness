@@ -2,7 +2,9 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { loadAgent, loadAgents, loadSkill } from "./agents.js";
+import { renderBoard, recentCommits } from "./board.js";
 import { assemblePrompt, buildBrief } from "./brief.js";
+import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
 import { PROVIDERS, getProvider } from "./providers.js";
 import type { RunRecord } from "./types.js";
 
@@ -19,13 +21,16 @@ function usage(): string {
     `  run <agente> "<tarefa>"      executa a tarefa direto no provedor do agente`,
     `  dispatch <agente> "<tarefa>" executa com o brief do office (aceite, evidência, parada)`,
     `  status                       últimos runs registrados em .harness/runs/`,
+    `  board [--watch]              a segunda visão: épicos, subagentes, commits e progresso`,
+    `  tracker                      status da integração com o tracker (Jira REST)`,
+    `  tracker epic <KEY>           mostra o épico e as issues filhas no Jira`,
     ``,
-    `Opções: --dry-run (só mostra o prompt montado), --provider <id> (sobrepõe o do agente), --model <id>`,
+    `Opções: --dry-run (só mostra o prompt montado), --provider <id> (sobrepõe o do agente), --model <id>, --epic <KEY> (liga o run a um épico)`,
     `Ambiente: HARNESS_DIR (default ./harness), OPENROUTER_API_KEY (provedor openrouter)`,
   ].join("\n");
 }
 
-async function execute(mode: "run" | "dispatch", agentName: string, task: string, opts: { dryRun: boolean; provider?: string; model?: string }) {
+async function execute(mode: "run" | "dispatch", agentName: string, task: string, opts: { dryRun: boolean; provider?: string; model?: string; epic?: string }) {
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), agentName);
   const skillTexts: string[] = [];
   for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
@@ -51,6 +56,7 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     provider: provider.id,
     model,
     mode,
+    epic: opts.epic,
     task,
     startedAt: startedAt.toISOString(),
     durationMs: result.durationMs,
@@ -66,6 +72,17 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
   if (result.exitCode !== 0) process.exitCode = result.exitCode;
 }
 
+async function readAllRuns(): Promise<RunRecord[]> {
+  try {
+    const files = (await readdir(RUNS_DIR)).filter((f) => f.endsWith(".json")).sort();
+    const records: RunRecord[] = [];
+    for (const f of files) records.push(JSON.parse(await readFile(join(RUNS_DIR, f), "utf8")) as RunRecord);
+    return records;
+  } catch {
+    return [];
+  }
+}
+
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const dryRun = rest.includes("--dry-run");
@@ -73,7 +90,7 @@ async function main() {
     const i = rest.indexOf(flag);
     return i >= 0 ? rest[i + 1] : undefined;
   };
-  const positional = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--provider" && rest[i - 1] !== "--model");
+  const positional = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--provider" && rest[i - 1] !== "--model" && rest[i - 1] !== "--epic");
 
   switch (cmd) {
     case "agents": {
@@ -94,7 +111,31 @@ async function main() {
       const [agentName, ...taskParts] = positional;
       const task = taskParts.join(" ");
       if (!agentName || !task) throw new Error(`Uso: gaqno-harness ${cmd} <agente> "<tarefa>"`);
-      await execute(cmd, agentName, task, { dryRun, provider: optValue("--provider"), model: optValue("--model") });
+      await execute(cmd, agentName, task, { dryRun, provider: optValue("--provider"), model: optValue("--model"), epic: optValue("--epic") });
+      break;
+    }
+    case "board": {
+      const draw = async () => {
+        const board = renderBoard(await readAllRuns(), await recentCommits(process.cwd()));
+        if (rest.includes("--watch")) console.clear();
+        console.log(board);
+      };
+      await draw();
+      if (rest.includes("--watch")) setInterval(draw, 3_000);
+      break;
+    }
+    case "tracker": {
+      const tracker = new JiraRestTracker(jiraConfigFromEnv());
+      if (positional[0] === "epic" && positional[1]) {
+        const epic = await tracker.getIssue(positional[1]);
+        console.log(`${epic.key} · ${epic.type} · ${epic.status} · ${epic.summary}`);
+        for (const child of await tracker.listEpicChildren(positional[1])) {
+          console.log(`  ${child.key} · ${child.status} · ${child.summary}`);
+        }
+      } else {
+        const c = tracker.configured();
+        console.log(`tracker jira-rest · ${c.ok ? "configurado" : "não configurado"} · ${c.detail}`);
+      }
       break;
     }
     case "status": {

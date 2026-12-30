@@ -1,0 +1,45 @@
+import { spawn } from "node:child_process";
+import type { RunRecord } from "./types.js";
+
+/**
+ * A segunda visão do CLI: o quadro de épicos. Sem daemon e sem banco:
+ * o quadro é uma projeção dos run records (.harness/runs/) agrupados
+ * por épico, mais os commits recentes do repo atual. `--watch` só
+ * redesenha a projeção a cada poucos segundos.
+ */
+export function groupRunsByEpic(records: RunRecord[]): Map<string, RunRecord[]> {
+  const groups = new Map<string, RunRecord[]>();
+  for (const r of [...records].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) {
+    const key = r.epic ?? "(sem épico)";
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  return groups;
+}
+
+export function renderBoard(records: RunRecord[], commits: string[]): string {
+  const lines: string[] = [`ÉPICOS · ${new Date().toLocaleString("pt-BR")}`, ``];
+  if (!records.length) lines.push("Nenhum run registrado ainda. Despache com --epic <KEY> pra ligar um run a um épico.");
+  for (const [epic, runs] of groupRunsByEpic(records)) {
+    const agents = [...new Set(runs.map((r) => r.agent))].join(", ");
+    const ok = runs.filter((r) => r.exitCode === 0).length;
+    const cost = runs.reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
+    const last = runs[runs.length - 1];
+    lines.push(`▸ ${epic} — ${runs.length} runs (${ok} ok) · agentes: ${agents} · custo US$ ${cost.toFixed(4)}`);
+    lines.push(`  último: ${last.startedAt} · ${last.agent} via ${last.provider} · ${last.task.slice(0, 70)}`);
+  }
+  if (commits.length) {
+    lines.push(``, `COMMITS RECENTES (repo atual)`);
+    for (const c of commits) lines.push(`  ${c}`);
+  }
+  return lines.join("\n");
+}
+
+export function recentCommits(cwd: string, n = 5): Promise<string[]> {
+  return new Promise((resolve) => {
+    const child = spawn("git", ["log", `--oneline`, `-${n}`], { cwd, stdio: ["ignore", "pipe", "ignore"] });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.on("error", () => resolve([]));
+    child.on("close", () => resolve(out.trim() ? out.trim().split("\n") : []));
+  });
+}

@@ -37,6 +37,8 @@ export interface RunRecord {
   provider: string;
   model?: string;
   mode: "run" | "dispatch";
+  /** Chave do épico no tracker (ex.: GAQ-123) quando o run nasce de um despacho de épico. */
+  epic?: string;
   task: string;
   startedAt: string;
   durationMs: number;

@@ -14,7 +14,24 @@ node dist/cli.js run dev "corrigir o teste X"            # execução direta
 node dist/cli.js dispatch dev "corrigir o teste X"       # com o brief do office
 node dist/cli.js dispatch dev "corrigir o teste X" --dry-run   # só o prompt montado
 node dist/cli.js status          # últimos runs (custo, duração, saída)
+node dist/cli.js board           # a segunda visão: épicos, subagentes, commits
+node dist/cli.js board --watch   # idem, redesenhando a cada 3s (tempo real)
+node dist/cli.js dispatch dev "tarefa" --epic GAQ-123   # run ligado a um épico
+node dist/cli.js tracker         # status da integração com o Jira
+node dist/cli.js tracker epic GAQ-123   # épico e issues filhas, ao vivo no Jira
 ```
+
+## Jira (REST)
+
+Configuração só por ambiente, nada é gravado em arquivo:
+
+```bash
+export JIRA_BASE_URL=https://suaempresa.atlassian.net
+export JIRA_EMAIL=voce@empresa.com
+export JIRA_API_TOKEN=<token de id.atlassian.com > API tokens>
+```
+
+A integração vive atrás da interface `Tracker` (épico ↔ issue, transição de status, comentário de entrega). O adaptador Atlassian MCP entra depois atrás da mesma interface.
 
 ## Declarativo
 
