@@ -3,6 +3,7 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { loadAgent, loadAgents, loadSkill } from "./agents.js";
 import { renderBoard, recentCommits } from "./board.js";
+import { applyConfigToEnv } from "./config.js";
 import { assemblePrompt, buildBrief } from "./brief.js";
 import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
 import { PROVIDERS, getProvider } from "./providers.js";
@@ -32,6 +33,7 @@ function usage(): string {
     `  board [--watch]              a segunda visão: épicos, subagentes, commits e progresso`,
     `  tracker                      status da integração com o tracker (Jira REST)`,
     `  tracker epic <KEY>           mostra o épico e as issues filhas no Jira`,
+    `  connect                      wizard de conexão: valida e salva OpenRouter e Jira`,
     ``,
     `Opções: --dry-run (só mostra o prompt montado), --provider <id> (sobrepõe o do agente), --model <id>, --epic <KEY> (liga o run a um épico)`,
     `Ambiente: HARNESS_DIR (default ./harness), OPENROUTER_API_KEY (provedor openrouter)`,
@@ -152,6 +154,11 @@ async function main() {
       }
       break;
     }
+    case "connect": {
+      const { runConnectWizard } = await import("./connect.js");
+      await runConnectWizard();
+      break;
+    }
     case "tracker": {
       const tracker = new JiraRestTracker(jiraConfigFromEnv());
       if (positional[0] === "epic" && positional[1]) {
@@ -187,7 +194,9 @@ async function main() {
   }
 }
 
-main().catch((err: Error) => {
-  console.error(`[harness] erro: ${err.message}`);
-  process.exit(1);
-});
+applyConfigToEnv()
+  .then(() => main())
+  .catch((err: Error) => {
+    console.error(`[harness] erro: ${err.message}`);
+    process.exit(1);
+  });

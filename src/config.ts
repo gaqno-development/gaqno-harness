@@ -1,0 +1,41 @@
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
+/**
+ * Configuração do usuário (o que o wizard `connect` salva):
+ * ~/.config/gaqno-harness/config.json com permissão 0600.
+ * Precedência: ambiente > arquivo. Nada de segredo vai pro repo, nunca.
+ */
+export interface HarnessConfig {
+  openrouterApiKey?: string;
+  jira?: { baseUrl: string; email: string; apiToken: string };
+}
+
+export const CONFIG_PATH = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "gaqno-harness", "config.json");
+
+export async function loadConfig(path: string = CONFIG_PATH): Promise<HarnessConfig> {
+  try {
+    return JSON.parse(await readFile(path, "utf8")) as HarnessConfig;
+  } catch {
+    return {};
+  }
+}
+
+export async function saveConfig(partial: HarnessConfig, path: string = CONFIG_PATH): Promise<void> {
+  const merged = { ...(await loadConfig(path)), ...partial };
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, JSON.stringify(merged, null, 2), { mode: 0o600 });
+  await chmod(path, 0o600);
+}
+
+/** Preenche o ambiente com o que estiver no arquivo e faltar no ambiente (ambiente sempre vence). */
+export async function applyConfigToEnv(path: string = CONFIG_PATH): Promise<void> {
+  const cfg = await loadConfig(path);
+  if (cfg.openrouterApiKey && !process.env.OPENROUTER_API_KEY) process.env.OPENROUTER_API_KEY = cfg.openrouterApiKey;
+  if (cfg.jira) {
+    if (!process.env.JIRA_BASE_URL) process.env.JIRA_BASE_URL = cfg.jira.baseUrl;
+    if (!process.env.JIRA_EMAIL) process.env.JIRA_EMAIL = cfg.jira.email;
+    if (!process.env.JIRA_API_TOKEN) process.env.JIRA_API_TOKEN = cfg.jira.apiToken;
+  }
+}
