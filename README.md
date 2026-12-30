@@ -5,6 +5,12 @@ O fluxo do office em CLI: uma abstração sobre Claude Code, Codex e OpenRouter 
 ## Rodar de qualquer máquina (npx)
 
 ```bash
+npx github:gaqno-development/gaqno-harness
+```
+
+**Sem comando, ele abre o wizard**: checa as conexões (Claude Code, Codex, OpenRouter, Ollama, Jira), mostra as pendências e conecta as faltantes pelo próprio harness (instala CLI via npm, baixa modelo do Ollama, valida chave e Jira). Com tudo conectado, ele só mostra o estado e os próximos passos.
+
+```bash
 npx github:gaqno-development/gaqno-harness agents
 npx github:gaqno-development/gaqno-harness board
 npx github:gaqno-development/gaqno-harness dispatch dev "sua tarefa" --epic GAQ-123

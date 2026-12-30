@@ -1,6 +1,8 @@
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { CONFIG_PATH, loadConfig, saveConfig } from "./config.js";
+import { CONFIG_PATH, loadConfig, saveConfig, type HarnessConfig } from "./config.js";
 import { PROVIDERS } from "./providers.js";
+import { bold, muted, statusDot } from "./theme.js";
 
 /** Valida a chave do OpenRouter na API de verdade (GET /auth/key). */
 export async function validateOpenRouterKey(key: string, fetchFn: typeof fetch = fetch): Promise<{ ok: boolean; detail: string }> {
@@ -99,70 +101,148 @@ const CLI_GUIDANCE: Record<string, { install: string; login: string }> = {
   codex: { install: "npm i -g @openai/codex", login: "o login é o do próprio Codex: rode `codex login` uma vez" },
 };
 
-/**
- * O wizard de conexão: passa pelos provedores de IA (Claude Code,
- * Codex, OpenRouter, Ollama) e pelo Jira. CLI se detecta e orienta
- * (instalar/logar é no próprio CLI); API se valida com chamada real;
- * Ollama se detecta e escolhe o modelo. Só salva o que passou.
- * Enter vazio pula a etapa; o que já existe é mantido.
- */
-export async function runConnectWizard(): Promise<void> {
-  console.log("🔌 Wizard de conexão do gaqno-harness\n");
-  const existing = await loadConfig();
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const saved: string[] = [];
+export interface ConnectionItem {
+  id: string;
+  label: string;
+  ok: boolean;
+  detail: string;
+  /** O que falta: install (CLI ausente), key (chave), server (serviço fora), model (sem modelo), config (não configurado). */
+  missing?: "install" | "key" | "server" | "model" | "config";
+}
 
-  console.log("Provedores de IA:");
+/**
+ * As pendências: o estado das 5 integrações, checado de verdade
+ * (CLI no PATH, chave validada na API, servidor respondendo, Jira
+ * com /myself). É a primeira tela de quem roda o harness sem comando.
+ */
+export async function connectionStatus(existing?: HarnessConfig): Promise<ConnectionItem[]> {
+  const cfg = existing ?? (await loadConfig());
+  const items: ConnectionItem[] = [];
   for (const id of ["claude-code", "codex"]) {
     const a = await PROVIDERS[id].available();
-    const guide = CLI_GUIDANCE[id];
-    console.log(`  ${id} · ${a.ok ? "✓" : "✗"} ${a.detail}`);
-    console.log(a.ok ? `      ${guide.login}` : `      instale: ${guide.install} · depois, ${guide.login}`);
+    items.push({ id, label: id === "claude-code" ? "Claude Code" : "Codex", ok: a.ok, detail: a.detail, missing: a.ok ? undefined : "install" });
   }
-
-  console.log("\n  OpenRouter (provedor via API):");
-  if (existing.openrouterApiKey && !process.env.OPENROUTER_API_KEY) console.log("    já configurado no arquivo (Enter mantém)");
-  const orKey = await askSecret("    Chave de API (Enter pula): ");
-  if (orKey) {
+  const orKey = process.env.OPENROUTER_API_KEY ?? cfg.openrouterApiKey;
+  if (!orKey) {
+    items.push({ id: "openrouter", label: "OpenRouter", ok: false, detail: "sem chave de API", missing: "key" });
+  } else {
     const v = await validateOpenRouterKey(orKey);
-    console.log(`    ${v.ok ? "✓" : "✗"} ${v.detail}`);
-    if (v.ok) {
-      await saveConfig({ openrouterApiKey: orKey });
-      saved.push("OpenRouter");
-    }
+    items.push({ id: "openrouter", label: "OpenRouter", ok: v.ok, detail: v.detail, missing: v.ok ? undefined : "key" });
   }
-
-  console.log("\n  Ollama (IA local, sem chave):");
-  const ollamaHost = process.env.OLLAMA_HOST ?? existing.ollama?.host ?? "http://localhost:11434";
+  const ollamaHost = process.env.OLLAMA_HOST ?? cfg.ollama?.host ?? "http://localhost:11434";
   const ollama = await validateOllama(ollamaHost);
-  console.log(`    ${ollama.ok ? "✓" : "✗"} ${ollama.detail}`);
-  if (ollama.ok && ollama.models.length) {
-    ollama.models.forEach((m, i) => console.log(`      ${i + 1}. ${m}`));
-    const pick = await ask(rl, `    Modelo padrão (número, Enter = ${existing.ollama?.model ?? ollama.models[0]}): `);
-    const chosen = ollama.models[Number(pick) - 1] ?? existing.ollama?.model ?? ollama.models[0];
-    await saveConfig({ ollama: { host: ollamaHost, model: chosen } });
-    saved.push(`Ollama (${chosen})`);
-    console.log(`    ✓ modelo padrão: ${chosen}`);
+  items.push({
+    id: "ollama",
+    label: "Ollama",
+    ok: ollama.ok && ollama.models.length > 0,
+    detail: ollama.ok ? `${ollama.detail}${cfg.ollama?.model ? ` · padrão: ${cfg.ollama.model}` : ""}` : ollama.detail,
+    missing: !ollama.ok ? "server" : ollama.models.length === 0 ? "model" : undefined,
+  });
+  const jiraCfg = process.env.JIRA_BASE_URL
+    ? { baseUrl: process.env.JIRA_BASE_URL, email: process.env.JIRA_EMAIL ?? "", apiToken: process.env.JIRA_API_TOKEN ?? "" }
+    : cfg.jira;
+  if (!jiraCfg?.baseUrl || !jiraCfg.email || !jiraCfg.apiToken) {
+    items.push({ id: "jira", label: "Jira", ok: false, detail: "não configurado", missing: "config" });
+  } else {
+    const v = await validateJira(jiraCfg);
+    items.push({ id: "jira", label: "Jira", ok: v.ok, detail: v.detail, missing: v.ok ? undefined : "config" });
+  }
+  return items;
+}
+
+export function renderStatus(items: ConnectionItem[]): string {
+  const lines = items.map(
+    (i) => `  ${statusDot(i.ok ? "ok" : "fail")} ${bold(i.label.padEnd(12))} ${i.ok ? "conectado" : "pendente"} ${muted(`· ${i.detail}`)}`,
+  );
+  const pending = items.filter((i) => !i.ok).length;
+  lines.push(``, pending ? `  ${pending} pendência(s) — vou te guiar por elas.` : `  Tudo conectado. Nenhuma pendência.`);
+  return lines.join("\n");
+}
+
+/** Roda um comando de instalação/pull herdando o terminal (o usuário vê o progresso) e devolve o exit code. */
+function runShellCommand(cmd: string, args: string[]): Promise<number> {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { stdio: "inherit", shell: process.platform === "win32" });
+    child.on("error", () => resolve(1));
+    child.on("close", (code) => resolve(code ?? 1));
+  });
+}
+
+/**
+ * O wizard de conexão — e a primeira tela de quem roda o harness sem
+ * comando: mostra as PENDÊNCIAS e resolve as faltantes pelo próprio
+ * harness (instala CLI via npm, baixa modelo do Ollama, valida chave
+ * e Jira com chamada real). O que já está conectado é pulado.
+ * A checagem roda sob a tela de loading; a parte interativa, fora dela.
+ */
+export async function runConnectWizard(): Promise<void> {
+  const existing = await loadConfig();
+  const { withSplash } = await import("./ascii.js");
+  const items = await withSplash("verificando conexões…", () => connectionStatus(existing));
+  console.log("🔌 gaqno-harness · conexões\n");
+  console.log(renderStatus(items));
+
+  const pending = items.filter((i) => !i.ok);
+  if (!pending.length) {
+    console.log(`\nPróximos passos: gaqno-harness board · gaqno-harness epics · gaqno-harness dispatch <agente> "<tarefa>"`);
+    return;
   }
 
-  console.log("\nJira (tracker):");
-  if (existing.jira) console.log(`  já configurado (${existing.jira.baseUrl}, Enter mantém cada campo)`);
-  const baseUrl = (await ask(rl, "  Site (ex.: https://empresa.atlassian.net): ")) || existing.jira?.baseUrl || "";
-  if (baseUrl) {
-    const email = (await ask(rl, "  E-mail da conta Atlassian: ")) || existing.jira?.email || "";
-    const apiToken = (await askSecret("  API token (id.atlassian.com > API tokens): ")) || existing.jira?.apiToken || "";
-    if (email && apiToken) {
-      const v = await validateJira({ baseUrl, email, apiToken });
-      console.log(`  ${v.ok ? "✓" : "✗"} ${v.detail}`);
-      if (v.ok) {
-        await saveConfig({ jira: { baseUrl: baseUrl.replace(/\/$/, ""), email, apiToken } });
-        saved.push("Jira");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const yes = async (question: string) => /^s(im)?$/i.test(await ask(rl, question));
+
+  for (const item of pending) {
+    console.log(`\n${item.label}:`);
+    if (item.missing === "install") {
+      const guide = CLI_GUIDANCE[item.id];
+      if (await yes(`  Instalo por você agora? (${guide.install}) [s/N]: `)) {
+        const [cmd, ...args] = guide.install.split(" ");
+        const code = await runShellCommand(cmd, args);
+        const after = await PROVIDERS[item.id].available();
+        console.log(code === 0 && after.ok ? `  ✓ instalado. ${guide.login}` : `  ✗ a instalação não resolveu (${after.detail}). Tente manual: ${guide.install}`);
+      } else {
+        console.log(`  quando quiser: ${guide.install} · depois, ${guide.login}`);
       }
-    } else {
-      console.log("  etapa pulada (faltou e-mail ou token)");
+    } else if (item.id === "openrouter") {
+      const orKey = await askSecret("  Chave de API (Enter pula): ");
+      if (orKey) {
+        const v = await validateOpenRouterKey(orKey);
+        console.log(`  ${v.ok ? "✓" : "✗"} ${v.detail}`);
+        if (v.ok) await saveConfig({ openrouterApiKey: orKey });
+      }
+    } else if (item.id === "ollama" && item.missing === "server") {
+      console.log("  O Ollama é um serviço do sistema: instale em ollama.com, rode `ollama serve` e reabra o harness.");
+    } else if (item.id === "ollama" && item.missing === "model") {
+      if (await yes("  Baixo o llama3.1 por você agora? (ollama pull) [s/N]: ")) {
+        await runShellCommand("ollama", ["pull", "llama3.1"]);
+      }
+      const host = process.env.OLLAMA_HOST ?? existing.ollama?.host ?? "http://localhost:11434";
+      const after = await validateOllama(host);
+      if (after.models.length) {
+        after.models.forEach((m, i) => console.log(`    ${i + 1}. ${m}`));
+        const pick = await ask(rl, `  Modelo padrão (número, Enter = ${after.models[0]}): `);
+        const chosen = after.models[Number(pick) - 1] ?? after.models[0];
+        await saveConfig({ ollama: { host, model: chosen } });
+        console.log(`  ✓ modelo padrão: ${chosen}`);
+      }
+    } else if (item.id === "jira") {
+      const baseUrl = (await ask(rl, "  Site (ex.: https://empresa.atlassian.net): ")) || existing.jira?.baseUrl || "";
+      if (baseUrl) {
+        const email = (await ask(rl, "  E-mail da conta Atlassian: ")) || existing.jira?.email || "";
+        const apiToken = (await askSecret("  API token (id.atlassian.com > API tokens): ")) || existing.jira?.apiToken || "";
+        if (email && apiToken) {
+          const v = await validateJira({ baseUrl, email, apiToken });
+          console.log(`  ${v.ok ? "✓" : "✗"} ${v.detail}`);
+          if (v.ok) await saveConfig({ jira: { baseUrl: baseUrl.replace(/\/$/, ""), email, apiToken } });
+        } else {
+          console.log("  etapa pulada (faltou e-mail ou token)");
+        }
+      }
     }
   }
   rl.close();
 
-  console.log(`\nResumo: ${saved.length ? `salvo agora: ${saved.join(", ")} · ` : ""}configuração em ${CONFIG_PATH} (permissão 0600). Ambiente sempre vence o arquivo.`);
+  const finalItems = await connectionStatus();
+  console.log(`\nEstado final:\n${renderStatus(finalItems)}`);
+  console.log(`\nConfiguração em ${CONFIG_PATH} (permissão 0600). Ambiente sempre vence o arquivo.`);
 }

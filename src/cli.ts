@@ -106,6 +106,14 @@ async function main() {
     (a, i) => !a.startsWith("--") && !["--provider", "--model", "--epic", "--k"].includes(rest[i - 1]),
   );
 
+  // Sem comando: a porta de entrada é o wizard — pendências na tela e
+  // conexão dos faltantes pelo próprio harness.
+  if (!cmd) {
+    const { runConnectWizard } = await import("./connect.js");
+    await runConnectWizard();
+    return;
+  }
+
   switch (cmd) {
     case "agents": {
       const agents = await loadAgents(join(HARNESS_DIR, "agents"));
