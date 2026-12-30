@@ -306,4 +306,19 @@ describe("renderEpicDetail", () => {
     expect(view).toContain("vou mapear a grade antes de codar");
     expect(applyKey(thinkingState, "\u001b", ["MTPLK-1"]).state.view).toBe("detail");
   });
+
+  it("sem thinking ainda, a tela mostra a atividade (a ferramenta atual) em vez de um vazio", () => {
+    const data: TuiData = {
+      records: [record({ epic: "MTPLK-1", agent: "dev", status: "running", activity: "Bash: git status --short" })],
+      commits: [],
+      epics: [epicProgress({})],
+      detail: { children: [], v2runs: [] },
+    };
+    const state = { ...initialTuiState(), view: "thinking" as const, detailKey: "MTPLK-1" };
+    const view = renderTui(data, state, Date.now());
+    expect(view).toContain("Bash: git status --short");
+    expect(view).not.toContain("este provider não expôs thinking neste run");
+    const tree = renderEpicDetail(data, { ...initialTuiState(), view: "detail", detailKey: "MTPLK-1" }, Date.now());
+    expect(tree).toContain("🔧");
+  });
 });

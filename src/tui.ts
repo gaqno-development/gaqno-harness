@@ -299,11 +299,14 @@ export function renderThinking(data: TuiData, state: TuiState, now: number): str
     const status = run.status === "running" ? accent(`rodando há ${elapsed(run, now)}`) : run.exitCode === 0 ? "concluído" : `exit ${run.exitCode}`;
     lines.push(`${bold(run.agent)} ${muted(`via ${run.provider} · ${status}`)}`);
     lines.push(muted(run.task.slice(0, 100)), ``);
+    if (run.activity) lines.push(`🔧 ${muted("agora:")} ${run.activity}`, ``);
     if (run.thinking) {
       const thinkingLines = run.thinking.split("\n");
       lines.push(...thinkingLines.slice(0, 34));
       if (thinkingLines.length > 34) lines.push(muted(`… +${thinkingLines.length - 34} linhas de thinking`));
       if (run.status === "running") lines.push(``, muted("thinking parcial — atualiza ao vivo conforme o provider streama"));
+    } else if (run.activity) {
+      lines.push(muted("o thinking chega quando o modelo raciocina em texto — por enquanto, a atividade dele é o sinal ao vivo"));
     } else if (run.output) {
       lines.push(muted("este provider não expôs thinking neste run — a última mensagem dele:"), ``, ...run.output.split("\n").slice(-12));
     } else {
@@ -428,6 +431,7 @@ export function renderEpicDetail(data: TuiData, state: TuiState, now: number): s
       out.push(`${mark} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${elapsed(r, now)}${message ? ` ${muted("·")} "${message}"` : ` ${muted("·")} ${r.task.slice(0, 56)}`}`);
     }
     if (r.thinking) out.push(`   💭 ${muted(lastMessage(r.thinking, 90))}`);
+    if (r.activity && (r.status === "running" || !r.thinking)) out.push(`   🔧 ${muted(r.activity)}`);
     return out;
   };
   const v2Lines = (v2: HarnessRun, indent: string): string[] => {

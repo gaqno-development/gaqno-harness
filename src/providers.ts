@@ -16,9 +16,9 @@ interface CaptureResult {
  * VmHWM (pico de RAM) a cada 200ms e lê utime+stime no fim. Fora do
  * Linux, os campos voltam ausentes — nunca estimados.
  */
-function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = 1_800_000, onStdoutChunk?: (chunk: string) => void): Promise<CaptureResult> {
+function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = 1_800_000, onStdoutChunk?: (chunk: string) => void, env?: NodeJS.ProcessEnv): Promise<CaptureResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(cmd, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: env ?? process.env });
     const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
     let stdout = "";
     let stderr = "";
@@ -78,19 +78,33 @@ export const claudeCodeProvider: Provider = {
     const started = Date.now();
     const args = ["-p", input.prompt, "--output-format", "stream-json", "--verbose"];
     if (input.model) args.push("--model", input.model);
-    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("claude", args, input.cwd, input.timeoutMs, streamProgress(input, parseClaudeStream));
+    // Sem pedir, o Claude em modo -p não emite blocos de thinking: o
+    // MAX_THINKING_TOKENS liga o raciocínio estendido (HARNESS_THINKING_TOKENS ajusta; 0 desliga).
+    const env = { ...process.env, MAX_THINKING_TOKENS: process.env.HARNESS_THINKING_TOKENS ?? "10000" };
+    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("claude", args, input.cwd, input.timeoutMs, streamProgress(input, parseClaudeStream), env);
     const parsed = parseClaudeStream(stdout);
     let text = parsed.text || stdout.trim();
     if (code !== 0 && stderr) text = `${text}\n[stderr] ${stderr.trim()}`.trim();
-    return { text, thinking: parsed.thinking, exitCode: code, durationMs: Date.now() - started, costUsd: parsed.costUsd, tokensUsed: parsed.tokensUsed, cpuMs, peakMemMb };
+    return { text, thinking: parsed.thinking, activity: parsed.activity, exitCode: code, durationMs: Date.now() - started, costUsd: parsed.costUsd, tokensUsed: parsed.tokensUsed, cpuMs, peakMemMb };
   },
 };
 
 /** Codex via o CLI `codex exec`. */
+/** Descreve a ferramenta em uso numa frase curta: "Bash: git status", "Read: src/app.ts". */
+function describeTool(name: string, input?: Record<string, unknown>): string {
+  if (!input) return name;
+  if (name === "Bash" && typeof input.command === "string") return `Bash: ${input.command.slice(0, 60)}`;
+  if (typeof input.file_path === "string") return `${name}: ${input.file_path}`;
+  if (typeof input.pattern === "string") return `${name}: ${input.pattern.slice(0, 60)}`;
+  if (typeof input.path === "string") return `${name}: ${input.path}`;
+  return name;
+}
+
 /** Parser do stream-json do Claude Code: thinking e texto dos eventos assistant + o result final. */
-export function parseClaudeStream(stdout: string): { text: string; thinking?: string; costUsd?: number; tokensUsed?: number } {
+export function parseClaudeStream(stdout: string): { text: string; thinking?: string; activity?: string; costUsd?: number; tokensUsed?: number } {
   let text = "";
   let thinking = "";
+  let activity: string | undefined;
   let costUsd: number | undefined;
   let tokensUsed: number | undefined;
   for (const line of stdout.split("\n")) {
@@ -101,12 +115,13 @@ export function parseClaudeStream(stdout: string): { text: string; thinking?: st
         result?: string;
         total_cost_usd?: number;
         usage?: { input_tokens?: number; output_tokens?: number };
-        message?: { content?: { type: string; text?: string; thinking?: string }[] };
+        message?: { content?: { type: string; text?: string; thinking?: string; name?: string; input?: Record<string, unknown> }[] };
       };
       if (event.type === "assistant") {
         for (const block of event.message?.content ?? []) {
           if (block.type === "thinking" && block.thinking) thinking += (thinking ? "\n" : "") + block.thinking;
           if (block.type === "text" && block.text) text += block.text;
+          if (block.type === "tool_use" && block.name) activity = describeTool(block.name, block.input);
         }
       }
       if (event.type === "result") {
@@ -118,18 +133,19 @@ export function parseClaudeStream(stdout: string): { text: string; thinking?: st
       // linha não-JSON no stream: ignora
     }
   }
-  return { text, thinking: thinking || undefined, costUsd, tokensUsed };
+  return { text, thinking: thinking || undefined, activity, costUsd, tokensUsed };
 }
 
 /** Parser do --json do Codex: reasoning vira thinking, agent_message vira texto. Sem JSONL, o stdout cru é o texto. */
-export function parseCodexStream(stdout: string): { text: string; thinking?: string } {
+export function parseCodexStream(stdout: string): { text: string; thinking?: string; activity?: string } {
   let text = "";
   let thinking = "";
+  let activity: string | undefined;
   let sawJson = false;
   for (const line of stdout.split("\n")) {
     if (!line.trim()) continue;
     try {
-      const event = JSON.parse(line) as { type?: string; item?: { type?: string; text?: string } };
+      const event = JSON.parse(line) as { type?: string; item?: { type?: string; text?: string; command?: string } };
       if (event.item?.type === "reasoning" && event.item.text) {
         sawJson = true;
         thinking += (thinking ? "\n" : "") + event.item.text;
@@ -138,16 +154,20 @@ export function parseCodexStream(stdout: string): { text: string; thinking?: str
         sawJson = true;
         text = event.item.text;
       }
+      if (event.item?.type === "command_execution") {
+        sawJson = true;
+        activity = `Bash: ${(event.item.command ?? "").slice(0, 60)}`;
+      }
     } catch {
       // não é JSONL
     }
   }
   if (!sawJson) return { text: stdout.trim() };
-  return { text, thinking: thinking || undefined };
+  return { text, thinking: thinking || undefined, activity };
 }
 
 /** Alimenta o onProgress a cada linha completa do stream, com o acumulado parcial. */
-function streamProgress(input: ProviderRunInput, parse: (acc: string) => { text?: string; thinking?: string }): ((chunk: string) => void) | undefined {
+function streamProgress(input: ProviderRunInput, parse: (acc: string) => { text?: string; thinking?: string; activity?: string }): ((chunk: string) => void) | undefined {
   if (!input.onProgress) return undefined;
   let buffer = "";
   let acc = "";
@@ -159,7 +179,7 @@ function streamProgress(input: ProviderRunInput, parse: (acc: string) => { text?
       if (!line.trim()) continue;
       acc += line + "\n";
       const partial = parse(acc);
-      void input.onProgress?.({ text: partial.text, thinking: partial.thinking });
+      void input.onProgress?.({ text: partial.text, thinking: partial.thinking, activity: partial.activity });
     }
   };
 }
@@ -177,7 +197,7 @@ export const codexProvider: Provider = {
     const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("codex", args, input.cwd, input.timeoutMs, streamProgress(input, parseCodexStream));
     const parsed = parseCodexStream(stdout);
     const text = parsed.text || stderr.trim();
-    return { text, thinking: parsed.thinking, exitCode: code, durationMs: Date.now() - started, cpuMs, peakMemMb };
+    return { text, thinking: parsed.thinking, activity: parsed.activity, exitCode: code, durationMs: Date.now() - started, cpuMs, peakMemMb };
   },
 };
 

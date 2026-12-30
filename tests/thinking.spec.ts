@@ -26,6 +26,14 @@ describe("parseClaudeStream (stream-json do Claude Code)", () => {
     const stdout = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "só texto" }] } });
     expect(parseClaudeStream(stdout).text).toBe("só texto");
   });
+
+  it("a última ferramenta usada vira a atividade ao vivo do run", () => {
+    const stdout = [
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "src/app.ts" } }] } }),
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "git status --short" } }] } }),
+    ].join("\n");
+    expect(parseClaudeStream(stdout).activity).toBe("Bash: git status --short");
+  });
 });
 
 describe("parseCodexStream (--json do Codex)", () => {

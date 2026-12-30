@@ -33,12 +33,13 @@ export async function runAndRecord(
   // Thinking/texto ao vivo: o provider streama, o record regrava (com
   // throttle) e o board mostra o agente pensando enquanto ele trabalha.
   let lastWrite = 0;
-  const onProgress = async (partial: { text?: string; thinking?: string }) => {
+  const onProgress = async (partial: { text?: string; thinking?: string; activity?: string }) => {
     const now = Date.now();
     if (now - lastWrite < 1_500 && lastWrite !== 0) return;
     lastWrite = now;
     if (partial.thinking) record.thinking = partial.thinking.slice(0, 6_000);
     if (partial.text) record.output = partial.text.slice(0, 6_000);
+    if (partial.activity) record.activity = partial.activity;
     await writeFile(recordPath, JSON.stringify(record, null, 2)).catch(() => {});
   };
   const result = await input.provider.run({ prompt: input.prompt, model: input.model, cwd: input.cwd, onProgress });
@@ -48,6 +49,7 @@ export async function runAndRecord(
     costUsd: result.costUsd,
     tokensUsed: result.tokensUsed,
     thinking: result.thinking?.slice(0, 6_000),
+    activity: result.activity,
     cpuMs: result.cpuMs,
     peakMemMb: result.peakMemMb,
     output: result.text,

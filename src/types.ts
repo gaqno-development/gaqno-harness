@@ -5,14 +5,16 @@ export interface ProviderRunInput {
   model?: string;
   cwd: string;
   timeoutMs?: number;
-  /** Progresso ao vivo: o provider chama com o texto/thinking parciais conforme o stream chega. */
-  onProgress?: (partial: { text?: string; thinking?: string }) => void | Promise<void>;
+  /** Progresso ao vivo: o provider chama com o texto/thinking/atividade parciais conforme o stream chega. */
+  onProgress?: (partial: { text?: string; thinking?: string; activity?: string }) => void | Promise<void>;
 }
 
 export interface ProviderRunResult {
   text: string;
   /** O raciocínio do modelo, quando o provider o expõe (thinking/reasoning). */
   thinking?: string;
+  /** A última ferramenta que o agente usou (ex.: "Bash: git status") — a atividade ao vivo. */
+  activity?: string;
   exitCode: number;
   durationMs: number;
   costUsd?: number;
@@ -59,6 +61,8 @@ export interface RunRecord {
   tokensUsed?: number;
   /** Thinking do agente neste run (parcial enquanto roda, completo no fim), quando o provider expõe. */
   thinking?: string;
+  /** A última ferramenta usada pelo agente neste run — o que ele está fazendo agora. */
+  activity?: string;
   cpuMs?: number;
   peakMemMb?: number;
   output: string;
