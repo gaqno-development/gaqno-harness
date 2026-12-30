@@ -33,11 +33,12 @@ export interface ChatEntry {
 
 export interface TuiState {
   selected: number;
-  view: "board" | "detail";
+  view: "board" | "detail" | "console";
   detailKey?: string;
-  mode: "nav" | "input" | "thinking";
+  mode: "nav" | "input" | "thinking" | "command" | "executing";
   input: string;
   chat: ChatEntry[];
+  output?: { title: string; lines: string[] };
   paused: boolean;
   help: boolean;
   quit: boolean;
@@ -96,26 +97,31 @@ export function normalizeKey(sequence: string, key?: { name?: string; ctrl?: boo
   return sequence;
 }
 
-/** Redutor puro de teclas: testável sem TTY. `submit` = mensagem pronta pro Maestro. */
-export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): { state: TuiState; refresh: boolean; submit?: string } {
+/** Redutor puro de teclas: testável sem TTY. `submit` = mensagem pro Maestro; `command` = comando pra executar sem sair da TUI. */
+export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): { state: TuiState; refresh: boolean; submit?: string; command?: string } {
   const key = SS3_TO_CSI[rawKey] ?? rawKey;
   const next: TuiState = { ...state, chat: [...state.chat] };
   let refresh = false;
   let submit: string | undefined;
+  let command: string | undefined;
 
   if (key === "\u0003") {
     next.quit = true;
-    return { state: next, refresh, submit };
+    return { state: next, refresh, submit, command };
   }
 
-  if (next.mode === "input") {
+  if (next.mode === "input" || next.mode === "command") {
     if (key === "\r") {
-      submit = next.input.trim() || undefined;
-      if (submit) {
-        next.chat.push({ role: "user", text: submit });
-        next.mode = "thinking";
+      const text = next.input.trim();
+      if (next.mode === "input") {
+        submit = text || undefined;
+        if (submit) {
+          next.chat.push({ role: "user", text: submit });
+          next.mode = "thinking";
+        } else next.mode = "nav";
       } else {
-        next.mode = "nav";
+        command = text || undefined;
+        next.mode = command ? "executing" : "nav";
       }
       next.input = "";
     } else if (key === "\u001b") {
@@ -126,17 +132,27 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
     } else if (key.length === 1 && key >= " ") {
       next.input += key;
     }
-    return { state: next, refresh, submit };
+    return { state: next, refresh, submit, command };
   }
-  if (next.mode === "thinking") return { state: next, refresh, submit };
+  if (next.mode === "thinking" || next.mode === "executing") return { state: next, refresh, submit, command };
+
+  if (next.view === "console") {
+    if (key === "\u001b" || key === "\u001b[D" || key === "\r" || key === "q") {
+      next.view = "board";
+      next.output = undefined;
+    }
+    return { state: next, refresh, submit, command };
+  }
 
   switch (key) {
     case "q":
       next.quit = true;
       break;
     case "i":
-    case ":":
       next.mode = "input";
+      break;
+    case ":":
+      next.mode = "command";
       break;
     case "j":
     case "\u001b[B":
@@ -174,7 +190,7 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
       next.help = !next.help;
       break;
   }
-  return { state: next, refresh, submit };
+  return { state: next, refresh, submit, command };
 }
 
 /** Barra de progresso em blocos (runs ok do épico). */
@@ -199,12 +215,31 @@ function chatLines(state: TuiState, spin: string): string[] {
   }
   if (state.mode === "input") lines.push(`${accent("🎼")} ${bold("Maestro")} ${muted(">")} ${state.input}▌`);
   else if (state.mode === "thinking") lines.push(`${accent(spin)} ${muted("Maestro pensando…")}`);
+  else if (state.mode === "command") lines.push(`${accent(">")} ${state.input}▌`);
+  else if (state.mode === "executing") lines.push(`${accent(spin)} ${muted("executando comando…")}`);
   else if (!state.chat.length) lines.push(dim("🎼 Maestro · aperte i e converse: ele gere e acompanha todos os épicos"));
   if (lines.length) lines.push(``);
   return lines;
 }
 
+/** O painel console: a saída do comando que rodou sem sair da TUI. */
+export function renderConsole(state: TuiState): string {
+  const output = state.output ?? { title: "", lines: [] };
+  const lines = [
+    `${accent("◆")} ${bold("GAQNO HARNESS")} ${muted("· CONSOLE")}`,
+    ``,
+    bold(output.title),
+    ``,
+    ...output.lines.slice(0, 30),
+    ...(output.lines.length > 30 ? [muted(`… +${output.lines.length - 30} linhas`)] : []),
+    ``,
+    dim("Esc: voltar pro board"),
+  ];
+  return lines.join("\n");
+}
+
 export function renderTui(data: TuiData, state: TuiState, now: number): string {
+  if (state.view === "console") return renderConsole(state);
   if (state.view === "detail" && state.detailKey) return renderEpicDetail(data, state, now);
   const { records, commits, epics } = data;
   const groups = groupRunsByEpic(records);
@@ -249,8 +284,8 @@ export function renderTui(data: TuiData, state: TuiState, now: number): string {
     ``,
     dim(
       state.help
-        ? "↑/↓ ou j/k: navegar · Enter/→: abrir o épico (agentes ao vivo) · i: falar com o Maestro · r: atualizar · p: pausar · q: sair"
-        : "Enter: abrir épico · i: Maestro · ?: ajuda · q: sair",
+        ? "↑/↓ ou j/k: navegar · Enter/→: abrir o épico (agentes ao vivo) · i: falar com o Maestro · :: rodar um comando sem sair (roster, preset install, dispatch…) · r: atualizar · p: pausar · q: sair"
+        : "Enter: abrir épico · i: Maestro · :: comando · ?: ajuda · q: sair",
     ),
   );
   return lines.join("\n");
@@ -333,9 +368,14 @@ export function frameLines(content: string, cols: number): string {
 }
 
 /** Loop da TUI: só roda com TTY de verdade; quem chama decide o fallback. */
+export type CommandResult = { output: string } | { interactive: true; run: () => Promise<string> };
+
 export async function runTui(
   load: (view: { detailKey?: string }) => Promise<TuiData>,
-  opts?: { onMaestro?: (message: string, history: ChatEntry[]) => Promise<string> },
+  opts?: {
+    onMaestro?: (message: string, history: ChatEntry[]) => Promise<string>;
+    onCommand?: (line: string) => Promise<CommandResult>;
+  },
 ): Promise<void> {
   let state = initialTuiState();
   const stdin = process.stdin;
@@ -360,7 +400,7 @@ export async function runTui(
   const onResize = () => draw();
   process.stdout.on("resize", onResize);
   const timer = setInterval(async () => {
-    if (!state.paused && state.mode !== "input") await reload();
+    if (!state.paused && state.mode !== "input" && state.mode !== "command") await reload();
     draw();
   }, 1_000);
 
@@ -376,6 +416,26 @@ export async function runTui(
           ? await opts.onMaestro(message, state.chat).catch((err) => `⚠ ${(err as Error).message}`)
           : "O Maestro não está ligado neste contexto.";
         state = { ...state, mode: "nav", chat: [...state.chat, { role: "maestro", text: reply }] };
+        await reload();
+      } else if (result.command) {
+        const line = result.command;
+        draw();
+        let output = "Comandos não estão ligados neste contexto.";
+        if (opts?.onCommand) {
+          const res = await opts.onCommand(line).catch((err) => ({ output: `⚠ ${(err as Error).message}` }) as CommandResult);
+          if ("interactive" in res) {
+            // O comando precisa do terminal de verdade: suspende a TUI, roda, retoma.
+            process.stdout.write("\x1b[?25h\x1b[?1049l");
+            stdin.setRawMode?.(false);
+            output = await res.run().catch((err) => `⚠ ${(err as Error).message}`);
+            process.stdout.write("\x1b[?1049h\x1b[?25l");
+            stdin.setRawMode?.(true);
+            firstDraw = true;
+          } else {
+            output = res.output;
+          }
+        }
+        state = { ...state, mode: "nav", view: "console", output: { title: `> ${line}`, lines: output.split("\n") } };
         await reload();
       } else if (result.refresh) {
         await reload();

@@ -121,6 +121,27 @@ describe("applyKey — a conversa com o Maestro (tecla i)", () => {
   });
 });
 
+describe("applyKey — a linha de comando da TUI (tecla :)", () => {
+  it(": abre o comando; Enter devolve o comando pra executar; Esc cancela", () => {
+    let s = applyKey(initialTuiState(), ":", keys).state;
+    expect(s.mode).toBe("command");
+    for (const ch of "roster") s = applyKey(s, ch, keys).state;
+    const sent = applyKey(s, "\r", keys);
+    expect(sent.command).toBe("roster");
+    expect(sent.submit).toBeUndefined();
+    let c = applyKey(initialTuiState(), ":", keys).state;
+    c = applyKey(c, "x", keys).state;
+    const cancelled = applyKey(c, "\u001b", keys);
+    expect(cancelled.state.mode).toBe("nav");
+    expect(cancelled.command).toBeUndefined();
+  });
+
+  it("a vista console volta pro board com Esc", () => {
+    const s = { ...initialTuiState(), view: "console" as const, output: { title: "> roster", lines: ["a", "b"] } };
+    expect(applyKey(s, "\u001b", keys).state.view).toBe("board");
+  });
+});
+
 describe("allEpicKeys", () => {
   it("épicos do tracker primeiro; grupos locais novos entram no fim", () => {
     const records = [record({ epic: "MTPLK-1" }), record({ epic: "LOCAL-9" })];

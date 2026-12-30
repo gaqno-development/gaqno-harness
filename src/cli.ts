@@ -181,11 +181,35 @@ async function maestroAnswer(
   return full;
 }
 
+/**
+ * A linha de comando da TUI (`:`): roda o comando do harness sem sair
+ * do dashboard. Comandos comuns executam como processo filho com a
+ * saída capturada; o `connect` (wizard interativo) recebe o terminal.
+ */
+async function tuiCommand(line: string): Promise<import("./tui.js").CommandResult> {
+  const { parseCommandLine, isInteractiveCommand, runCaptured } = await import("./executor.js");
+  const argv = parseCommandLine(line);
+  if (!argv.length) return { output: "" };
+  if (argv[0] === "board") return { output: "Você já está no board — é esta tela. Esc volta pra ele." };
+  if (isInteractiveCommand(argv)) {
+    return {
+      interactive: true,
+      run: async () => {
+        const { spawnSync } = await import("node:child_process");
+        spawnSync(process.execPath, [process.argv[1], ...argv], { stdio: "inherit", cwd: process.cwd(), env: process.env });
+        return "comando interativo concluído — de volta ao board";
+      },
+    };
+  }
+  const result = await runCaptured(process.execPath, [process.argv[1], ...argv]);
+  return { output: result.exitCode === 0 ? result.output : `${result.output}\n⚠ saiu com código ${result.exitCode}` };
+}
+
 /** O destino de quem abre o harness: o dashboard TUI (ou o board estático sem TTY). */
 async function openDashboard(): Promise<void> {
   if (process.stdout.isTTY) {
     const { runTui } = await import("./tui.js");
-    await runTui(loadBoardData, { onMaestro: maestroAnswer });
+    await runTui(loadBoardData, { onMaestro: maestroAnswer, onCommand: tuiCommand });
   } else {
     const data = await loadBoardData();
     console.log(renderBoard(data.records, data.commits, data.epics));

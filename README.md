@@ -47,6 +47,10 @@ node dist/cli.js improve dev "tarefa" --k 2   # loop de melhoria do prompt (Harn
 
 O board abre com tela de loading (logo ASCII + spinner), mostra CPU/RAM da máquina no cabeçalho e o consumo por épico (tempo de parede, CPU e pico de RAM dos processos dos provedores, medidos via /proc no Linux, mais o custo). Durante `run`/`dispatch`, um spinner roda no stderr enquanto o provedor trabalha.
 
+## Tudo dentro da TUI
+
+O dashboard é a casa: você não sai do programa pra rodar comando nenhum. Aperte **`:`** e digite qualquer comando do harness (`roster`, `preset install exemplos`, `agents`, `dispatch dev "tarefa" --epic X`, `work`, `approve <runId>`…) — ele roda ali mesmo e a saída abre no painel console; `Esc` volta pro board. O `connect` é a única exceção de forma: por ser um wizard interativo, ele assume o terminal com a TUI suspensa e devolve ao terminar. A tecla **`i`** continua sendo a conversa com o Maestro.
+
 ## Presets de times
 
 O harness traz um preset no molde de um escritório de verdade (Maestro no topo, um lead por time, membros executores, protocolos como skills), com **times de exemplo** genéricos — UX, Marketing, Financeiro, Produto, Engenharia, Dados, Comercial e Atendimento:
