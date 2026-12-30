@@ -1,0 +1,124 @@
+#!/usr/bin/env node
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { loadAgent, loadAgents, loadSkill } from "./agents.js";
+import { assemblePrompt, buildBrief } from "./brief.js";
+import { PROVIDERS, getProvider } from "./providers.js";
+import type { RunRecord } from "./types.js";
+
+const HARNESS_DIR = resolve(process.env.HARNESS_DIR ?? join(process.cwd(), "harness"));
+const RUNS_DIR = resolve(process.env.HARNESS_RUNS_DIR ?? join(process.cwd(), ".harness", "runs"));
+
+function usage(): string {
+  return [
+    `gaqno-harness — o fluxo do office em CLI`,
+    ``,
+    `Comandos:`,
+    `  agents                       lista os agentes declarativos de harness/agents/`,
+    `  providers                    lista os provedores e a disponibilidade de cada um`,
+    `  run <agente> "<tarefa>"      executa a tarefa direto no provedor do agente`,
+    `  dispatch <agente> "<tarefa>" executa com o brief do office (aceite, evidência, parada)`,
+    `  status                       últimos runs registrados em .harness/runs/`,
+    ``,
+    `Opções: --dry-run (só mostra o prompt montado), --provider <id> (sobrepõe o do agente), --model <id>`,
+    `Ambiente: HARNESS_DIR (default ./harness), OPENROUTER_API_KEY (provedor openrouter)`,
+  ].join("\n");
+}
+
+async function execute(mode: "run" | "dispatch", agentName: string, task: string, opts: { dryRun: boolean; provider?: string; model?: string }) {
+  const agent = await loadAgent(join(HARNESS_DIR, "agents"), agentName);
+  const skillTexts: string[] = [];
+  for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
+  const body = mode === "dispatch" ? buildBrief(task) : task;
+  const prompt = assemblePrompt(agent.prompt, skillTexts, body);
+  const provider = getProvider(opts.provider ?? agent.provider);
+  const model = opts.model ?? agent.model;
+
+  if (opts.dryRun) {
+    console.log(`[dry-run] agente=${agent.name} provider=${provider.id} modelo=${model ?? "(default do provedor)"}\n`);
+    console.log(prompt);
+    return;
+  }
+
+  const availability = await provider.available();
+  if (!availability.ok) throw new Error(`Provider ${provider.id} indisponível: ${availability.detail}`);
+
+  const startedAt = new Date();
+  const result = await provider.run({ prompt, model, cwd: process.cwd() });
+  const record: RunRecord = {
+    id: `${startedAt.toISOString().replace(/[:.]/g, "-")}-${agent.name}`,
+    agent: agent.name,
+    provider: provider.id,
+    model,
+    mode,
+    task,
+    startedAt: startedAt.toISOString(),
+    durationMs: result.durationMs,
+    exitCode: result.exitCode,
+    costUsd: result.costUsd,
+    output: result.text,
+  };
+  await mkdir(RUNS_DIR, { recursive: true });
+  await writeFile(join(RUNS_DIR, `${record.id}.json`), JSON.stringify(record, null, 2));
+  console.log(result.text);
+  const cost = result.costUsd !== undefined ? ` · custo US$ ${result.costUsd.toFixed(4)}` : "";
+  console.error(`\n[harness] ${agent.name} via ${provider.id} em ${(result.durationMs / 1000).toFixed(1)}s${cost} · record: .harness/runs/${record.id}.json`);
+  if (result.exitCode !== 0) process.exitCode = result.exitCode;
+}
+
+async function main() {
+  const [cmd, ...rest] = process.argv.slice(2);
+  const dryRun = rest.includes("--dry-run");
+  const optValue = (flag: string) => {
+    const i = rest.indexOf(flag);
+    return i >= 0 ? rest[i + 1] : undefined;
+  };
+  const positional = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--provider" && rest[i - 1] !== "--model");
+
+  switch (cmd) {
+    case "agents": {
+      const agents = await loadAgents(join(HARNESS_DIR, "agents"));
+      for (const a of agents) console.log(`${a.name} · provider=${a.provider} · modelo=${a.model ?? "-"} · skills=${a.skills.join(", ") || "-"}`);
+      if (!agents.length) console.log("Nenhum agente em harness/agents/.");
+      break;
+    }
+    case "providers": {
+      for (const p of Object.values(PROVIDERS)) {
+        const a = await p.available();
+        console.log(`${p.id} · ${a.ok ? "disponível" : "indisponível"} · ${a.detail}`);
+      }
+      break;
+    }
+    case "run":
+    case "dispatch": {
+      const [agentName, ...taskParts] = positional;
+      const task = taskParts.join(" ");
+      if (!agentName || !task) throw new Error(`Uso: gaqno-harness ${cmd} <agente> "<tarefa>"`);
+      await execute(cmd, agentName, task, { dryRun, provider: optValue("--provider"), model: optValue("--model") });
+      break;
+    }
+    case "status": {
+      let files: string[] = [];
+      try {
+        files = (await readdir(RUNS_DIR)).filter((f) => f.endsWith(".json")).sort().reverse();
+      } catch {
+        console.log("Nenhum run registrado ainda.");
+        break;
+      }
+      for (const f of files.slice(0, 10)) {
+        const r = JSON.parse(await readFile(join(RUNS_DIR, f), "utf8")) as RunRecord;
+        const cost = r.costUsd !== undefined ? ` · US$ ${r.costUsd.toFixed(4)}` : "";
+        console.log(`${r.startedAt} · ${r.agent} via ${r.provider} (${r.mode}) · ${(r.durationMs / 1000).toFixed(1)}s${cost} · exit ${r.exitCode} · ${r.task.slice(0, 60)}`);
+      }
+      break;
+    }
+    default:
+      console.log(usage());
+      if (cmd && cmd !== "--help" && cmd !== "-h") process.exitCode = 1;
+  }
+}
+
+main().catch((err: Error) => {
+  console.error(`[harness] erro: ${err.message}`);
+  process.exit(1);
+});
