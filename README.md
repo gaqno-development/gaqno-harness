@@ -8,7 +8,9 @@ O fluxo do office em CLI: uma abstração sobre Claude Code, Codex e OpenRouter 
 npx github:gaqno-development/gaqno-harness
 ```
 
-**Sem comando, ele abre o wizard**: checa as conexões (Claude Code, Codex, OpenRouter, Ollama, Jira), mostra as pendências e conecta as faltantes pelo próprio harness (instala CLI via npm, baixa modelo do Ollama, valida chave e Jira). Com tudo conectado, ele só mostra o estado e os próximos passos.
+**Sem comando, ele abre o wizard e cai no dashboard**: checa as conexões (Claude Code, Codex, OpenRouter, Ollama e o board), mostra as pendências e conecta as faltantes pelo próprio harness (instala CLI via npm, baixa modelo do Ollama, valida chave e board). Com o essencial conectado (uma IA + o board), ele abre direto o **dashboard TUI**; pendência opcional vira só uma linha de aviso.
+
+**O board é uma escolha sua** (`connect` pergunta; `boards` mostra o estado; `items` lista o board ativo): **Jira** (REST) ou **GitHub Projects** (GraphQL Projects v2), sobre o mesmo modelo canônico de item (backlog · a fazer · em andamento · em revisão · concluído). Linear entra na próxima rodada.
 
 ```bash
 npx github:gaqno-development/gaqno-harness agents

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderStatus, type ConnectionItem } from "../src/connect.js";
+import { essentialsOk, renderStatus, type ConnectionItem } from "../src/connect.js";
 
 describe("renderStatus (pendências)", () => {
   const items: ConnectionItem[] = [
@@ -19,5 +19,16 @@ describe("renderStatus (pendências)", () => {
   it("sem pendências, diz que está tudo conectado", () => {
     const out = renderStatus([items[0]]);
     expect(out).toContain("Tudo conectado");
+  });
+});
+
+describe("essentialsOk (o que segura a entrada no dashboard)", () => {
+  const item = (id: string, ok: boolean): ConnectionItem => ({ id, label: id, ok, detail: "" });
+  it("uma IA + board ok bastam, mesmo com opcionais pendentes", () => {
+    expect(essentialsOk([item("codex", true), item("openrouter", false), item("ollama", false), item("board", true)])).toBe(true);
+  });
+  it("sem IA ou sem board, não entra direto", () => {
+    expect(essentialsOk([item("codex", false), item("board", true)])).toBe(false);
+    expect(essentialsOk([item("codex", true), item("board", false)])).toBe(false);
   });
 });

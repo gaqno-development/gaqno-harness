@@ -93,6 +93,14 @@ export class JiraRestTracker implements Tracker {
     return data.issues.map(toIssue);
   }
 
+  /** Busca genérica por JQL — a base do BoardProvider do Jira. */
+  async search(jql: string, maxResults = 50): Promise<TrackerIssue[]> {
+    const data = (await this.call(
+      `/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&fields=summary,status,issuetype&maxResults=${maxResults}`,
+    )) as { issues: RawIssue[] };
+    return data.issues.map(toIssue);
+  }
+
   async transition(issueKey: string, statusName: string): Promise<void> {
     const data = (await this.call(`/rest/api/3/issue/${encodeURIComponent(issueKey)}/transitions`)) as {
       transitions: { id: string; to: { name: string } }[];

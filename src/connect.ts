@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import { createBoardProvider, parseBoardChoice } from "./boardprovider.js";
 import { CONFIG_PATH, loadConfig, saveConfig, type HarnessConfig } from "./config.js";
+import { validateGitHub } from "./github.js";
 import { PROVIDERS } from "./providers.js";
 import { bold, muted, statusDot } from "./theme.js";
 
@@ -138,16 +140,29 @@ export async function connectionStatus(existing?: HarnessConfig): Promise<Connec
     detail: ollama.ok ? `${ollama.detail}${cfg.ollama?.model ? ` · padrão: ${cfg.ollama.model}` : ""}` : ollama.detail,
     missing: !ollama.ok ? "server" : ollama.models.length === 0 ? "model" : undefined,
   });
-  const jiraCfg = process.env.JIRA_BASE_URL
-    ? { baseUrl: process.env.JIRA_BASE_URL, email: process.env.JIRA_EMAIL ?? "", apiToken: process.env.JIRA_API_TOKEN ?? "" }
-    : cfg.jira;
-  if (!jiraCfg?.baseUrl || !jiraCfg.email || !jiraCfg.apiToken) {
-    items.push({ id: "jira", label: "Jira", ok: false, detail: "não configurado", missing: "config" });
+  // O board é uma escolha: Jira, GitHub Projects, etc. O item mostra o
+  // provedor ATIVO e o estado real da autenticação dele.
+  const board = createBoardProvider(cfg);
+  if (!board) {
+    items.push({ id: "board", label: "Board", ok: false, detail: "nenhum board escolhido (Jira, GitHub Projects, …)", missing: "config" });
   } else {
-    const v = await validateJira(jiraCfg);
-    items.push({ id: "jira", label: "Jira", ok: v.ok, detail: v.detail, missing: v.ok ? undefined : "config" });
+    const v = await board.authStatus();
+    items.push({ id: "board", label: `Board (${board.label})`, ok: v.ok, detail: v.detail, missing: v.ok ? undefined : "config" });
   }
   return items;
+}
+
+const AI_ITEM_IDS = ["claude-code", "codex", "openrouter", "ollama"];
+
+/**
+ * O essencial pra trabalhar: pelo menos UMA IA conectada + o board
+ * ativo respondendo. O resto é opcional e não segura a entrada no
+ * dashboard — vira aviso de uma linha.
+ */
+export function essentialsOk(items: ConnectionItem[]): boolean {
+  const aiOk = items.some((i) => AI_ITEM_IDS.includes(i.id) && i.ok);
+  const boardOk = items.some((i) => i.id === "board" && i.ok);
+  return aiOk && boardOk;
 }
 
 export function renderStatus(items: ConnectionItem[]): string {
@@ -225,18 +240,43 @@ export async function runConnectWizard(): Promise<void> {
         await saveConfig({ ollama: { host, model: chosen } });
         console.log(`  ✓ modelo padrão: ${chosen}`);
       }
-    } else if (item.id === "jira") {
-      const baseUrl = (await ask(rl, "  Site (ex.: https://empresa.atlassian.net): ")) || existing.jira?.baseUrl || "";
-      if (baseUrl) {
-        const email = (await ask(rl, "  E-mail da conta Atlassian: ")) || existing.jira?.email || "";
-        const apiToken = (await askSecret("  API token (id.atlassian.com > API tokens): ")) || existing.jira?.apiToken || "";
-        if (email && apiToken) {
-          const v = await validateJira({ baseUrl, email, apiToken });
-          console.log(`  ${v.ok ? "✓" : "✗"} ${v.detail}`);
-          if (v.ok) await saveConfig({ jira: { baseUrl: baseUrl.replace(/\/$/, ""), email, apiToken } });
-        } else {
-          console.log("  etapa pulada (faltou e-mail ou token)");
+    } else if (item.id === "board") {
+      console.log("  Qual board você usa?");
+      console.log("    1) Jira");
+      console.log("    2) GitHub Projects");
+      console.log("    3) Linear (em breve)");
+      const choice = parseBoardChoice(await ask(rl, "  Escolha (número ou nome, Enter mantém o atual): "), existing.board?.provider);
+      if (choice === "jira") {
+        const baseUrl = (await ask(rl, "  Site (ex.: https://empresa.atlassian.net): ")) || existing.jira?.baseUrl || "";
+        if (baseUrl) {
+          const email = (await ask(rl, "  E-mail da conta Atlassian: ")) || existing.jira?.email || "";
+          const apiToken = (await askSecret("  API token (id.atlassian.com > API tokens): ")) || existing.jira?.apiToken || "";
+          if (email && apiToken) {
+            const v = await validateJira({ baseUrl, email, apiToken });
+            console.log(`  ${v.ok ? "✓" : "✗"} ${v.detail}`);
+            if (v.ok) await saveConfig({ jira: { baseUrl: baseUrl.replace(/\/$/, ""), email, apiToken }, board: { provider: "jira" } });
+          } else {
+            console.log("  etapa pulada (faltou e-mail ou token)");
+          }
         }
+      } else if (choice === "github") {
+        const token = (await askSecret("  Token do GitHub (Enter = usar GH_TOKEN ou o `gh` logado): ")) || existing.github?.token;
+        const owner = (await ask(rl, "  Dono dos projetos (org ou usuário, ex.: gaqno-development): ")) || existing.github?.owner || "";
+        const typeAnswer = (await ask(rl, "  É org ou user? (Enter = org): ")) || existing.github?.ownerType || "org";
+        const numberAnswer = await ask(rl, "  Número do projeto (ex.: 6): ");
+        const projectNumber = Number(numberAnswer || existing.github?.projectNumber || 0);
+        if (owner && projectNumber > 0) {
+          const ghCfg = { token, owner, ownerType: typeAnswer === "user" ? ("user" as const) : ("org" as const), projectNumber };
+          const v = await validateGitHub(ghCfg);
+          console.log(`  ${v.ok ? "✓" : "✗"} ${v.detail}`);
+          if (v.ok) await saveConfig({ github: ghCfg, board: { provider: "github" } });
+        } else {
+          console.log("  etapa pulada (faltou dono ou número do projeto)");
+        }
+      } else if (choice === "linear") {
+        console.log("  Linear entra na próxima rodada do BoardProvider — por hoje, Jira e GitHub Projects estão prontos.");
+      } else {
+        console.log("  etapa pulada (nenhum board escolhido)");
       }
     }
   }

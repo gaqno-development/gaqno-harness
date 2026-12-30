@@ -45,6 +45,8 @@ function usage(): string {
     `  runs                         runs v2 e seus estados (queued…done|failed)`,
     `  approve <runId>              aprova um run parado no Approval Gate e commita`,
     `  reject <runId>               rejeita um run parado no Approval Gate`,
+    `  boards                       os BoardProviders (Jira, GitHub Projects, …), o ativo e o estado de cada um`,
+    `  items                        itens do board ativo, agrupados por status`,
     ``,
     `Opções: --dry-run (só mostra o prompt montado), --provider <id> (sobrepõe o do agente), --model <id>, --epic <KEY> (liga o run a um épico)`,
     `Ambiente: HARNESS_DIR (default ./harness), OPENROUTER_API_KEY (provedor openrouter)`,
@@ -99,6 +101,32 @@ async function readAllRuns(): Promise<RunRecord[]> {
   }
 }
 
+/** Dados do dashboard (board/TUI): runs locais + commits + épicos do tracker, quando houver. */
+async function loadBoardData() {
+  let epics: import("./epics.js").EpicProgress[] | undefined;
+  const tracker = new JiraRestTracker(jiraConfigFromEnv());
+  if (tracker.configured().ok) {
+    try {
+      const { fetchEpicsProgress } = await import("./epics.js");
+      epics = await fetchEpicsProgress(tracker);
+    } catch {
+      epics = undefined; // tracker fora do ar não derruba o quadro local
+    }
+  }
+  return { records: await readAllRuns(), commits: await recentCommits(process.cwd()), epics };
+}
+
+/** O destino de quem abre o harness: o dashboard TUI (ou o board estático sem TTY). */
+async function openDashboard(): Promise<void> {
+  if (process.stdout.isTTY) {
+    const { runTui } = await import("./tui.js");
+    await runTui(loadBoardData);
+  } else {
+    const data = await loadBoardData();
+    console.log(renderBoard(data.records, data.commits, data.epics));
+  }
+}
+
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const dryRun = rest.includes("--dry-run");
@@ -112,11 +140,31 @@ async function main() {
       !["--provider", "--model", "--epic", "--k", "--agent", "--verify", "--max-attempts", "--budget", "--message"].includes(rest[i - 1]),
   );
 
-  // Sem comando: a porta de entrada é o wizard — pendências na tela e
-  // conexão dos faltantes pelo próprio harness.
+  // Sem comando: wizard primeiro (só o ESSENCIAL — uma IA + o board),
+  // depois cai no dashboard TUI. Pendência opcional (outra IA) não
+  // segura a entrada: vira uma linha de aviso.
   if (!cmd) {
-    const { runConnectWizard } = await import("./connect.js");
-    await runConnectWizard();
+    const { connectionStatus, essentialsOk, runConnectWizard } = await import("./connect.js");
+    const { withSplash } = await import("./ascii.js");
+    const { loadConfig } = await import("./config.js");
+    const items = await withSplash("verificando conexões…", async () => connectionStatus(await loadConfig()));
+    if (!essentialsOk(items) && !process.stdin.isTTY) {
+      const { renderStatus } = await import("./connect.js");
+      console.log(renderStatus(items));
+      console.log("\nFalta o essencial (uma IA + o board). Num terminal interativo, rode: gaqno-harness connect");
+      return;
+    }
+    if (!essentialsOk(items)) {
+      await runConnectWizard();
+    } else {
+      const optional = items.filter((i) => !i.ok);
+      console.log(
+        optional.length
+          ? `Conexões essenciais ok. Opcionais pendentes: ${optional.map((i) => i.label).join(", ")} — resolva com: gaqno-harness connect`
+          : "Tudo conectado.",
+      );
+    }
+    await openDashboard();
     return;
   }
 
@@ -145,33 +193,16 @@ async function main() {
       break;
     }
     case "board": {
-      const load = async () => {
-        let epics: import("./epics.js").EpicProgress[] | undefined;
-        const tracker = new JiraRestTracker(jiraConfigFromEnv());
-        if (tracker.configured().ok) {
-          try {
-            const { fetchEpicsProgress } = await import("./epics.js");
-            epics = await fetchEpicsProgress(tracker);
-          } catch {
-            epics = undefined; // tracker fora do ar não derruba o quadro local
-          }
-        }
-        return { records: await readAllRuns(), commits: await recentCommits(process.cwd()), epics };
-      };
       if (rest.includes("--watch")) {
         const draw = async () => {
-          const data = await load();
+          const data = await loadBoardData();
           console.clear();
           console.log(renderBoard(data.records, data.commits, data.epics));
         };
         await draw();
         setInterval(draw, 3_000);
-      } else if (process.stdout.isTTY) {
-        const { runTui } = await import("./tui.js");
-        await runTui(load);
       } else {
-        const data = await load();
-        console.log(renderBoard(data.records, data.commits, data.epics));
+        await openDashboard();
       }
       break;
     }
@@ -224,14 +255,23 @@ async function main() {
       const title = isKey ? restText || first : [first, restText].filter(Boolean).join(" ");
       if (!title) throw new Error(`Uso: gaqno-harness work <KEY|título> [--agent dev] [--verify "npm test"]`);
 
-      // Context Loader: item do board vira contexto do Planner.
+      // Context Loader: o item do BOARD ATIVO (Jira, GitHub Projects…)
+      // vira contexto do Planner.
       let context = "";
       const tracker = new JiraRestTracker(jiraConfigFromEnv());
-      if (isKey && tracker.configured().ok) {
-        const issue = await tracker.getIssue(itemKey);
-        const children = await tracker.listEpicChildren(itemKey).catch(() => []);
-        context = `${issue.key} · ${issue.status} · ${issue.summary}\nFilhas: ${children.map((c) => `${c.key} [${c.status}]`).join(", ") || "nenhuma"}`;
-        console.error(`[harness] contexto do board: ${issue.key} · ${issue.summary}`);
+      const { createBoardProvider, STATUS_LABEL } = await import("./boardprovider.js");
+      const { loadConfig } = await import("./config.js");
+      const boardProvider = createBoardProvider(await loadConfig());
+      if (boardProvider && (isKey || /^#\d+$/.test(first))) {
+        const item = await boardProvider.getItem(itemKey === "LOCAL" ? first : itemKey).catch(() => null);
+        if (item) {
+          context = `${item.key} · ${STATUS_LABEL[item.status]} · ${item.title}${item.url ? ` · ${item.url}` : ""}`;
+          console.error(`[harness] contexto do board (${boardProvider.label}): ${item.key} · ${item.title}`);
+          if (boardProvider.id === "jira" && isKey) {
+            const children = await tracker.listEpicChildren(itemKey).catch(() => []);
+            if (children.length) context += `\nFilhas: ${children.map((c) => `${c.key} [${c.status}]`).join(", ")}`;
+          }
+        }
       }
 
       const agentName = optValue("--agent") ?? "dev";
@@ -335,6 +375,49 @@ async function main() {
       );
       if (!run) throw new Error(`Run ${runId} não está em waiting_approval (ou não existe).`);
       console.log(`[harness] run ${run.runId} → ${run.state}${run.diff ? ` · ${run.diff}` : ""}`);
+      break;
+    }
+    case "boards": {
+      const { loadConfig } = await import("./config.js");
+      const { JiraBoardProvider, createBoardProvider } = await import("./boardprovider.js");
+      const { GitHubBoardProvider } = await import("./github.js");
+      const cfg = await loadConfig();
+      const active = createBoardProvider(cfg);
+      console.log(bold("BOARD PROVIDERS") + muted(" · o ativo é o que o wizard (connect) salvou"));
+      const candidates: { id: string; label: string; status: () => Promise<{ ok: boolean; detail: string }> }[] = [];
+      const jiraCfg = jiraConfigFromEnv();
+      candidates.push({
+        id: "jira",
+        label: "Jira",
+        status: async () => (jiraCfg ? new JiraBoardProvider(new JiraRestTracker(jiraCfg)).authStatus() : { ok: false, detail: "não configurado" }),
+      });
+      candidates.push({
+        id: "github",
+        label: "GitHub Projects",
+        status: async () =>
+          cfg.github ? new GitHubBoardProvider({ ...cfg.github, token: process.env.GH_TOKEN ?? cfg.github.token }).authStatus() : { ok: false, detail: "não configurado" },
+      });
+      for (const c of candidates) {
+        const s = await c.status().catch((err) => ({ ok: false, detail: (err as Error).message }));
+        const marker = active?.id === c.id ? accent(" ● ativo") : "";
+        console.log(`  ${statusDot(s.ok ? "ok" : "fail")} ${bold(c.label)}${marker} ${muted(`· ${s.detail}`)}`);
+      }
+      console.log(`  ${statusDot("fail")} ${bold("Linear")} ${muted("· em breve")}`);
+      break;
+    }
+    case "items": {
+      const { loadConfig } = await import("./config.js");
+      const { createBoardProvider, groupItemsByStatus, STATUS_LABEL } = await import("./boardprovider.js");
+      const provider = createBoardProvider(await loadConfig());
+      if (!provider) throw new Error("Nenhum board ativo. Rode: gaqno-harness connect (e escolha Jira, GitHub Projects, …)");
+      const boards = await provider.listBoards();
+      for (const b of boards) console.log(muted(`board: ${b.title}`));
+      const items = await provider.listItems(boards[0]?.id ?? "");
+      if (!items.length) console.log("Nenhum item no board ativo.");
+      for (const [status, group] of groupItemsByStatus(items)) {
+        console.log(`\n${bold(STATUS_LABEL[status].toUpperCase())} (${group.length})`);
+        for (const item of group) console.log(`  ${accent(item.key.padEnd(10))} ${item.title}${item.url ? muted(` · ${item.url}`) : ""}`);
+      }
       break;
     }
     case "connect": {

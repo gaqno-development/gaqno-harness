@@ -11,6 +11,9 @@ export interface HarnessConfig {
   openrouterApiKey?: string;
   ollama?: { host: string; model: string };
   jira?: { baseUrl: string; email: string; apiToken: string };
+  github?: { token?: string; owner: string; ownerType: "org" | "user"; projectNumber: number };
+  /** Board ativo: qual BoardProvider o harness usa (jira | github). */
+  board?: { provider: string };
 }
 
 export const CONFIG_PATH = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "gaqno-harness", "config.json");
