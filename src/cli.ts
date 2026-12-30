@@ -8,7 +8,15 @@ import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
 import { PROVIDERS, getProvider } from "./providers.js";
 import type { RunRecord } from "./types.js";
 
-const HARNESS_DIR = resolve(process.env.HARNESS_DIR ?? join(process.cwd(), "harness"));
+// Ordem dos declarativos: HARNESS_DIR > ./harness do projeto atual > o
+// harness/ que vem no pacote (é o que faz o npx funcionar em qualquer
+// máquina, sem projeto local: os agentes de exemplo respondem).
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+const LOCAL_HARNESS = resolve(process.cwd(), "harness");
+const PKG_HARNESS = resolve(dirname(fileURLToPath(import.meta.url)), "..", "harness");
+const HARNESS_DIR = resolve(process.env.HARNESS_DIR ?? (existsSync(LOCAL_HARNESS) ? LOCAL_HARNESS : PKG_HARNESS));
 const RUNS_DIR = resolve(process.env.HARNESS_RUNS_DIR ?? join(process.cwd(), ".harness", "runs"));
 
 function usage(): string {
