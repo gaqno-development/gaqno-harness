@@ -37,7 +37,14 @@ export function adfBody(text: string) {
 
 interface RawIssue {
   key: string;
-  fields: { summary: string; status: { name: string; statusCategory: { key: string } }; issuetype: { name: string } };
+  fields: {
+    summary: string;
+    status: { name: string; statusCategory: { key: string } };
+    issuetype: { name: string };
+    created?: string;
+    updated?: string;
+    duedate?: string;
+  };
 }
 
 const toIssue = (raw: RawIssue): TrackerIssue => ({
@@ -46,6 +53,9 @@ const toIssue = (raw: RawIssue): TrackerIssue => ({
   status: raw.fields.status.name,
   type: raw.fields.issuetype.name,
   category: raw.fields.status.statusCategory.key,
+  created: raw.fields.created,
+  updated: raw.fields.updated,
+  duedate: raw.fields.duedate,
 });
 
 export class JiraRestTracker implements Tracker {
@@ -79,7 +89,7 @@ export class JiraRestTracker implements Tracker {
 
   async listEpicChildren(epicKey: string): Promise<TrackerIssue[]> {
     const jql = encodeURIComponent(`parent = ${epicKey} OR "Epic Link" = ${epicKey} ORDER BY created ASC`);
-    const data = (await this.call(`/rest/api/3/search/jql?jql=${jql}&fields=summary,status,issuetype`)) as { issues: RawIssue[] };
+    const data = (await this.call(`/rest/api/3/search/jql?jql=${jql}&fields=summary,status,issuetype,created,updated,duedate`)) as { issues: RawIssue[] };
     return data.issues.map(toIssue);
   }
 
@@ -87,7 +97,7 @@ export class JiraRestTracker implements Tracker {
     const jql = encodeURIComponent(
       `issuetype = Epic AND statusCategory = "In Progress" AND assignee = currentUser() ORDER BY updated DESC`,
     );
-    const data = (await this.call(`/rest/api/3/search/jql?jql=${jql}&fields=summary,status,issuetype&maxResults=50`)) as {
+    const data = (await this.call(`/rest/api/3/search/jql?jql=${jql}&fields=summary,status,issuetype,created,updated,duedate&maxResults=50`)) as {
       issues: RawIssue[];
     };
     return data.issues.map(toIssue);
@@ -96,7 +106,7 @@ export class JiraRestTracker implements Tracker {
   /** Busca genérica por JQL — a base do BoardProvider do Jira. */
   async search(jql: string, maxResults = 50): Promise<TrackerIssue[]> {
     const data = (await this.call(
-      `/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&fields=summary,status,issuetype&maxResults=${maxResults}`,
+      `/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&fields=summary,status,issuetype,created,updated,duedate&maxResults=${maxResults}`,
     )) as { issues: RawIssue[] };
     return data.issues.map(toIssue);
   }

@@ -11,6 +11,10 @@ export interface TrackerIssue {
   type: string;
   /** Categoria do status no Jira: "new" | "indeterminate" | "done". */
   category: string;
+  /** Datas do issue (ISO) quando o adaptador as traz: início, última atualização e prazo. */
+  created?: string;
+  updated?: string;
+  duedate?: string;
 }
 
 export interface Tracker {

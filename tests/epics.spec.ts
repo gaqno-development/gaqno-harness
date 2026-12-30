@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fetchEpicsProgress, renderEpics } from "../src/epics.js";
+import { estimateEta, fetchEpicsProgress, renderEpics } from "../src/epics.js";
 import { JiraRestTracker } from "../src/jira.js";
 import type { Tracker, TrackerIssue } from "../src/tracker.js";
 
@@ -39,6 +39,23 @@ describe("fetchEpicsProgress + renderEpics", () => {
 
   it("lista vazia vira a mensagem honesta", () => {
     expect(renderEpics([])).toContain("Nenhum épico em andamento");
+  });
+});
+
+describe("estimateEta (projeção pelo ritmo das filhas)", () => {
+  const now = Date.parse("2026-12-30T12:00:00.000Z");
+  it("sem criação, sem filhas ou sem nenhuma concluída: sem ETA (nada de chute)", () => {
+    expect(estimateEta(undefined, 2, 10, now)).toBeUndefined();
+    expect(estimateEta("2026-12-20T12:00:00.000Z", 0, 10, now)).toBeUndefined();
+    expect(estimateEta("2026-12-20T12:00:00.000Z", 0, 0, now)).toBeUndefined();
+    expect(estimateEta("2026-12-20T12:00:00.000Z", 10, 10, now)).toBeUndefined();
+  });
+  it("10 dias, 5 de 10 feitas → faltam ~10 dias", () => {
+    const eta = estimateEta("2026-12-20T12:00:00.000Z", 5, 10, now);
+    expect(eta).toBeDefined();
+    const days = (Date.parse(eta!) - now) / 86_400_000;
+    expect(days).toBeGreaterThan(9);
+    expect(days).toBeLessThan(11);
   });
 });
 

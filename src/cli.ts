@@ -45,6 +45,7 @@ function usage(): string {
     `  runs                         runs v2 e seus estados (queued…done|failed)`,
     `  approve <runId>              aprova um run parado no Approval Gate e commita`,
     `  reject <runId>               rejeita um run parado no Approval Gate`,
+    `  maestro "<mensagem>"         conversa com o Maestro (gere e acompanha todos os épicos; pode despachar)`,
     `  boards                       os BoardProviders (Jira, GitHub Projects, …), o ativo e o estado de cada um`,
     `  items                        itens do board ativo, agrupados por status`,
     ``,
@@ -101,8 +102,10 @@ async function readAllRuns(): Promise<RunRecord[]> {
   }
 }
 
-/** Dados do dashboard (board/TUI): runs locais + commits + épicos do tracker, quando houver. */
-async function loadBoardData() {
+const childrenCache = new Map<string, { at: number; children: import("./tracker.js").TrackerIssue[] }>();
+
+/** Dados do dashboard (board/TUI): runs locais + commits + épicos do tracker + detalhe do épico aberto. */
+async function loadBoardData(view?: { detailKey?: string }): Promise<import("./tui.js").TuiData> {
   let epics: import("./epics.js").EpicProgress[] | undefined;
   const tracker = new JiraRestTracker(jiraConfigFromEnv());
   if (tracker.configured().ok) {
@@ -113,14 +116,64 @@ async function loadBoardData() {
       epics = undefined; // tracker fora do ar não derruba o quadro local
     }
   }
-  return { records: await readAllRuns(), commits: await recentCommits(process.cwd()), epics };
+  const { TraceStore } = await import("./trace.js");
+  const v2store = new TraceStore(join(RUNS_DIR, "..", "v2-runs"), join(RUNS_DIR, "..", "traces"));
+  const v2runs = (await v2store.list()).slice(0, 10);
+  const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()), epics, v2runs };
+  if (view?.detailKey) {
+    let children: import("./tracker.js").TrackerIssue[] = [];
+    const cached = childrenCache.get(view.detailKey);
+    if (cached && Date.now() - cached.at < 15_000) {
+      children = cached.children;
+    } else if (tracker.configured().ok) {
+      children = await tracker.listEpicChildren(view.detailKey).catch(() => []);
+      childrenCache.set(view.detailKey, { at: Date.now(), children });
+    }
+    data.detail = { children, v2runs: v2runs.filter((r) => r.itemKey === view.detailKey) };
+  }
+  return data;
+}
+
+/**
+ * O Maestro da TUI e do comando `maestro`: monta o retrato vivo,
+ * conversa pelo provedor do agente maestro e EXECUTA os despachos
+ * que ele emitir (pelo caminho normal, registrados como runs).
+ */
+async function maestroAnswer(
+  message: string,
+  history: import("./tui.js").ChatEntry[],
+): Promise<string> {
+  const { askMaestro, buildMaestroContext, logMaestro } = await import("./maestro.js");
+  const agent = await loadAgent(join(HARNESS_DIR, "agents"), "maestro");
+  const skillTexts: string[] = [];
+  for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
+  const provider = getProvider(agent.provider);
+  const availability = await provider.available();
+  if (!availability.ok) throw new Error(`Maestro indisponível: provedor ${provider.id} — ${availability.detail}`);
+  const data = await loadBoardData();
+  const context = buildMaestroContext({ epics: data.epics, records: data.records, v2runs: data.v2runs });
+  const logPath = join(RUNS_DIR, "..", "maestro.jsonl");
+  await logMaestro(logPath, { role: "user", text: message });
+  const { reply, actions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts });
+  const notes: string[] = [];
+  for (const action of actions.slice(0, 2)) {
+    try {
+      await execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic });
+      notes.push(`▶ despachei ${action.agent}${action.epic ? ` no ${action.epic}` : ""}: ${action.task}`);
+    } catch (err) {
+      notes.push(`⚠ despacho pro ${action.agent} falhou: ${(err as Error).message}`);
+    }
+  }
+  const full = notes.length ? `${reply}\n${notes.join("\n")}` : reply;
+  await logMaestro(logPath, { role: "maestro", text: full });
+  return full;
 }
 
 /** O destino de quem abre o harness: o dashboard TUI (ou o board estático sem TTY). */
 async function openDashboard(): Promise<void> {
   if (process.stdout.isTTY) {
     const { runTui } = await import("./tui.js");
-    await runTui(loadBoardData);
+    await runTui(loadBoardData, { onMaestro: maestroAnswer });
   } else {
     const data = await loadBoardData();
     console.log(renderBoard(data.records, data.commits, data.epics));
@@ -375,6 +428,12 @@ async function main() {
       );
       if (!run) throw new Error(`Run ${runId} não está em waiting_approval (ou não existe).`);
       console.log(`[harness] run ${run.runId} → ${run.state}${run.diff ? ` · ${run.diff}` : ""}`);
+      break;
+    }
+    case "maestro": {
+      const message = positional.join(" ");
+      if (!message) throw new Error(`Uso: gaqno-harness maestro "<mensagem>"`);
+      console.log(await maestroAnswer(message, []));
       break;
     }
     case "boards": {

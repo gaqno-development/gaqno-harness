@@ -1,21 +1,43 @@
 import { emitKeypressEvents } from "node:readline";
 import { groupRunsByEpic } from "./board.js";
+import type { HarnessRun } from "./contract.js";
+import { fmtDay, fmtDayFull, type EpicProgress } from "./epics.js";
 import { machineLine, resourcesLabel } from "./sysinfo.js";
 import { accent, bold, dim, muted, progressBarColored, selected as selectedStyle, statusDot, truncateVisible } from "./theme.js";
+import type { TrackerIssue } from "./tracker.js";
 import type { RunRecord } from "./types.js";
 
 /**
- * A visão de épicos interativa: terminal em modo raw, sem dependência.
- * Atalhos: ↑/↓ ou j/k navegam · Enter expande/recolhe o épico · r atualiza
- * na hora · p pausa a atualização · ? ajuda · q sai.
- * Progresso é projeção dos run records: run nasce "running" (spinner +
- * tempo decorrido) e vira "done" quando o provedor volta.
+ * O dashboard interativo: board de épicos (do tracker + runs locais),
+ * detalhe do épico com os agentes trabalhando em tempo real, e a
+ * camada de conversa com o Maestro por cima de tudo (tecla i).
+ * Atalhos: ↑/↓ ou j/k navegam · Enter/→ abre o épico · ←/Esc volta ·
+ * i fala com o Maestro · r atualiza · p pausa · ? ajuda · q sai.
+ * O loop redesenha a cada 1s a partir dos records em disco e do
+ * tracker: run que nasce "running" aparece com spinner e relógio.
  */
 export const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
+export interface TuiData {
+  records: RunRecord[];
+  commits: string[];
+  epics?: EpicProgress[];
+  v2runs?: HarnessRun[];
+  detail?: { children: TrackerIssue[]; v2runs: HarnessRun[] };
+}
+
+export interface ChatEntry {
+  role: "user" | "maestro";
+  text: string;
+}
+
 export interface TuiState {
   selected: number;
-  expanded: Set<string>;
+  view: "board" | "detail";
+  detailKey?: string;
+  mode: "nav" | "input" | "thinking";
+  input: string;
+  chat: ChatEntry[];
   paused: boolean;
   help: boolean;
   quit: boolean;
@@ -24,36 +46,90 @@ export interface TuiState {
 
 export const initialTuiState = (): TuiState => ({
   selected: 0,
-  expanded: new Set<string>(),
+  view: "board",
+  mode: "nav",
+  input: "",
+  chat: [],
   paused: false,
   help: false,
   quit: false,
   frame: 0,
 });
 
-/** Redutor puro de teclas: testável sem TTY. `refresh` é efeito colateral sinalizado pro loop. */
-export function applyKey(state: TuiState, key: string, epicKeys: string[]): { state: TuiState; refresh: boolean } {
-  const next: TuiState = { ...state, expanded: new Set(state.expanded) };
+/** A lista navegável: épicos do tracker primeiro, depois os grupos locais que o tracker não tem. */
+export function allEpicKeys(records: RunRecord[], epics?: EpicProgress[]): string[] {
+  const fromTracker = (epics ?? []).map((e) => e.epic.key);
+  const local = [...groupRunsByEpic(records).keys()].filter((k) => !fromTracker.includes(k));
+  return [...fromTracker, ...local];
+}
+
+/** Redutor puro de teclas: testável sem TTY. `submit` = mensagem pronta pro Maestro. */
+export function applyKey(state: TuiState, key: string, epicKeys: string[]): { state: TuiState; refresh: boolean; submit?: string } {
+  const next: TuiState = { ...state, chat: [...state.chat] };
   let refresh = false;
+  let submit: string | undefined;
+
+  if (key === "\u0003") {
+    next.quit = true;
+    return { state: next, refresh, submit };
+  }
+
+  if (next.mode === "input") {
+    if (key === "\r") {
+      submit = next.input.trim() || undefined;
+      if (submit) {
+        next.chat.push({ role: "user", text: submit });
+        next.mode = "thinking";
+      } else {
+        next.mode = "nav";
+      }
+      next.input = "";
+    } else if (key === "\u001b") {
+      next.mode = "nav";
+      next.input = "";
+    } else if (key === "\u007f") {
+      next.input = next.input.slice(0, -1);
+    } else if (key.length === 1 && key >= " ") {
+      next.input += key;
+    }
+    return { state: next, refresh, submit };
+  }
+  if (next.mode === "thinking") return { state: next, refresh, submit };
+
   switch (key) {
     case "q":
-    case "\u0003": // Ctrl+C
       next.quit = true;
       break;
+    case "i":
+    case ":":
+      next.mode = "input";
+      break;
     case "j":
-    case "\u001b[B": // seta pra baixo
-      next.selected = Math.min(next.selected + 1, Math.max(0, epicKeys.length - 1));
+    case "\u001b[B":
+      if (next.view === "board") next.selected = Math.min(next.selected + 1, Math.max(0, epicKeys.length - 1));
       break;
     case "k":
-    case "\u001b[A": // seta pra cima
-      next.selected = Math.max(next.selected - 1, 0);
+    case "\u001b[A":
+      if (next.view === "board") next.selected = Math.max(next.selected - 1, 0);
       break;
     case "\r":
-    case " ": {
+    case "\u001b[C": {
       const epic = epicKeys[next.selected];
-      if (epic) (next.expanded.has(epic) ? next.expanded.delete(epic) : next.expanded.add(epic));
+      if (epic && next.view === "board") {
+        next.view = "detail";
+        next.detailKey = epic;
+        refresh = true;
+      }
       break;
     }
+    case "\u001b":
+    case "\u001b[D":
+      if (next.view === "detail") {
+        next.view = "board";
+        next.detailKey = undefined;
+        refresh = true;
+      }
+      break;
     case "r":
       refresh = true;
       break;
@@ -64,10 +140,10 @@ export function applyKey(state: TuiState, key: string, epicKeys: string[]): { st
       next.help = !next.help;
       break;
   }
-  return { state: next, refresh };
+  return { state: next, refresh, submit };
 }
 
-/** Barra de progresso em blocos: fração de runs ok do épico. */
+/** Barra de progresso em blocos (runs ok do épico). */
 export function progressBar(ok: number, total: number, width = 16): string {
   if (total === 0) return "░".repeat(width);
   const filled = Math.round((ok / total) * width);
@@ -76,65 +152,148 @@ export function progressBar(ok: number, total: number, width = 16): string {
 
 function elapsed(r: RunRecord, now: number): string {
   const ms = r.status === "running" ? now - Date.parse(r.startedAt) : r.durationMs;
-  return `${(ms / 1000).toFixed(0)}s`;
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : `${s}s`;
 }
 
-export function renderTui(records: RunRecord[], commits: string[], state: TuiState, now: number, epics?: import("./epics.js").EpicProgress[]): string {
+function chatLines(state: TuiState, spin: string): string[] {
+  const lines: string[] = [];
+  for (const entry of state.chat.slice(-4)) {
+    const who = entry.role === "user" ? bold("Você") : `${accent("🎼")} ${bold("Maestro")}`;
+    const text = entry.text.length > 300 ? `${entry.text.slice(0, 300)}…` : entry.text;
+    lines.push(`${who} ${muted("·")} ${text.split("\n").join(" ")}`);
+  }
+  if (state.mode === "input") lines.push(`${accent("🎼")} ${bold("Maestro")} ${muted(">")} ${state.input}▌`);
+  else if (state.mode === "thinking") lines.push(`${accent(spin)} ${muted("Maestro pensando…")}`);
+  else if (!state.chat.length) lines.push(dim("🎼 Maestro · aperte i e converse: ele gere e acompanha todos os épicos"));
+  if (lines.length) lines.push(``);
+  return lines;
+}
+
+export function renderTui(data: TuiData, state: TuiState, now: number): string {
+  if (state.view === "detail" && state.detailKey) return renderEpicDetail(data, state, now);
+  const { records, commits, epics } = data;
   const groups = groupRunsByEpic(records);
-  const keys = [...groups.keys()];
+  const keys = allEpicKeys(records, epics);
   const spin = SPINNER[state.frame % SPINNER.length];
   const lines: string[] = [
     `${accent("◆")} ${bold("GAQNO HARNESS")} ${muted("· ÉPICOS")}${state.paused ? ` ${muted("· ⏸ pausado (p retoma)")}` : ""}`,
     machineLine(),
     ``,
+    ...chatLines(state, spin),
   ];
   if (epics) {
-    for (const { epic, childrenTotal, childrenDone } of epics) {
+    epics.forEach(({ epic, childrenTotal, childrenDone, eta }, i) => {
+      const isSelected = state.selected === i;
+      const cursor = isSelected ? "❯" : " ";
       const progress = childrenTotal ? `${progressBarColored(childrenDone, childrenTotal)} ${childrenDone}/${childrenTotal}` : muted("sem filhas");
-      lines.push(`${accent("◆")} ${bold(epic.key)} ${muted(`· ${epic.status} ·`)} ${progress} ${muted(`· ${epic.summary.slice(0, 60)}`)}`);
-    }
-    lines.push(``);
+      const dates = epic.created ? muted(` · início ${fmtDay(epic.created)}${eta ? ` · ETA ${fmtDay(eta)}` : ""}`) : "";
+      const row = `${cursor} ${accent("◆")} ${bold(epic.key)} ${muted(`· ${epic.status} ·`)} ${progress}${dates} ${muted(`· ${epic.summary.slice(0, 52)}`)}`;
+      lines.push(isSelected ? selectedStyle(row) : row);
+    });
+    if (epics.length) lines.push(``);
   }
-  if (!keys.length) lines.push("Nenhum run registrado ainda. Despache com --epic <KEY>.");
-  keys.forEach((epic, i) => {
+  const trackerKeys = new Set((epics ?? []).map((e) => e.epic.key));
+  const localKeys = keys.filter((k) => !trackerKeys.has(k));
+  if (!keys.length) lines.push("Nenhum épico ou run ainda. Despache com --epic <KEY> ou fale com o Maestro (i).");
+  localKeys.forEach((epic) => {
+    const i = keys.indexOf(epic);
     const runs = groups.get(epic)!;
     const ok = runs.filter((r) => r.exitCode === 0 && r.status !== "running").length;
     const running = runs.filter((r) => r.status === "running");
     const isSelected = i === state.selected;
     const cursor = isSelected ? "❯" : " ";
     const runMark = running.length ? ` ${accent(spin)} ${running.length} rodando` : "";
-    const row = `${cursor} ${bold(epic)}  ${progressBarColored(ok, runs.length)} ${ok}/${runs.length} ok · ${resourcesLabel(runs)}${runMark}`;
+    const row = `${cursor} ${bold(epic)}  ${progressBarColored(ok, runs.length)} ${ok}/${runs.length} ok · ${resourcesLabel(runs)}${runMark} ${muted("(só local)")}`;
     lines.push(isSelected ? selectedStyle(row) : row);
-    if (state.expanded.has(epic)) {
-      for (const r of [...runs].reverse().slice(0, 6)) {
-        const mark = r.status === "running" ? `${accent(spin)} ${muted("rodando")}` : r.exitCode === 0 ? `${statusDot("ok")} ok` : `${statusDot("fail")} exit ${r.exitCode}`;
-        const res = r.status === "done" && (r.cpuMs !== undefined || r.peakMemMb !== undefined)
-          ? muted(` · CPU ${((r.cpuMs ?? 0) / 1000).toFixed(1)}s · RAM pico ${(r.peakMemMb ?? 0).toFixed(0)} MB`)
-          : "";
-        lines.push(`    ${mark} ${muted("·")} ${r.agent} ${muted(`via ${r.provider}`)} · ${elapsed(r, now)}${res} ${muted("·")} ${r.task.slice(0, 64)}`);
-      }
-    }
   });
   if (commits.length) {
     lines.push(``, muted(`COMMITS RECENTES`));
     for (const c of commits.slice(0, 5)) lines.push(`  ${dim(c)}`);
   }
-  lines.push(``, dim(state.help ? "↑/↓ ou j/k: navegar · Enter: expandir · r: atualizar · p: pausar · ?: ajuda · q: sair" : "?: ajuda · q: sair"));
+  lines.push(
+    ``,
+    dim(
+      state.help
+        ? "↑/↓ ou j/k: navegar · Enter/→: abrir o épico (agentes ao vivo) · i: falar com o Maestro · r: atualizar · p: pausar · q: sair"
+        : "Enter: abrir épico · i: Maestro · ?: ajuda · q: sair",
+    ),
+  );
+  return lines.join("\n");
+}
+
+/** A tela do épico: metadados, filhas e os agentes trabalhando AO VIVO (runs v1 + passos dos runs v2). */
+export function renderEpicDetail(data: TuiData, state: TuiState, now: number): string {
+  const key = state.detailKey!;
+  const spin = SPINNER[state.frame % SPINNER.length];
+  const epicProgress = data.epics?.find((e) => e.epic.key === key);
+  const runs = data.records.filter((r) => r.epic === key);
+  const lines: string[] = [
+    `${accent("◆")} ${bold("GAQNO HARNESS")} ${muted("· ÉPICO")}`,
+    machineLine(),
+    ``,
+    ...chatLines(state, spin),
+  ];
+  if (epicProgress) {
+    const { epic, childrenTotal, childrenDone, eta } = epicProgress;
+    lines.push(`${accent("◆")} ${bold(epic.key)} ${muted(`· ${epic.status}`)}`);
+    lines.push(epic.summary);
+    lines.push(
+      muted(
+        `início ${fmtDayFull(epic.created)} · atualizado ${fmtDayFull(epic.updated)}${eta ? ` · ETA ${fmtDayFull(eta)} (pelo ritmo das filhas)` : ""}${epic.duedate ? ` · prazo ${fmtDayFull(epic.duedate)}` : ""}`,
+      ),
+    );
+    lines.push(
+      childrenTotal ? `${progressBarColored(childrenDone, childrenTotal)} ${childrenDone}/${childrenTotal} filhas concluídas` : muted("sem filhas"),
+      ``,
+    );
+  } else {
+    lines.push(`${accent("◆")} ${bold(key)} ${muted("· épico só local (sem dados do tracker)")}`, ``);
+  }
+  const children = data.detail?.children ?? [];
+  if (children.length) {
+    lines.push(bold("FILHAS"));
+    for (const child of children.slice(0, 10)) {
+      const dot = child.category === "done" ? statusDot("ok") : child.category === "indeterminate" ? statusDot("running") : statusDot("fail");
+      lines.push(`  ${dot} ${bold(child.key)} ${muted(`· ${child.status} ·`)} ${child.summary.slice(0, 64)}`);
+    }
+    lines.push(``);
+  }
+  lines.push(bold("AGENTES TRABALHANDO"));
+  const running = runs.filter((r) => r.status === "running");
+  const finished = runs.filter((r) => r.status !== "running").slice(-4).reverse();
+  if (!running.length && !finished.length && !(data.detail?.v2runs.length ?? 0)) {
+    lines.push(muted("  ninguém neste épico agora — despache com --epic ou peça ao Maestro (i)"));
+  }
+  for (const r of running) {
+    lines.push(`  ${accent(spin)} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${r.task.slice(0, 64)}`);
+  }
+  for (const r of finished) {
+    const mark = r.exitCode === 0 ? `${statusDot("ok")} ok` : `${statusDot("fail")} exit ${r.exitCode}`;
+    lines.push(`  ${mark} ${muted("·")} ${r.agent} ${muted(`via ${r.provider}`)} · ${elapsed(r, now)} ${muted("·")} ${r.task.slice(0, 64)}`);
+  }
+  for (const v2 of (data.detail?.v2runs ?? []).slice(0, 3)) {
+    const stateMark = v2.state === "done" ? statusDot("ok") : v2.state === "failed" ? statusDot("fail") : `${accent(spin)} ${v2.state}`;
+    lines.push(`  ${stateMark} ${muted("·")} ${bold("pipeline v2")} ${muted(`· tentativa ${v2.attempt}/${v2.maxAttempts} · tokens ${v2.usedTokens} ·`)} ${v2.title.slice(0, 48)}`);
+    for (const step of v2.steps.slice(0, 6)) {
+      const mark = step.status === "ok" ? "✓" : step.status === "error" ? "✗" : "…";
+      lines.push(`      ${mark} ${step.id} ${muted(String((step.input as { title?: string })?.title ?? "").slice(0, 56))}`);
+    }
+  }
+  lines.push(``, dim("←/Esc: voltar · i: falar com o Maestro · q: sair"));
   return lines.join("\n");
 }
 
 /** Loop da TUI: só roda com TTY de verdade; quem chama decide o fallback. */
 export async function runTui(
-  load: () => Promise<{ records: RunRecord[]; commits: string[]; epics?: import("./epics.js").EpicProgress[] }>,
+  load: (view: { detailKey?: string }) => Promise<TuiData>,
+  opts?: { onMaestro?: (message: string, history: ChatEntry[]) => Promise<string> },
 ): Promise<void> {
   let state = initialTuiState();
   const stdin = process.stdin;
-  // Tela alternativa (1049): a TUI vive numa tela própria, redesenha NO
-  // LUGAR (cursor-home + apaga-abaixo) e ao sair o terminal volta ao que
-  // estava — sem empilhar quadros no scrollback.
   process.stdout.write("\x1b[?1049h\x1b[?25l");
   const { splashFrames } = await import("./ascii.js");
-  let data = await splashFrames("carregando épicos, agentes e tracker…", load);
+  let data = await splashFrames("carregando épicos, agentes e tracker…", () => load({}));
   stdin.setRawMode?.(true);
   stdin.resume();
   emitKeypressEvents(stdin);
@@ -142,31 +301,40 @@ export async function runTui(
   let firstDraw = true;
   const draw = () => {
     state = { ...state, frame: state.frame + 1 };
-    const cols = process.stdout.columns ?? 120;
-    // Trunca cada linha na largura do terminal: linha que quebra vira
-    // duas, desalinha o quadro e deixa resíduo da tela anterior.
-    const content = renderTui(data.records, data.commits, state, Date.now(), data.epics)
+    const cols = process.stdout.columns || 120; // 0 (PTY sem tamanho) também cai no padrão — senão toda linha trunca pra ""
+    const content = renderTui(data, state, Date.now())
       .split("\n")
       .map((line) => truncateVisible(line, cols))
       .join("\n");
-    // Primeiro quadro depois do loading: clear total uma vez; depois,
-    // redesenho no lugar (home + apaga-abaixo).
     process.stdout.write((firstDraw ? "\x1b[2J" : "") + "\x1b[H" + content + "\x1b[J");
     firstDraw = false;
+  };
+  const reload = async () => {
+    data = await load({ detailKey: state.view === "detail" ? state.detailKey : undefined });
   };
   const onResize = () => draw();
   process.stdout.on("resize", onResize);
   const timer = setInterval(async () => {
-    if (!state.paused) data = await load();
+    if (!state.paused && state.mode !== "input") await reload();
     draw();
   }, 1_000);
 
   await new Promise<void>((resolve) => {
     stdin.on("keypress", async (_str, key: { sequence?: string; name?: string; ctrl?: boolean }) => {
       const seq = key.ctrl && key.name === "c" ? "\u0003" : (key.sequence ?? "");
-      const result = applyKey(state, seq, [...groupRunsByEpic(data.records).keys()]);
+      const result = applyKey(state, seq, allEpicKeys(data.records, data.epics));
       state = result.state;
-      if (result.refresh) data = await load();
+      if (result.submit) {
+        const message = result.submit;
+        draw();
+        const reply = opts?.onMaestro
+          ? await opts.onMaestro(message, state.chat).catch((err) => `⚠ ${(err as Error).message}`)
+          : "O Maestro não está ligado neste contexto.";
+        state = { ...state, mode: "nav", chat: [...state.chat, { role: "maestro", text: reply }] };
+        await reload();
+      } else if (result.refresh) {
+        await reload();
+      }
       if (state.quit) resolve();
       else draw();
     });
@@ -176,5 +344,5 @@ export async function runTui(
   clearInterval(timer);
   process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
-  process.stdout.write("\x1b[?25h\x1b[?1049l"); // devolve cursor e a tela original
+  process.stdout.write("\x1b[?25h\x1b[?1049l");
 }

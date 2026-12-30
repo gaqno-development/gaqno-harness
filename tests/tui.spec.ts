@@ -1,11 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { applyKey, initialTuiState, progressBar, renderTui } from "../src/tui.js";
+import type { HarnessRun } from "../src/contract.js";
+import type { EpicProgress } from "../src/epics.js";
+import type { TrackerIssue } from "../src/tracker.js";
+import { allEpicKeys, applyKey, initialTuiState, progressBar, renderEpicDetail, renderTui, type TuiData } from "../src/tui.js";
 import type { RunRecord } from "../src/types.js";
 
-const keys = ["GAQ-1", "GAQ-2", "GAQ-3"];
+const keys = ["MTPLK-1", "MTPLK-2", "MTPLK-3"];
 
-describe("applyKey", () => {
-  it("j/k e setas navegam sem passar das pontas", () => {
+const record = (partial: Partial<RunRecord>): RunRecord => ({
+  id: "x",
+  agent: "dev",
+  provider: "fake",
+  mode: "dispatch",
+  task: "tarefa longa",
+  startedAt: "2026-12-30T00:00:00.000Z",
+  durationMs: 2000,
+  exitCode: 0,
+  output: "",
+  ...partial,
+});
+
+const epicProgress = (partial: Partial<EpicProgress["epic"]> & Partial<EpicProgress>): EpicProgress => ({
+  epic: {
+    key: "MTPLK-1",
+    summary: "Nova tela de Campanhas",
+    status: "Em desenvolvimento",
+    type: "Epic",
+    category: "indeterminate",
+    created: "2026-12-10T10:00:00.000Z",
+    updated: "2026-12-29T10:00:00.000Z",
+    ...partial,
+  },
+  childrenTotal: partial.childrenTotal ?? 10,
+  childrenDone: partial.childrenDone ?? 2,
+  eta: partial.eta ?? "2027-01-20T10:00:00.000Z",
+});
+
+describe("applyKey — navegação e detalhe", () => {
+  it("j/k navegam sem passar das pontas", () => {
     let s = initialTuiState();
     s = applyKey(s, "j", keys).state;
     s = applyKey(s, "j", keys).state;
@@ -13,16 +45,22 @@ describe("applyKey", () => {
     expect(s.selected).toBe(2);
     s = applyKey(s, "k", keys).state;
     expect(s.selected).toBe(1);
-    s = applyKey(s, "\u001b[A", keys).state;
-    expect(s.selected).toBe(0);
   });
 
-  it("Enter expande e recolhe; p pausa; ? ajuda; r pede refresh; q sai", () => {
-    let s = initialTuiState();
-    s = applyKey(s, "\r", keys).state;
-    expect(s.expanded.has("GAQ-1")).toBe(true);
-    s = applyKey(s, "\r", keys).state;
-    expect(s.expanded.has("GAQ-1")).toBe(false);
+  it("Enter e → abrem o detalhe do épico selecionado; ← e Esc voltam", () => {
+    let s = applyKey(initialTuiState(), "\r", keys).state;
+    expect(s.view).toBe("detail");
+    expect(s.detailKey).toBe("MTPLK-1");
+    s = applyKey(s, "\u001b[D", keys).state;
+    expect(s.view).toBe("board");
+    s = applyKey(s, "\u001b[C", keys).state;
+    expect(s.view).toBe("detail");
+    s = applyKey(s, "\u001b", keys).state;
+    expect(s.view).toBe("board");
+  });
+
+  it("p pausa, ? ajuda, r pede refresh, q e Ctrl+C saem", () => {
+    const s = initialTuiState();
     expect(applyKey(s, "p", keys).state.paused).toBe(true);
     expect(applyKey(s, "?", keys).state.help).toBe(true);
     expect(applyKey(s, "r", keys).refresh).toBe(true);
@@ -31,29 +69,109 @@ describe("applyKey", () => {
   });
 });
 
-describe("progressBar e renderTui", () => {
-  const record = (partial: Partial<RunRecord>): RunRecord => ({
-    id: "x", agent: "dev", provider: "fake", mode: "dispatch", task: "tarefa longa",
-    startedAt: "2026-12-30T00:00:00.000Z", durationMs: 2000, exitCode: 0, output: "", ...partial,
+describe("applyKey — a conversa com o Maestro (tecla i)", () => {
+  it("i abre o input; digitar monta a mensagem; Enter envia e entra em thinking", () => {
+    let s = applyKey(initialTuiState(), "i", keys).state;
+    expect(s.mode).toBe("input");
+    for (const ch of "oi maestro") s = applyKey(s, ch, keys).state;
+    expect(s.input).toBe("oi maestro");
+    s = applyKey(s, "\u007f", keys).state;
+    expect(s.input).toBe("oi maestr");
+    const sent = applyKey(s, "\r", keys);
+    expect(sent.submit).toBe("oi maestr");
+    expect(sent.state.mode).toBe("thinking");
+    expect(sent.state.chat).toEqual([{ role: "user", text: "oi maestr" }]);
   });
 
-  it("barra proporcional, com teto e piso", () => {
+  it("Esc cancela o input sem enviar; em thinking, só Ctrl+C sai", () => {
+    let s = applyKey(initialTuiState(), ":", keys).state;
+    s = applyKey(s, "x", keys).state;
+    const cancelled = applyKey(s, "\u001b", keys);
+    expect(cancelled.state.mode).toBe("nav");
+    expect(cancelled.submit).toBeUndefined();
+    const thinking = { ...initialTuiState(), mode: "thinking" as const };
+    expect(applyKey(thinking, "q", keys).state.quit).toBe(false);
+    expect(applyKey(thinking, "\u0003", keys).state.quit).toBe(true);
+  });
+});
+
+describe("allEpicKeys", () => {
+  it("épicos do tracker primeiro; grupos locais novos entram no fim", () => {
+    const records = [record({ epic: "MTPLK-1" }), record({ epic: "LOCAL-9" })];
+    expect(allEpicKeys(records, [epicProgress({})])).toEqual(["MTPLK-1", "LOCAL-9"]);
+  });
+});
+
+describe("progressBar", () => {
+  it("proporcional, com teto e piso", () => {
     expect(progressBar(0, 4, 8)).toBe("░░░░░░░░");
     expect(progressBar(4, 4, 8)).toBe("████████");
     expect(progressBar(1, 2, 8)).toBe("████░░░░");
     expect(progressBar(0, 0, 8)).toBe("░░░░░░░░");
   });
+});
 
-  it("renderiza épico expandido com run rodando e spinner", () => {
-    const records = [
-      record({ epic: "GAQ-1" }),
-      record({ epic: "GAQ-1", status: "running", exitCode: 0, startedAt: new Date(Date.now() - 5_000).toISOString() }),
+describe("renderTui (board)", () => {
+  it("épico do tracker vira linha selecionável com início e ETA; Maestro aparece no topo", () => {
+    const data: TuiData = { records: [], commits: [], epics: [epicProgress({})] };
+    const out = renderTui(data, initialTuiState(), Date.now());
+    expect(out).toContain("MTPLK-1");
+    expect(out).toContain("2/10");
+    expect(out).toContain("início 10/12");
+    expect(out).toContain("ETA 20/01");
+    expect(out).toContain("Maestro");
+  });
+
+  it("a conversa e o input aparecem acima do board", () => {
+    const state = {
+      ...initialTuiState(),
+      mode: "input" as const,
+      input: "como está o MTPLK-1?",
+      chat: [{ role: "maestro" as const, text: "Andamento normal." }],
+    };
+    const out = renderTui({ records: [], commits: [] }, state, Date.now());
+    expect(out).toContain("Andamento normal.");
+    expect(out).toContain("como está o MTPLK-1?");
+  });
+});
+
+describe("renderEpicDetail", () => {
+  it("mostra metadados, filhas e o agente trabalhando ao vivo com o relógio", () => {
+    const children: TrackerIssue[] = [
+      { key: "MTPLK-11", summary: "Subtarefa pronta", status: "Done", type: "Task", category: "done" },
+      { key: "MTPLK-12", summary: "Subtarefa andando", status: "Em desenvolvimento", type: "Task", category: "indeterminate" },
     ];
-    const state = { ...initialTuiState(), expanded: new Set(["GAQ-1"]), frame: 0 };
-    const out = renderTui(records, [], state, Date.now());
-    expect(out).toContain("GAQ-1");
-    expect(out).toContain("1/2 ok");
-    expect(out).toContain("rodando");
-    expect(out).toContain("● ok");
+    const v2: HarnessRun = {
+      runId: "r1",
+      itemKey: "MTPLK-1",
+      title: "Pipeline do épico",
+      state: "running",
+      attempt: 1,
+      maxAttempts: 3,
+      budgetTokens: 0,
+      usedTokens: 1200,
+      usedCostUsd: 0.01,
+      steps: [
+        { id: "t1", tool: "provider-run", input: { title: "Primeira tarefa" }, status: "ok" },
+        { id: "t2", tool: "provider-run", input: { title: "Segunda tarefa" }, status: "pending" },
+      ],
+      createdAt: "2026-12-30T00:00:00.000Z",
+      updatedAt: "2026-12-30T00:00:00.000Z",
+    };
+    const data: TuiData = {
+      records: [record({ epic: "MTPLK-1", status: "running", startedAt: new Date(Date.now() - 125_000).toISOString() })],
+      commits: [],
+      epics: [epicProgress({})],
+      detail: { children, v2runs: [v2] },
+    };
+    const state = { ...initialTuiState(), view: "detail" as const, detailKey: "MTPLK-1" };
+    const out = renderEpicDetail(data, state, Date.now());
+    expect(out).toContain("início 10/12/2026");
+    expect(out).toContain("ETA 20/01/2027");
+    expect(out).toContain("MTPLK-11");
+    expect(out).toContain("rodando há 2m05s");
+    expect(out).toContain("pipeline v2");
+    expect(out).toContain("✓ t1");
+    expect(out).toContain("… t2");
   });
 });

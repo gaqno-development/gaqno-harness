@@ -47,6 +47,17 @@ node dist/cli.js improve dev "tarefa" --k 2   # loop de melhoria do prompt (Harn
 
 O board abre com tela de loading (logo ASCII + spinner), mostra CPU/RAM da máquina no cabeçalho e o consumo por épico (tempo de parede, CPU e pico de RAM dos processos dos provedores, medidos via /proc no Linux, mais o custo). Durante `run`/`dispatch`, um spinner roda no stderr enquanto o provedor trabalha.
 
+## O Maestro e o detalhe do épico
+
+No dashboard, **Enter** abre o épico: filhas com status, **início, atualizado, prazo e ETA** (projetada pelo ritmo das filhas — sem ritmo, sem ETA) e os **agentes trabalhando em tempo real**, com os passos dos runs v2. Por cima do board mora o **Maestro**, o regente que gere e acompanha todos os épicos:
+
+```bash
+# no dashboard: aperte i e converse (Enter envia, Esc volta)
+node dist/cli.js maestro "como está o MTPLK-2464? o que está atrasado?"
+```
+
+A cada mensagem, o Maestro recebe o retrato vivo do board (épicos, progresso, ETA, quem está trabalhando agora, runs recentes) e responde com os dados reais. Quando a ação certa é despachar, ele emite a linha de dispatch e o harness **executa pelo caminho normal**, registrado como run; a conversa fica logada em `.harness/maestro.jsonl`.
+
 ## Pipeline v2 (`work`)
 
 O Harness v2 (blueprint em `docs/HARNESS-V2.md`) roda o item ponta a ponta com controle de estado e aprovação humana:
