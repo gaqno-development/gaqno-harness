@@ -3,7 +3,7 @@ import { boardRows, groupRunsByEpic, sortRows, SORT_KEYS, type BoardRow, type So
 import type { HarnessRun } from "./contract.js";
 import { fmtDay, fmtDayFull, type EpicProgress } from "./epics.js";
 import { machineLine, resourcesLabel } from "./sysinfo.js";
-import { accent, bold, dim, fractionalBar, gradientText, muted, padEndVisible, progressBarColored, selected as selectedStyle, statusDot, truncateVisible } from "./theme.js";
+import { accent, bold, dim, fractionalBar, gradientText, muted, padEndVisible, progressBarColored, selected as selectedStyle, statusDot, truncateVisible, warn } from "./theme.js";
 import { epicTree, lastMessage } from "./tree.js";
 import { providerUsage, renderProviderUsage } from "./usage.js";
 import type { TrackerIssue } from "./tracker.js";
@@ -249,10 +249,20 @@ export function fmtActivity(iso: string, now: number): string {
     : date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
 }
 
-function elapsed(r: RunRecord, now: number): string {
-  const ms = r.status === "running" ? now - Date.parse(r.startedAt) : r.durationMs;
+function fmtDuration(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s` : `${s}s`;
+}
+
+function elapsed(r: RunRecord, now: number): string {
+  return fmtDuration(r.status === "running" ? now - Date.parse(r.startedAt) : r.durationMs);
+}
+
+/** O sinal de vida do run: há quanto tempo o provider streamou algo. Silêncio longo em run rodando = suspeito de empacado. */
+export function heartbeat(r: RunRecord, now: number): { ageMs: number; stale: boolean } {
+  const last = Date.parse(r.updatedAt ?? r.startedAt);
+  const ageMs = Math.max(0, now - last);
+  return { ageMs, stale: r.status === "running" && ageMs > 120_000 };
 }
 
 function chatLines(state: TuiState, spin: string): string[] {
@@ -298,6 +308,10 @@ export function renderThinking(data: TuiData, state: TuiState, now: number): str
   } else {
     const status = run.status === "running" ? accent(`rodando há ${elapsed(run, now)}`) : run.exitCode === 0 ? "concluído" : `exit ${run.exitCode}`;
     lines.push(`${bold(run.agent)} ${muted(`via ${run.provider} · ${status}`)}`);
+    if (run.status === "running") {
+      const hb = heartbeat(run, now);
+      lines.push(hb.stale ? warn(`⚠ sem sinal há ${fmtDuration(hb.ageMs)} — pode estar empacado (uma ferramenta longa também fica quieta; confira o processo)`) : muted(`último sinal há ${fmtDuration(hb.ageMs)}`));
+    }
     lines.push(muted(run.task.slice(0, 100)), ``);
     if (run.activity) lines.push(`🔧 ${muted("agora:")} ${run.activity}`, ``);
     if (run.thinking) {
@@ -424,7 +438,9 @@ export function renderEpicDetail(data: TuiData, state: TuiState, now: number): s
   const runLine = (r: RunRecord): string[] => {
     const out: string[] = [];
     if (r.status === "running") {
-      out.push(`${accent(spin)} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${r.task.slice(0, 56)}`);
+      const hb = heartbeat(r, now);
+      const beat = hb.stale ? warn(`⚠ sem sinal há ${fmtDuration(hb.ageMs)} — pode estar empacado`) : muted(`sinal há ${fmtDuration(hb.ageMs)}`);
+      out.push(`${accent(spin)} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${beat} ${muted("·")} ${r.task.slice(0, 44)}`);
     } else {
       const mark = r.exitCode === 0 ? "✓" : "✗";
       const message = lastMessage(r.output);

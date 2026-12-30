@@ -22,6 +22,7 @@ export async function runAndRecord(
     epic: input.epic,
     task: input.task,
     startedAt: startedAt.toISOString(),
+    updatedAt: startedAt.toISOString(),
     durationMs: 0,
     exitCode: 0,
     output: "",
@@ -40,11 +41,13 @@ export async function runAndRecord(
     if (partial.thinking) record.thinking = partial.thinking.slice(0, 6_000);
     if (partial.text) record.output = partial.text.slice(0, 6_000);
     if (partial.activity) record.activity = partial.activity;
+    record.updatedAt = new Date().toISOString();
     await writeFile(recordPath, JSON.stringify(record, null, 2)).catch(() => {});
   };
   const result = await input.provider.run({ prompt: input.prompt, model: input.model, cwd: input.cwd, onProgress });
   Object.assign(record, {
     durationMs: result.durationMs,
+    updatedAt: new Date().toISOString(),
     exitCode: result.exitCode,
     costUsd: result.costUsd,
     tokensUsed: result.tokensUsed,

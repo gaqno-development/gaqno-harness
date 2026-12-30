@@ -55,6 +55,8 @@ export interface RunRecord {
   status?: "running" | "done";
   task: string;
   startedAt: string;
+  /** Último sinal de vida: regravado a cada progresso do provider (o "heartbeat" do run). */
+  updatedAt?: string;
   durationMs: number;
   exitCode: number;
   costUsd?: number;

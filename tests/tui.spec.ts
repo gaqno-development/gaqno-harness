@@ -307,6 +307,23 @@ describe("renderEpicDetail", () => {
     expect(applyKey(thinkingState, "\u001b", ["MTPLK-1"]).state.view).toBe("detail");
   });
 
+  it("o sinal de vida: run rodando mostra há quanto tempo chegou o último sinal — e o alerta de empacado", () => {
+    const fresh = renderEpicDetail(
+      { records: [record({ epic: "MTPLK-1", status: "running", startedAt: new Date(Date.now() - 600_000).toISOString(), updatedAt: new Date(Date.now() - 30_000).toISOString() })], commits: [], epics: [epicProgress({})], detail: { children: [], v2runs: [] } },
+      { ...initialTuiState(), view: "detail", detailKey: "MTPLK-1" },
+      Date.now(),
+    );
+    expect(fresh).toContain("sinal há 30s");
+    expect(fresh).not.toContain("sem sinal");
+    const stale = renderEpicDetail(
+      { records: [record({ epic: "MTPLK-1", status: "running", startedAt: new Date(Date.now() - 600_000).toISOString(), updatedAt: new Date(Date.now() - 300_000).toISOString() })], commits: [], epics: [epicProgress({})], detail: { children: [], v2runs: [] } },
+      { ...initialTuiState(), view: "detail", detailKey: "MTPLK-1" },
+      Date.now(),
+    );
+    expect(stale).toContain("sem sinal há 5m00s");
+    expect(stale).toContain("empacado");
+  });
+
   it("sem thinking ainda, a tela mostra a atividade (a ferramenta atual) em vez de um vazio", () => {
     const data: TuiData = {
       records: [record({ epic: "MTPLK-1", agent: "dev", status: "running", activity: "Bash: git status --short" })],

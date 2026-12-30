@@ -72,6 +72,19 @@ describe("runWork (Control Plane v2)", () => {
     expect(executorRan).toBe(false);
   });
 
+  it("passo que falha é tentado de novo no lugar (com backoff) e o run fecha", async () => {
+    let calls = 0;
+    const { deps } = await makeDeps({
+      executor: stubProvider(async () => {
+        calls++;
+        return calls === 1 ? { text: "boom", exitCode: 1, durationMs: 1 } : { text: "ok", exitCode: 0, durationMs: 1, tokensUsed: 50 };
+      }),
+    });
+    const run = await runWork({ itemKey: "LOCAL", title: "StepRetry" }, deps);
+    expect(run.state).toBe("done");
+    expect(calls).toBe(2);
+  });
+
   it("rejeição no Approval Gate vira failed com o motivo no trace", async () => {
     const { deps, store } = await makeDeps({ approve: async () => ({ decision: "reject" }) });
     const run = await runWork({ itemKey: "LOCAL", title: "Gate" }, deps);
