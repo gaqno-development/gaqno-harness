@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { renderEpics, type EpicProgress } from "./epics.js";
 import type { RunRecord } from "./types.js";
 
 /**
@@ -16,8 +17,9 @@ export function groupRunsByEpic(records: RunRecord[]): Map<string, RunRecord[]> 
   return groups;
 }
 
-export function renderBoard(records: RunRecord[], commits: string[]): string {
+export function renderBoard(records: RunRecord[], commits: string[], epics?: EpicProgress[]): string {
   const lines: string[] = [`ÉPICOS · ${new Date().toLocaleString("pt-BR")}`, ``];
+  if (epics) lines.push(renderEpics(epics), ``, `RUNS LOCAIS POR ÉPICO`);
   if (!records.length) lines.push("Nenhum run registrado ainda. Despache com --epic <KEY> pra ligar um run a um épico.");
   for (const [epic, runs] of groupRunsByEpic(records)) {
     const agents = [...new Set(runs.map((r) => r.agent))].join(", ");

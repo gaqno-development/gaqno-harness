@@ -37,7 +37,7 @@ export function adfBody(text: string) {
 
 interface RawIssue {
   key: string;
-  fields: { summary: string; status: { name: string }; issuetype: { name: string } };
+  fields: { summary: string; status: { name: string; statusCategory: { key: string } }; issuetype: { name: string } };
 }
 
 const toIssue = (raw: RawIssue): TrackerIssue => ({
@@ -45,6 +45,7 @@ const toIssue = (raw: RawIssue): TrackerIssue => ({
   summary: raw.fields.summary,
   status: raw.fields.status.name,
   type: raw.fields.issuetype.name,
+  category: raw.fields.status.statusCategory.key,
 });
 
 export class JiraRestTracker implements Tracker {
@@ -79,6 +80,16 @@ export class JiraRestTracker implements Tracker {
   async listEpicChildren(epicKey: string): Promise<TrackerIssue[]> {
     const jql = encodeURIComponent(`parent = ${epicKey} OR "Epic Link" = ${epicKey} ORDER BY created ASC`);
     const data = (await this.call(`/rest/api/3/search/jql?jql=${jql}&fields=summary,status,issuetype`)) as { issues: RawIssue[] };
+    return data.issues.map(toIssue);
+  }
+
+  async listMyInProgressEpics(): Promise<TrackerIssue[]> {
+    const jql = encodeURIComponent(
+      `issuetype = Epic AND statusCategory = "In Progress" AND assignee = currentUser() ORDER BY updated DESC`,
+    );
+    const data = (await this.call(`/rest/api/3/search/jql?jql=${jql}&fields=summary,status,issuetype&maxResults=50`)) as {
+      issues: RawIssue[];
+    };
     return data.issues.map(toIssue);
   }
 

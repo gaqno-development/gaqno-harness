@@ -9,6 +9,8 @@ export interface TrackerIssue {
   summary: string;
   status: string;
   type: string;
+  /** Categoria do status no Jira: "new" | "indeterminate" | "done". */
+  category: string;
 }
 
 export interface Tracker {
@@ -18,6 +20,8 @@ export interface Tracker {
   getIssue(key: string): Promise<TrackerIssue>;
   /** Filhas de um épico (issues ligadas pelo campo Epic Link / parent). */
   listEpicChildren(epicKey: string): Promise<TrackerIssue[]>;
+  /** Épicos EM ANDAMENTO associados ao usuário da credencial (assignee = currentUser()). */
+  listMyInProgressEpics(): Promise<TrackerIssue[]>;
   transition(issueKey: string, statusName: string): Promise<void>;
   comment(issueKey: string, text: string): Promise<void>;
 }

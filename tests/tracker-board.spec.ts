@@ -50,12 +50,15 @@ describe("jira REST", () => {
     const fetchFn = vi.fn(async () => ({
       ok: true,
       status: 200,
-      json: async () => ({ key: "GAQ-1", fields: { summary: "Épico X", status: { name: "Em andamento" }, issuetype: { name: "Epic" } } }),
+      json: async () => ({
+        key: "GAQ-1",
+        fields: { summary: "Épico X", status: { name: "Em andamento", statusCategory: { key: "indeterminate" } }, issuetype: { name: "Epic" } },
+      }),
       text: async () => "",
     })) as unknown as typeof fetch;
     const tracker = new JiraRestTracker({ baseUrl: "https://x.atlassian.net", email: "a@b.c", token: "segredo" }, fetchFn);
     const issue = await tracker.getIssue("GAQ-1");
-    expect(issue).toEqual({ key: "GAQ-1", summary: "Épico X", status: "Em andamento", type: "Epic" });
+    expect(issue).toEqual({ key: "GAQ-1", summary: "Épico X", status: "Em andamento", type: "Epic", category: "indeterminate" });
     const [url, init] = (fetchFn as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(url).toBe("https://x.atlassian.net/rest/api/3/issue/GAQ-1");
     expect((init.headers as Record<string, string>).Authorization).toBe(`Basic ${Buffer.from("a@b.c:segredo").toString("base64")}`);

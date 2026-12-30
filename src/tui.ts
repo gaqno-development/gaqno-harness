@@ -77,7 +77,7 @@ function elapsed(r: RunRecord, now: number): string {
   return `${(ms / 1000).toFixed(0)}s`;
 }
 
-export function renderTui(records: RunRecord[], commits: string[], state: TuiState, now: number): string {
+export function renderTui(records: RunRecord[], commits: string[], state: TuiState, now: number, epics?: import("./epics.js").EpicProgress[]): string {
   const groups = groupRunsByEpic(records);
   const keys = [...groups.keys()];
   const spin = SPINNER[state.frame % SPINNER.length];
@@ -85,6 +85,13 @@ export function renderTui(records: RunRecord[], commits: string[], state: TuiSta
     `GAQNO HARNESS · ÉPICOS ${state.paused ? "· ⏸ pausado (p retoma)" : ""}`,
     ``,
   ];
+  if (epics) {
+    for (const { epic, childrenTotal, childrenDone } of epics) {
+      const progress = childrenTotal ? `${progressBar(childrenDone, childrenTotal)} ${childrenDone}/${childrenTotal}` : "sem filhas";
+      lines.push(`◆ ${epic.key} · ${epic.status} · ${progress} · ${epic.summary.slice(0, 60)}`);
+    }
+    lines.push(``);
+  }
   if (!keys.length) lines.push("Nenhum run registrado ainda. Despache com --epic <KEY>.");
   keys.forEach((epic, i) => {
     const runs = groups.get(epic)!;
@@ -110,7 +117,9 @@ export function renderTui(records: RunRecord[], commits: string[], state: TuiSta
 }
 
 /** Loop da TUI: só roda com TTY de verdade; quem chama decide o fallback. */
-export async function runTui(load: () => Promise<{ records: RunRecord[]; commits: string[] }>): Promise<void> {
+export async function runTui(
+  load: () => Promise<{ records: RunRecord[]; commits: string[]; epics?: import("./epics.js").EpicProgress[] }>,
+): Promise<void> {
   let state = initialTuiState();
   let data = await load();
   const stdin = process.stdin;
@@ -121,7 +130,7 @@ export async function runTui(load: () => Promise<{ records: RunRecord[]; commits
 
   const draw = () => {
     state = { ...state, frame: state.frame + 1 };
-    process.stdout.write("\x1b[H\x1b[2J" + renderTui(data.records, data.commits, state, Date.now()));
+    process.stdout.write("\x1b[H\x1b[2J" + renderTui(data.records, data.commits, state, Date.now(), data.epics));
   };
   const timer = setInterval(async () => {
     if (!state.paused) data = await load();

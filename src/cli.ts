@@ -31,6 +31,7 @@ function usage(): string {
     `  dispatch <agente> "<tarefa>" executa com o brief do office (aceite, evidência, parada)`,
     `  status                       últimos runs registrados em .harness/runs/`,
     `  board [--watch]              a segunda visão: épicos, subagentes, commits e progresso`,
+    `  epics                        épicos em andamento associados a você, ao vivo no Jira`,
     `  tracker                      status da integração com o tracker (Jira REST)`,
     `  tracker epic <KEY>           mostra o épico e as issues filhas no Jira`,
     `  connect                      wizard de conexão: valida e salva OpenRouter e Jira`,
@@ -136,12 +137,24 @@ async function main() {
       break;
     }
     case "board": {
-      const load = async () => ({ records: await readAllRuns(), commits: await recentCommits(process.cwd()) });
+      const load = async () => {
+        let epics: import("./epics.js").EpicProgress[] | undefined;
+        const tracker = new JiraRestTracker(jiraConfigFromEnv());
+        if (tracker.configured().ok) {
+          try {
+            const { fetchEpicsProgress } = await import("./epics.js");
+            epics = await fetchEpicsProgress(tracker);
+          } catch {
+            epics = undefined; // tracker fora do ar não derruba o quadro local
+          }
+        }
+        return { records: await readAllRuns(), commits: await recentCommits(process.cwd()), epics };
+      };
       if (rest.includes("--watch")) {
         const draw = async () => {
           const data = await load();
           console.clear();
-          console.log(renderBoard(data.records, data.commits));
+          console.log(renderBoard(data.records, data.commits, data.epics));
         };
         await draw();
         setInterval(draw, 3_000);
@@ -150,8 +163,15 @@ async function main() {
         await runTui(load);
       } else {
         const data = await load();
-        console.log(renderBoard(data.records, data.commits));
+        console.log(renderBoard(data.records, data.commits, data.epics));
       }
+      break;
+    }
+    case "epics": {
+      const tracker = new JiraRestTracker(jiraConfigFromEnv());
+      if (!tracker.configured().ok) throw new Error(`Jira não configurado: ${tracker.configured().detail}. Rode: gaqno-harness connect`);
+      const { fetchEpicsProgress, renderEpics } = await import("./epics.js");
+      console.log(renderEpics(await fetchEpicsProgress(tracker)));
       break;
     }
     case "connect": {
