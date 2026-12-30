@@ -27,21 +27,59 @@ export const bold = wrap("1");
 export const dim = wrap("2");
 export const selected = wrap("48;5;24;38;5;255"); // fundo azul profundo, texto claro
 
+const EIGHTHS = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
+
+/** Barra com precisão de 1/8 de célula: o preenchimento anda suave, sem saltos de bloco inteiro. */
+export function fractionalBar(filled: number, width: number): string {
+  const clamped = Math.max(0, Math.min(width, filled));
+  const full = Math.floor(clamped);
+  const frac = Math.round((clamped - full) * 8);
+  let bar = "█".repeat(full);
+  let used = full;
+  if (frac === 8) {
+    bar += "█";
+    used += 1;
+  } else if (frac > 0) {
+    bar += EIGHTHS[frac];
+    used += 1;
+  }
+  return bar + "░".repeat(Math.max(0, width - used));
+}
+
 /** Barra de progresso colorida pela fração: âmbar < 50%, azul até fechar, verde em 100%. */
 export function progressBarColored(okCount: number, total: number, width = 16): string {
   if (total === 0) return faint("░".repeat(width));
-  const filled = Math.round((okCount / total) * width);
+  const cells = fractionalBar((okCount / total) * width, width);
+  const filledLen = Math.min(width, Math.ceil((okCount / total) * width));
   const paint = okCount >= total ? ok : okCount / total >= 0.5 ? accent : warn;
-  return paint("█".repeat(filled)) + faint("░".repeat(width - filled));
+  return paint(cells.slice(0, filledLen)) + faint(cells.slice(filledLen));
+}
+
+const SPARKS = "▁▂▃▄▅▆▇█";
+
+/** Sparkline: a série viram bloquinhos verticais (tendência num relance). */
+export function sparkline(values: number[]): string {
+  if (!values.length) return "";
+  const max = Math.max(...values, 1);
+  return values.map((v) => SPARKS[Math.min(7, Math.floor((v / max) * 7.99))]).join("");
+}
+
+const GRADIENT_STOPS = [27, 33, 39, 45, 51, 45, 39, 33];
+
+/** Texto com gradiente da marca (azul → ciano); sem cor, devolve o texto puro. */
+export function gradientText(text: string): string {
+  if (!enabled) return text;
+  return [...text].map((ch, i) => (ch === " " ? ch : `\x1b[38;5;${GRADIENT_STOPS[i % GRADIENT_STOPS.length]}m${ch}`)).join("") + "\x1b[0m";
 }
 
 /** Barra de uso (RAM): verde < 70%, âmbar < 90%, vermelho acima. */
 export function usageBar(used: number, total: number, width = 12): string {
   if (total <= 0) return faint("░".repeat(width));
   const ratio = used / total;
-  const filled = Math.min(width, Math.round(ratio * width));
+  const cells = fractionalBar(ratio * width, width);
+  const filledLen = Math.min(width, Math.ceil(ratio * width));
   const paint = ratio >= 0.9 ? danger : ratio >= 0.7 ? warn : ok;
-  return paint("█".repeat(filled)) + faint("░".repeat(width - filled));
+  return paint(cells.slice(0, filledLen)) + faint(cells.slice(filledLen));
 }
 
 const ANSI = /\x1b\[[0-9;]*m/g;

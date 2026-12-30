@@ -3,7 +3,7 @@ import { boardRows, groupRunsByEpic, sortRows, SORT_KEYS, type BoardRow, type So
 import type { HarnessRun } from "./contract.js";
 import { fmtDay, fmtDayFull, type EpicProgress } from "./epics.js";
 import { machineLine, resourcesLabel } from "./sysinfo.js";
-import { accent, bold, dim, muted, padEndVisible, progressBarColored, selected as selectedStyle, statusDot, truncateVisible } from "./theme.js";
+import { accent, bold, dim, fractionalBar, gradientText, muted, padEndVisible, progressBarColored, selected as selectedStyle, statusDot, truncateVisible } from "./theme.js";
 import { epicTree, lastMessage } from "./tree.js";
 import { providerUsage, renderProviderUsage } from "./usage.js";
 import type { TrackerIssue } from "./tracker.js";
@@ -222,12 +222,22 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
   return { state: next, refresh, submit, command };
 }
 
-/** Barra de progresso em blocos (runs ok do épico). */
+/** Barra de progresso suave (precisão de 1/8 de célula). */
 export function progressBar(ok: number, total: number, width = 16): string {
   if (total === 0) return "░".repeat(width);
-  const filled = Math.round((ok / total) * width);
-  return "█".repeat(filled) + "░".repeat(width - filled);
+  return fractionalBar((ok / total) * width, width);
 }
+
+/** Os índices das linhas que mudaram entre dois frames — o redraw escreve só elas. */
+export function diffLines(prev: string[], next: string[]): number[] {
+  const changed: number[] = [];
+  for (let i = 0; i < Math.max(prev.length, next.length); i++) {
+    if (prev[i] !== next[i]) changed.push(i);
+  }
+  return changed;
+}
+
+const PULSE = ["◐", "◓", "◑", "◒"];
 
 /** Atividade recente: hoje mostra a hora; antes, o dia/mês. */
 export function fmtActivity(iso: string, now: number): string {
@@ -304,25 +314,27 @@ export function renderThinking(data: TuiData, state: TuiState, now: number): str
   return lines.join("\n");
 }
 
-export function renderTui(data: TuiData, state: TuiState, now: number): string {
+export function renderTui(data: TuiData, state: TuiState, now: number, width = 100): string {
   if (state.view === "console") return renderConsole(state);
   if (state.view === "thinking" && state.detailKey) return renderThinking(data, state, now);
   if (state.view === "detail" && state.detailKey) return renderEpicDetail(data, state, now);
   const { records, commits, epics } = data;
   const spin = SPINNER[state.frame % SPINNER.length];
+  const pulse = PULSE[state.frame % PULSE.length];
   const lines: string[] = [
-    `${accent("◆")} ${bold("GAQNO HARNESS")} ${muted("· ÉPICOS")}${state.paused ? ` ${muted("· ⏸ pausado (p retoma)")}` : ""}`,
+    `${gradientText("◆ GAQNO HARNESS")} ${muted("· ÉPICOS")}${state.paused ? ` ${muted("· ⏸ pausado (p retoma)")}` : ""}`,
     machineLine(),
     ``,
     ...chatLines(state, spin),
   ];
   const usage = providerUsage(records, now);
-  if (usage.size) {
-    lines.push(muted(`PROVIDERS · JANELA DE 5H`), renderProviderUsage(usage, data.budgets), ``);
-  }
+  const providerLines: string[] = usage.size ? [muted(`PROVIDERS · JANELA DE 5H`), renderProviderUsage(usage, data.budgets)] : [];
+  const commitLines: string[] = commits.length ? [muted(`COMMITS RECENTES`), ...commits.slice(0, 5).map((c) => `  ${dim(c)}`)] : [];
+  const sideLines: string[] = [...providerLines, ...(providerLines.length && commitLines.length ? [``] : []), ...commitLines];
   const rows = sortRows(boardRows(records, epics), state.sortKey, state.sortDir);
+  const tableLines: string[] = [];
   if (!rows.length) {
-    lines.push("Nenhum épico ou run ainda. Despache com --epic <KEY> ou fale com o Maestro (i).");
+    tableLines.push("Nenhum épico ou run ainda. Despache com --epic <KEY> ou fale com o Maestro (i).");
   } else {
     const marker = (k: SortKey, label: string) => (state.sortKey === k ? `${label}${state.sortDir === -1 ? "▼" : "▲"}` : label);
     const header =
@@ -332,28 +344,39 @@ export function renderTui(data: TuiData, state: TuiState, now: number): string {
       `${padEndVisible(muted(marker("agents", "AGENTES")), 24)}` +
       `${padEndVisible(muted(marker("cost", "CUSTO")), 8)}` +
       `${muted(marker("activity", "ATIV"))}`;
-    lines.push(header);
+    tableLines.push(header);
     rows.forEach((row, i) => {
       const isSelected = i === state.selected;
       const cursor = isSelected ? "❯" : " ";
       const agentsCell = [
-        ...row.agentsRunning.map((a) => `${a} ${accent("●")}`),
+        ...row.agentsRunning.map((a) => `${a} ${accent(pulse)}`),
         ...row.agentsUsed.filter((a) => !row.agentsRunning.includes(a)),
       ].join(", ");
       const activity = fmtActivity(row.lastActivity, now);
       const text =
         `${cursor} ${padEndVisible(bold(row.key), 13)}` +
         `${padEndVisible(truncateVisible(row.name, 35), 36)}` +
-        `${padEndVisible(`${progressBarColored(row.done, row.total)} ${row.done}/${row.total}`, 17)}` +
+        `${padEndVisible(`${progressBarColored(row.done, row.total, 10)} ${row.done}/${row.total}`, 17)}` +
         `${padEndVisible(truncateVisible(agentsCell || muted("—"), 23), 24)}` +
         `${padEndVisible(row.costUsd > 0 ? `$${row.costUsd.toFixed(2)}` : muted("—"), 8)}` +
         `${muted(activity)}`;
-      lines.push(isSelected ? selectedStyle(text) : text);
+      tableLines.push(isSelected ? selectedStyle(text) : text);
     });
   }
-  if (commits.length) {
-    lines.push(``, muted(`COMMITS RECENTES`));
-    for (const c of commits.slice(0, 5)) lines.push(`  ${dim(c)}`);
+  if (width >= 120 && sideLines.length) {
+    // Diagramação em duas colunas: tabela à esquerda, painéis à direita.
+    const sideWidth = 38;
+    const leftWidth = width - sideWidth - 2;
+    const total = Math.max(tableLines.length, sideLines.length);
+    for (let i = 0; i < total; i++) {
+      const left = tableLines[i] ?? "";
+      const side = sideLines[i] ?? "";
+      lines.push(side ? `${padEndVisible(left, leftWidth)}  ${side}` : left);
+    }
+  } else {
+    if (providerLines.length) lines.push(...providerLines, ``);
+    lines.push(...tableLines);
+    if (commitLines.length) lines.push(``, ...commitLines);
   }
   lines.push(
     ``,
@@ -481,18 +504,37 @@ export async function runTui(
   stdin.resume();
   emitKeypressEvents(stdin);
 
-  let firstDraw = true;
+  let lastFrame: string[] | null = null;
+  let forceFull = true;
+  let lastViewKey = "";
   const draw = () => {
     state = { ...state, frame: state.frame + 1 };
     const cols = process.stdout.columns || 120; // 0 (PTY sem tamanho) também cai no padrão — senão toda linha trunca pra ""
-    const content = frameLines(renderTui(data, state, Date.now()), cols);
-    process.stdout.write((firstDraw ? "\x1b[2J" : "") + "\x1b[H" + content + "\x1b[J");
-    firstDraw = false;
+    const content = frameLines(renderTui(data, state, Date.now(), cols), cols);
+    const lines = content.split("\n");
+    const viewKey = `${state.view}:${state.detailKey ?? ""}`;
+    if (forceFull || !lastFrame || viewKey !== lastViewKey) {
+      process.stdout.write("\x1b[2J\x1b[H" + content + "\x1b[J");
+      forceFull = false;
+    } else {
+      // Redraw por diferença: só as linhas que mudaram são reescritas —
+      // sem flicker e com uma fração dos bytes a cada segundo.
+      let out = "";
+      for (const i of diffLines(lastFrame, lines)) {
+        out += `\x1b[${i + 1};1H` + (lines[i] ?? "\x1b[K");
+      }
+      if (out) process.stdout.write(out + `\x1b[${lines.length + 1};1H`);
+    }
+    lastFrame = lines;
+    lastViewKey = viewKey;
   };
   const reload = async () => {
     data = await load({ detailKey: state.view === "detail" || state.view === "thinking" ? state.detailKey : undefined });
   };
-  const onResize = () => draw();
+  const onResize = () => {
+    forceFull = true;
+    draw();
+  };
   process.stdout.on("resize", onResize);
   const timer = setInterval(async () => {
     if (!state.paused && state.mode !== "input" && state.mode !== "command") await reload();
@@ -526,7 +568,7 @@ export async function runTui(
             output = await res.run().catch((err) => `⚠ ${(err as Error).message}`);
             process.stdout.write("\x1b[?1049h\x1b[?25l");
             stdin.setRawMode?.(true);
-            firstDraw = true;
+            forceFull = true;
           } else {
             output = res.output;
           }
