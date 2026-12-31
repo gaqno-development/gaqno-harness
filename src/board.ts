@@ -113,10 +113,16 @@ export function renderBoard(records: RunRecord[], commits: string[], epics?: Epi
 
 export function recentCommits(cwd: string, n = 5): Promise<string[]> {
   return new Promise((resolve) => {
-    const child = spawn("git", ["log", `--oneline`, `-${n}`], { cwd, stdio: ["ignore", "pipe", "ignore"] });
-    let out = "";
-    child.stdout.on("data", (d) => (out += d));
-    child.on("error", () => resolve([]));
-    child.on("close", () => resolve(out.trim() ? out.trim().split("\n") : []));
+    // Os commits são decorativos: qualquer falha do git (inclusive o
+    // spawn LANÇANDO EIO síncrono no Windows sob carga) vira lista vazia.
+    try {
+      const child = spawn("git", ["log", `--oneline`, `-${n}`], { cwd, stdio: ["ignore", "pipe", "ignore"] });
+      let out = "";
+      child.stdout.on("data", (d) => (out += d));
+      child.on("error", () => resolve([]));
+      child.on("close", () => resolve(out.trim() ? out.trim().split("\n") : []));
+    } catch {
+      resolve([]);
+    }
   });
 }

@@ -562,7 +562,13 @@ export async function runTui(
     lastViewKey = viewKey;
   };
   const reload = async () => {
-    data = await load({ detailKey: state.view === "detail" || state.view === "thinking" ? state.detailKey : undefined });
+    // Um tick ruim (spawn que falha, tracker que cai) nunca derruba a
+    // TUI: mantém o último quadro bom e tenta de novo no próximo tick.
+    try {
+      data = await load({ detailKey: state.view === "detail" || state.view === "thinking" ? state.detailKey : undefined });
+    } catch {
+      // quadro anterior preservado
+    }
   };
   const onResize = () => {
     forceFull = true;
