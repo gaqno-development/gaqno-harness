@@ -1,3 +1,4 @@
+import { COORDINATOR } from "./coordinator.js";
 import { runOutcome, type RunRecord } from "./types.js";
 
 /** Uma etapa do fluxo do time, com os agentes dela na ordem em que são chamados (`fluxo.json` no diretório do harness). */
@@ -14,6 +15,8 @@ export interface FlowNode {
   stage?: string;
   state: NodeState;
   runs: number;
+  /** Quantos deste agente trabalham agora. */
+  working: number;
   last?: RunRecord;
 }
 
@@ -35,14 +38,14 @@ export function flowNodes(runs: RunRecord[], stages: FlowStage[] = []): FlowNode
   return [...order].map(([agent, stage]) => {
     const own = sorted.filter((r) => r.agent === agent);
     const last = own.at(-1);
-    const running = own.some((r) => r.status === "running" && !r.orphan);
+    const working = own.filter((r) => r.status === "running" && !r.orphan).length;
     let state: NodeState = "idle";
-    if (running) state = "running";
+    if (working) state = "running";
     else if (last) {
       const outcome = last.orphan ? "failed" : runOutcome(last);
       state = outcome === "ok" && newest > last.startedAt ? "redo" : outcome === "running" ? "failed" : outcome;
     }
-    if (last && last.startedAt > newest) newest = last.startedAt;
-    return { agent, stage, state, runs: own.length, last };
+    if (last && last.startedAt > newest && agent !== COORDINATOR) newest = last.startedAt;
+    return { agent, stage, state, runs: own.length, working, last };
   });
 }

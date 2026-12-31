@@ -29,6 +29,8 @@ export interface TuiData {
   ideias?: Ideia[];
   /** Perguntas do Maestro esperando resposta. */
   questions?: Question[];
+  /** Despachos aceitos que ainda não começaram, e o que falta. */
+  waiting?: { id: string; agent: string; epic?: string; card?: string; task: string; why: string }[];
   /** Pedidos de permissão dos agentes desta TUI. */
   permissions?: { key: string; runId: string; agent: string; epic?: string; toolName: string; description?: string; since: string }[];
   /** A árvore de arquivos do agente escolhido no épico. */

@@ -114,14 +114,14 @@ describe("runDispatches: só anuncia o que aconteceu", () => {
   const act = (agent: string) => ({ agent, epic: "E-1", task: "tarefa" });
   it("agente que não existe é recusado com os nomes disponíveis, sem gastar o limite", async () => {
     const started: string[] = [];
-    const notes = await runDispatches([act("tester"), act("dev"), act("qa"), act("dev")], ["dev", "qa"], async (a) => void started.push(a.agent));
-    expect(started).toEqual(["dev", "qa"]);
+    const notes = await runDispatches([act("tester"), act("dev"), act("qa"), ...Array.from({ length: 11 }, () => act("dev"))], ["dev", "qa"], (list) => list.map(async (a) => void started.push(a.agent)));
+    expect(started).toHaveLength(12);
     expect(notes[0]).toMatch(/não despachei \*\*tester\*\*.*Disponíveis: dev, qa/);
     expect(notes[1]).toContain("▶ despachei **dev** no E-1");
-    expect(notes[3]).toMatch(/não despachei \*\*dev\*\*.*limite/);
+    expect(notes.at(-1)).toMatch(/não despachei \*\*dev\*\*.*limite/);
   });
   it("agente que falha na partida não vira despachado", async () => {
-    const [note] = await runDispatches([act("dev")], ["dev"], async () => { throw new Error("provider indisponível"); });
+    const [note] = await runDispatches([act("dev")], ["dev"], (list) => list.map(async () => { throw new Error("provider indisponível"); }));
     expect(note).toContain("não começou: provider indisponível");
     expect(note).not.toContain("▶");
   });

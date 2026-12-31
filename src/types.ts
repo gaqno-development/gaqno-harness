@@ -74,6 +74,8 @@ export interface AgentDef {
   skills: string[];
   /** Plugins do Claude Code que o agente pede (nomes ou nome@marketplace); valem pro provider claude-code. */
   plugins?: string[];
+  /** O agente só lê (`escreve: nao` no frontmatter): pode dividir a pasta com outros que só leem. */
+  readOnly?: boolean;
   /** Corpo do arquivo do agente: o prompt do papel. */
   prompt: string;
   file: string;

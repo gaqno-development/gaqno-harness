@@ -68,7 +68,7 @@ export async function runTui(
     /** `shown`: turno automático, com o texto curto que a conversa mostra no lugar da mensagem. */
     onMaestro?: (message: string, history: ChatEntry[], shown?: string) => Promise<string>;
     /** Avisa quando termina um agente que o Maestro despachou. */
-    onAgentDone?: (listener: (record: RunRecord) => void) => void;
+    onAgentDone?: (listener: (record: RunRecord, extra?: string) => void) => void;
     /** O texto das abas Ideias, Memória e Agentes. */
     /** O usuário respondeu uma pergunta do Maestro. */
     onAnswered?: (id: string) => Promise<void>;
@@ -240,10 +240,10 @@ export async function runTui(
     }
     draw();
   };
-  opts?.onAgentDone?.((record) => {
+  opts?.onAgentDone?.((record, extra) => {
     if (runOutcome(record) === "cancelled" || autoSteps === 0) return;
     const shown = `↻ ${record.agent} ${runOutcome(record) === "ok" ? "terminou" : "falhou"} no ${record.card ?? record.epic ?? "trabalho sem épico"}`;
-    state = { ...state, queue: enqueueTurn(state.queue, { text: agentDoneMessage(record), shown, auto: true }) };
+    state = { ...state, queue: enqueueTurn(state.queue, { text: agentDoneMessage(record, extra), shown, auto: true }) };
     void drain().catch(() => {});
   });
 

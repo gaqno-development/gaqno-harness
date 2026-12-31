@@ -13,6 +13,9 @@ import type { LiveHub } from "./live.js";
 import { cancelRunById, liveRunCount, ownerState, runAndRecord, shutdownRuns, waitClosed } from "./run.js";
 import { accent, bold, dim, muted, padEndVisible, statusDot } from "./theme.js";
 import { runOutcome, type RunRecord } from "./types.js";
+import { COORDINATOR } from "./coordinator.js";
+import type { MaestroAction } from "./maestro.js";
+import type { Scheduler } from "./scheduler.js";
 
 // Ordem dos declarativos: HARNESS_DIR > ./harness do projeto atual > o
 // harness/ que vem no pacote (é o que faz o npx funcionar em qualquer
@@ -64,16 +67,16 @@ function usage(): string {
     `  items                        itens do board ativo, agrupados por status`,
     ``,
     `Opções: --dry-run (só mostra o prompt montado), --provider <id> (sobrepõe o do agente), --model <id>, --epic <KEY> (liga o run a um épico)`,
-    `Ambiente: HARNESS_DIR (default ./harness), HARNESS_AUTO_STEPS (passos que o Maestro dá sozinho por mensagem; padrão 5, 0 desliga), OPENROUTER_API_KEY (provedor openrouter)`,
+    `Ambiente: HARNESS_DIR (default ./harness), HARNESS_AUTO_STEPS (passos que o Maestro dá sozinho por mensagem; padrão 5, 0 desliga), HARNESS_MAX_AGENTS (agentes ao mesmo tempo; padrão 4), HARNESS_COORDINATOR_TURNS (rodadas do coordenador por ordem; padrão 8), OPENROUTER_API_KEY (provedor openrouter)`,
   ].join("\n");
 }
 
-async function execute(mode: "run" | "dispatch", agentName: string, task: string, opts: { dryRun: boolean; provider?: string; model?: string; epic?: string; quiet?: boolean; live?: LiveHub; onStart?: () => void; card?: string; cwd?: string }): Promise<RunRecord | undefined> {
+async function execute(mode: "run" | "dispatch", agentName: string, task: string, opts: { dryRun: boolean; provider?: string; model?: string; epic?: string; quiet?: boolean; live?: LiveHub; onStart?: () => void; card?: string; cwd?: string; context?: string; prompt?: string; clean?: (text: string) => string; onRaw?: (text: string) => void }): Promise<RunRecord | undefined> {
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), agentName);
   const skillTexts: string[] = [];
   for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
   const body = mode === "dispatch" ? buildBrief(task) : task;
-  const prompt = assemblePrompt(agent.prompt, skillTexts, body);
+  const prompt = assemblePrompt(agent.prompt, skillTexts, opts.prompt ?? (opts.context ? `${body}\n\n${opts.context}` : body));
   const provider = getProvider(opts.provider ?? agent.provider);
   const model = opts.model ?? agent.model;
   // Plugins do Claude Code que o agente declarou no frontmatter: resolve
@@ -112,6 +115,8 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     pluginDirs,
     live: opts.live,
     onStart: opts.onStart,
+    clean: opts.clean,
+    onRaw: opts.onRaw,
   });
   stopSpinner();
   // Entrega verificada de um épico vira página no BRAIN (ai-memory),
@@ -173,6 +178,7 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
   const v2runs = boardV2Runs(allV2runs, Date.now());
   const { loadConfig } = await import("./config.js");
   const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()).catch(() => [] as string[]), epics, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
+  data.waiting = liveTeam?.waiting();
   data.questions = await (await import("./questions.js")).loadQuestions(QUESTIONS_PATH);
   data.ideias = (await import("./ideias.js")).parseIdeias(await readFile(join(HARNESS_DIR, "IDEIAS.md"), "utf8").catch(() => ""));
   if (view?.detailKey) {
@@ -216,6 +222,121 @@ async function decide(request: import("./tui.js").RunDecision & { commitMessage?
   }
 }
 
+const foldersContext = (dirs: Record<string, string>): string =>
+  `\n\nPASTA EM QUE OS AGENTES RODAM: ${Object.entries(dirs).map(([key, dir]) => `${key} em ${dir}`).join("; ") || "nenhuma por épico"}. Os demais rodam em ${process.cwd()}, a não ser que o despacho diga pasta=.`;
+
+const waitingContext = (waiting: { id: string; agent: string; epic?: string; card?: string; why: string }[]): string =>
+  waiting.length ? `\n\nJÁ DESPACHADOS, ESPERANDO A VEZ (não despache de novo):\n${waiting.map((w) => `- ${w.id} · ${w.agent} · ${w.card ?? w.epic ?? "sem épico"} · ${w.why}`).join("\n")}` : "";
+
+/** O time desta sessão: o escalonador e um coordenador por épico. */
+interface Team {
+  dispatch(actions: MaestroAction[], viaCoordinator: boolean): Promise<string[]>;
+  /** Fala direta com o coordenador, a partir da conversa dele. */
+  order(epic: string, message: string, root: string): Promise<void>;
+  waiting(): ReturnType<Scheduler["waiting"]>;
+  idle(): Promise<void>;
+}
+
+async function createTeam(opts: { live?: LiveHub; report: (event: { record: RunRecord; extra?: string }) => void }): Promise<Team> {
+  const { Scheduler, DEFAULT_MAX_AGENTS } = await import("./scheduler.js");
+  const { Coordinators, DEFAULT_COORDINATOR_TURNS } = await import("./coordinator.js");
+  const { agentDoneMessage, agentsContext, buildMaestroContext, coordinatorBrief, parseMaestroActions, runDispatches, stripActions, workdirFor } = await import("./maestro.js");
+  const { loadQuestions, parseQuestions, questionsContext, stripQuestions, updateQuestions } = await import("./questions.js");
+  const { continueRun } = await import("./tui/session-data.js");
+  const positive = (name: string, fallback: number) => (Number(process.env[name]) >= 1 ? Math.floor(Number(process.env[name])) : fallback);
+  const clean = (text: string) => stripQuestions(stripActions(text));
+
+  const scheduler = new Scheduler({
+    max: positive("HARNESS_MAX_AGENTS", DEFAULT_MAX_AGENTS),
+    cwd: process.cwd(),
+    run: ({ action, dir }, context, onStart) => execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, card: action.card, cwd: dir, context, quiet: true, live: opts.live, onStart }),
+    onSettled: ({ job, record, error, dropped, continues }) => {
+      if (record && runOutcome(record) === "cancelled") return; // quem cancelou foi a pessoa: ninguém decide por cima
+      const { agent, epic, card, task } = job.action;
+      const extra = [
+        `Parte do plano: ${job.id}${job.dir ? `, em ${job.dir}` : ""}.`,
+        ...(dropped.length ? [`Por causa disso não começaram: ${dropped.map((d) => `${d.action.agent} (${d.id})`).join(", ")}.`] : []),
+      ].join(" ");
+      const shown: RunRecord = record ?? { id: job.id, agent, epic, card, task, provider: "", mode: "dispatch", startedAt: new Date().toISOString(), durationMs: 0, exitCode: 1, output: `não começou: ${error}` };
+      if (coordinators.leads(epic)) coordinators.news(epic!, agentDoneMessage(shown, extra), job.state === "failed");
+      else if (!continues) opts.report({ record: shown, extra });
+    },
+  });
+
+  const launch = async (actions: MaestroAction[]): Promise<string[]> => {
+    const agents = (await loadAgents(join(HARNESS_DIR, "agents"))).filter((a) => a.name !== "maestro" && a.name !== COORDINATOR);
+    const dirs = await loadWorkdirs();
+    const missing = new Set<string>();
+    for (const dir of new Set(actions.map((a) => workdirFor(a, dirs)))) if (dir && !(await stat(dir).catch(() => undefined))?.isDirectory()) missing.add(dir);
+    return runDispatches(actions, agents.map((a) => a.name), (accepted) => {
+      const usable = accepted.filter((a) => !missing.has(workdirFor(a, dirs) ?? ""));
+      const births = scheduler.add(usable.map((action) => ({ action, dir: workdirFor(action, dirs), writes: !agents.find((a) => a.name === action.agent)?.readOnly })));
+      return accepted.map((a) => births[usable.indexOf(a)] ?? Promise.reject(new Error(`a pasta ${workdirFor(a, dirs)}, pedida para ele, não existe`)));
+    });
+  };
+
+  const coordinators = new Coordinators({
+    maxTurns: positive("HARNESS_COORDINATOR_TURNS", DEFAULT_COORDINATOR_TURNS),
+    active: (epic) => scheduler.active(epic),
+    report: (record) => opts.report({ record }),
+    turn: async (epic, message, root, onStart) => {
+      let raw = "";
+      const onRaw = (text: string) => void (raw = text);
+      const waiting = waitingContext(scheduler.waiting().filter((w) => w.epic === epic));
+      if (root) {
+        const record = await new Promise<RunRecord>((resolve, reject) => {
+          continueRun(RUNS_DIR, root, `${message}${waiting}`, { getProvider, pluginDirs: agentPluginDirs, live: opts.live, clean, onRaw, onDone: resolve }).then(onStart, reject);
+        });
+        return { record, raw };
+      }
+      const board = await loadBoardData();
+      const names = (await loadAgents(join(HARNESS_DIR, "agents"))).map((a) => a.name).filter((n) => n !== "maestro" && n !== COORDINATOR);
+      const dirs = await loadWorkdirs();
+      const context =
+        buildMaestroContext({ epics: board.epics?.filter((e) => e.epic.key === epic), records: board.records.filter((r) => r.epic === epic), v2runs: board.v2runs?.filter((r) => r.itemKey === epic) }) +
+        agentsContext(names) + foldersContext(dirs) + waiting + questionsContext(await loadQuestions(QUESTIONS_PATH));
+      const record = await execute("run", COORDINATOR, message, { dryRun: false, epic, cwd: dirs[epic], prompt: coordinatorBrief(epic, message, context), quiet: true, live: opts.live, onStart, clean, onRaw });
+      return { record: record!, raw };
+    },
+    plan: async (epic, raw) => {
+      const questions = parseQuestions(raw);
+      if (questions.asked.length || questions.solved.length) await updateQuestions(QUESTIONS_PATH, { ...questions, asked: questions.asked.map((q) => ({ ...q, key: q.key ?? epic })) }).catch(() => {});
+      return (await launch(parseMaestroActions(raw).map((a) => ({ ...a, epic })))).filter((note) => note.startsWith("- ⚠"));
+    },
+  });
+
+  return {
+    async dispatch(actions, viaCoordinator) {
+      if (!viaCoordinator) return launch(actions);
+      const direct = actions.filter((a) => !a.epic);
+      const byEpic = new Map<string, MaestroAction[]>();
+      for (const a of actions) if (a.epic) byEpic.set(a.epic, [...(byEpic.get(a.epic) ?? []), a]);
+      const orders = [...byEpic].map(async ([epic, list]) => {
+        // Despacho direto dentro de um épico vira ordem ao coordenador dele: é ele quem comanda o time.
+        const text = list.map((a) => (a.agent === COORDINATOR ? a.task : `${a.agent}${a.card ? ` no ${a.card}` : ""}: ${a.task}`)).join("\n\n");
+        try {
+          await coordinators.order(epic, text);
+          return `- ▶ passei ao coordenador do ${epic}: ${text.replace(/\s+/g, " ").slice(0, 160)}${text.length > 160 ? "…" : ""}`;
+        } catch (err) {
+          return `- ⚠ o coordenador do ${epic} não começou: ${(err as Error).message}`;
+        }
+      });
+      return [...(await Promise.all(orders)), ...(direct.length ? await launch(direct) : [])];
+    },
+    order: (epic, message, root) => coordinators.order(epic, message, root),
+    waiting: () => scheduler.waiting(),
+    async idle() {
+      do {
+        await coordinators.idle();
+        await scheduler.idle();
+      } while (coordinators.working);
+    },
+  };
+}
+
+/** O time da TUI aberta neste processo, se houver uma. */
+let liveTeam: Team | undefined;
+
 /**
  * O Maestro da TUI e do comando `maestro`: monta o retrato vivo,
  * conversa pelo provedor do agente maestro e EXECUTA os despachos
@@ -224,9 +345,9 @@ async function decide(request: import("./tui.js").RunDecision & { commitMessage?
 async function maestroAnswer(
   message: string,
   history: import("./tui.js").ChatEntry[],
-  opts?: { background?: boolean; live?: LiveHub; onEvents?: (events: import("./transcript.js").TranscriptEvent[]) => void; onDone?: (record: RunRecord) => void },
+  opts?: { live?: LiveHub; onEvents?: (events: import("./transcript.js").TranscriptEvent[]) => void; team?: Team },
 ): Promise<string> {
-  const { agentsContext, askMaestro, buildMaestroContext, logMaestro, resolveTarget, runDispatches, workdirFor } = await import("./maestro.js");
+  const { agentsContext, askMaestro, buildMaestroContext, CTO_PROTOCOL, logMaestro, resolveTarget } = await import("./maestro.js");
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), "maestro");
   const skillTexts: string[] = [];
   for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
@@ -235,10 +356,12 @@ async function maestroAnswer(
   if (!availability.ok) throw new Error(`Maestro indisponível: provedor ${provider.id} — ${availability.detail}`);
   const data = await loadBoardData();
   let context = buildMaestroContext({ epics: data.epics, records: data.records, v2runs: data.v2runs });
-  const names = (await loadAgents(join(HARNESS_DIR, "agents"))).map((a) => a.name).filter((name) => name !== agent.name);
+  const agents = (await loadAgents(join(HARNESS_DIR, "agents"))).filter((a) => a.name !== agent.name);
+  const hasCoordinator = agents.some((a) => a.name === COORDINATOR);
+  const names = agents.map((a) => a.name);
   context += agentsContext(names);
   const dirs = await loadWorkdirs();
-  context += `\n\nPASTA EM QUE OS AGENTES RODAM: ${Object.entries(dirs).map(([key, dir]) => `${key} em ${dir}`).join("; ") || "nenhuma por épico"}. Os demais rodam em ${process.cwd()}.`;
+  context += foldersContext(dirs) + waitingContext(opts?.team?.waiting() ?? []);
   try {
     const { loadTeams, teamsContext } = await import("./teams.js");
     const { loadPreset } = await import("./preset.js");
@@ -271,7 +394,7 @@ async function maestroAnswer(
   context += questionsContext(await loadQuestions(QUESTIONS_PATH));
   const logPath = join(RUNS_DIR, "..", "maestro.jsonl");
   await logMaestro(logPath, { role: "user", text: message });
-  const { reply, actions, ideias, questions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts, onEvents: opts?.onEvents });
+  const { reply, actions, ideias, questions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts, onEvents: opts?.onEvents, protocol: hasCoordinator ? CTO_PROTOCOL : undefined });
   if (opts?.live?.closed) return reply; // a TUI fechou enquanto o Maestro pensava: despacho sem tela não sai
   const notes: string[] = questions.asked.map((q) => `- ❓ ${q.text} (responda aqui, ou com s/n na aba Atenção)`);
   if (questions.asked.length || questions.solved.length) await updateQuestions(QUESTIONS_PATH, questions).catch(() => {});
@@ -290,17 +413,10 @@ async function maestroAnswer(
       // registrar ideia nunca quebra a conversa
     }
   }
-  notes.push(
-    ...(await runDispatches(actions.map((a) => resolveTarget(a, data.epics)), names, async (action) => {
-      const cwd = workdirFor(action, dirs);
-      if (cwd && !(await stat(cwd).catch(() => undefined))?.isDirectory()) throw new Error(`a pasta ${cwd}, pedida para o card, não existe`);
-      const run = (onStart?: () => void) => execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, card: action.card, cwd, quiet: true, live: opts?.live, onStart });
-      // Na TUI o despacho não segura a conversa: basta o agente nascer, e o
-      // record mostra o resto. Fora dela, a resposta espera o fim do trabalho.
-      if (!opts?.background) return void (await run());
-      return new Promise<void>((resolve, reject) => void run(resolve).then((record) => (resolve(), record && opts.onDone?.(record)), reject));
-    })),
-  );
+  const team = opts?.team ?? (await createTeam({ live: opts?.live, report: ({ record }) => console.log(`\n[${record.agent}${record.epic ? ` · ${record.epic}` : ""}]\n${record.output}`) }));
+  notes.push(...(await team.dispatch(actions.map((a) => resolveTarget(a, data.epics)), hasCoordinator)));
+  // Fora da TUI o processo acaba junto com a resposta: ela espera o time terminar.
+  if (!opts?.team) await team.idle();
   const full = notes.length ? `${reply}\n\n${notes.join("\n")}`.trim() : reply;
   await logMaestro(logPath, { role: "maestro", text: full });
   return full;
@@ -440,9 +556,10 @@ async function openDashboard(): Promise<void> {
     const mainPath = join(RUNS_DIR, "..", "maestro", `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}.jsonl`);
     const mainLog = openTranscript(mainPath);
     const store = new SessionStore(RUNS_DIR, mainPath);
-    let agentDone: (record: RunRecord) => void = () => {};
+    let agentDone: (record: RunRecord, extra?: string) => void = () => {};
+    const team = (liveTeam = await createTeam({ live, report: ({ record, extra }) => agentDone(record, extra) }));
     await runTui(loadBoardData, {
-      onMaestro: (message, history, shown) => withMaestroTranscript(mainLog, shown ?? message, (onEvents) => maestroAnswer(message, history, { background: true, live, onEvents, onDone: (record) => agentDone(record) }), shown !== undefined),
+      onMaestro: (message, history, shown) => withMaestroTranscript(mainLog, shown ?? message, (onEvents) => maestroAnswer(message, history, { live, onEvents, team }), shown !== undefined),
       onAgentDone: (listener) => void (agentDone = listener),
       loadInfo,
       loadFiles,
@@ -460,7 +577,11 @@ async function openDashboard(): Promise<void> {
       live,
       loadCompletion,
       loadSessions: (open) => store.load(open),
-      onSessionMessage: (id, message) => continueRun(RUNS_DIR, id, message, { getProvider, pluginDirs: agentPluginDirs, live }),
+      onSessionMessage: async (id, message) => {
+        const first = (await readAllRuns()).find((r) => r.id === id);
+        if (first?.agent === COORDINATOR && first.epic) return team.order(first.epic, message, id);
+        return continueRun(RUNS_DIR, id, message, { getProvider, pluginDirs: agentPluginDirs, live });
+      },
     });
     const stopped = await shutdown();
     if (stopped) console.log(`[harness] ${stopped} agente(s) cancelado(s) na saída.`);

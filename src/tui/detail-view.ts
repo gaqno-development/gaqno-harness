@@ -1,4 +1,5 @@
 import type { HarnessRun } from "../contract.js";
+import { COORDINATOR } from "../coordinator.js";
 import { fmtDayFull } from "../epics.js";
 import { machineText } from "../sysinfo.js";
 import { accent, bold, danger, faint, muted, ok, padEndVisible, progressBarColored } from "../theme.js";
@@ -90,16 +91,22 @@ const running = (r: RunRecord) => r.status === "running";
 /** Os agentes que cada filha mostra: quem trabalha primeiro, depois os mais recentes. */
 const shownRuns = (runs: RunRecord[]) => [...runs.filter(running), ...runs.filter((r) => !running(r)).reverse()];
 
+/** Os runs do épico sem card: o coordenador (só a rodada mais nova, as outras são a mesma conversa) e os demais. */
+function epicRuns(unassigned: RunRecord[]): { lead: RunRecord[]; direct: RunRecord[] } {
+  const others = unassigned.filter((r) => r.agent !== COORDINATOR);
+  return { lead: unassigned.filter((r) => r.agent === COORDINATOR).slice(-1), direct: [...others.filter(running), ...others.filter((r) => !running(r)).slice(-4).reverse()] };
+}
+
 /** O agente sob o cursor na aba [1]; sem escolha, o primeiro que está trabalhando, ou o primeiro da lista. */
 export function selectedAgent(data: TuiData, state: TuiState): RunRecord | undefined {
   const ui = detailUi(state);
   if (!state.detailKey || ui.tab !== 1) return undefined;
   const tree = treeOf(data, state.detailKey);
-  const direct = tree.unassigned;
+  const { lead, direct } = epicRuns(tree.unassigned);
   const runs = [
+    ...lead,
     ...GROUPS.flatMap(({ category }) => tree.children.filter((n) => n.issue.category === category)).flatMap((n) => shownRuns(n.runs).slice(0, 3)),
-    ...direct.filter(running),
-    ...direct.filter((r) => !running(r)).slice(-4).reverse(),
+    ...direct,
   ];
   return runs.find((r) => r.id === ui.agentId) ?? runs.find(running) ?? runs[0];
 }
@@ -147,6 +154,10 @@ function treeBody(data: TuiData, state: TuiState, now: number, fullWidth: number
   /** Um bloco pendurado: a marca só na primeira linha, as demais alinhadas. */
   const hang = (block: string[]): string[] => block.map((l, i) => `  ${muted(i === 0 ? "⎿" : " ")}  ${l}`);
 
+  /** Quem já tem trabalho marcado e o que falta para começar. */
+  const waitingLines = (card: string | undefined, room: number): string[] =>
+    (data.waiting ?? []).filter((w) => w.epic === key && w.card === card).map((w) => clip(`⏳ ${bold(oneLine(w.agent))} ${muted(`(${oneLine(w.id)}) ${oneLine(w.why)} · ${oneLine(w.task)}`)}`, room));
+
   const nodes = tree.children;
   const keyWidth = Math.max(0, ...nodes.map((n) => n.issue.key.length)) + 2;
   const statusWidth = Math.min(28, Math.max(0, ...nodes.map((n) => oneLine(n.issue.status).length)));
@@ -158,18 +169,25 @@ function treeBody(data: TuiData, state: TuiState, now: number, fullWidth: number
       clip(`${mark} ${padEndVisible(bold(issue.key), keyWidth)}${padEndVisible(issue.category === "done" ? muted(title) : title, titleWidth)}  ${muted(fit(oneLine(issue.status), statusWidth))}`, width),
       ...ordered.slice(0, 3).flatMap((r) => hang(runLines(r, width - 5))),
       ...(ordered.length > 3 ? hang([muted(`… +${ordered.length - 3} runs`)]) : []),
+      ...waitingLines(issue.key, width - 5).flatMap((l) => hang([l])),
       ...v2runs.slice(0, 2).flatMap((v2) => hang(v2Lines(v2, width - 5))),
     ];
   };
 
   // O fluxo é o do card do agente escolhido; agente sem card conta no épico inteiro.
   const card = nodes.find((n) => n.runs.some((r) => r.id === chosen?.id));
-  const flowRuns = card?.runs ?? data.records.filter((r) => r.epic === key);
+  const { lead, direct } = epicRuns(tree.unassigned);
+  const flowRuns = card ? [...lead, ...card.runs] : data.records.filter((r) => r.epic === key);
   const lines: string[] = chosen || data.flow?.length ? flowLines(card?.issue.key ?? key, flowRuns, data.flow, state.maestroPending > 0, now, state.frame, width, height < 32) : [];
   const place = (r: RunRecord, block: string[]) => {
     agents.push({ id: r.id, line: lines.length });
     lines.push(...block);
   };
+  if (lead.length) {
+    lines.push(bold("COORDENAÇÃO"));
+    for (const r of lead) place(r, runLines(r, width - 2).map((l) => `  ${l}`));
+    lines.push(``);
+  }
   for (const { category, title, mark } of GROUPS) {
     const group = nodes.filter((n) => n.issue.category === category);
     if (!group.length) continue;
@@ -185,10 +203,10 @@ function treeBody(data: TuiData, state: TuiState, now: number, fullWidth: number
     }
     lines.push(``);
   }
-  const direct = [...tree.unassigned.filter(running), ...tree.unassigned.filter((r) => !running(r)).slice(-4).reverse()];
   lines.push(bold("AGENTES NO ÉPICO"));
   if (!direct.length && !tree.unassignedV2.length) lines.push(muted("  nenhum agente direto no épico"));
   for (const r of direct) place(r, runLines(r, width - 2).map((l) => `  ${l}`));
+  for (const l of waitingLines(undefined, width - 2)) lines.push(`  ${l}`);
   for (const v2 of tree.unassignedV2.slice(0, 3)) lines.push(...v2Lines(v2, width - 2).map((l) => `  ${l}`));
   const side = split ? (rows: number) => ({ width, lines: fileTreeLines(files, chosen!.agent, state.frame, Math.min(80, fullWidth - width - 3), rows).slice(0, rows) }) : undefined;
   return { lines, agents, side };

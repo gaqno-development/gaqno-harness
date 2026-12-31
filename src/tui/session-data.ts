@@ -77,7 +77,7 @@ export async function continueRun(
   runsDir: string,
   id: string,
   message: string,
-  deps: { getProvider: (id: string) => Provider; pluginDirs?: (record: RunRecord) => Promise<string[] | undefined>; live?: LiveHub },
+  deps: { getProvider: (id: string) => Provider; pluginDirs?: (record: RunRecord) => Promise<string[] | undefined>; live?: LiveHub; clean?: (text: string) => string; onRaw?: (text: string) => void; onDone?: (record: RunRecord) => void },
 ): Promise<void> {
   const last = buildChains(new SessionStore(runsDir).load(id).records).find((c) => c.id === id)?.runs.at(-1);
   if (!last) throw new Error("o run não existe mais");
@@ -102,8 +102,10 @@ export async function continueRun(
       live: deps.live,
       resume: last.sessionId,
       continues: last.id,
+      clean: deps.clean,
+      onRaw: deps.onRaw,
       onStart: resolve,
-    }).catch(reject);
+    }).then((record) => (resolve(), deps.onDone?.(record)), reject);
   });
 }
 
