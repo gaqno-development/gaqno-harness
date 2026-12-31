@@ -1,4 +1,4 @@
-import { isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { git } from "./commit.js";
 import type { TranscriptEvent } from "./transcript.js";
 import type { RunRecord } from "./types.js";
@@ -56,6 +56,21 @@ export function agentFiles(run: RunRecord, events: TranscriptEvent[], root: stri
   return { runId: run.id, root, files: all.filter((f) => !old.has(f)) };
 }
 
+/** O repositório em que o agente trabalha quando ele nasceu fora de um: o mais citado nos caminhos absolutos que usou. */
+async function workRoot(events: TranscriptEvent[], topOf: (dir: string) => Promise<string>): Promise<string> {
+  const dirs = new Map<string, number>();
+  for (const event of events) {
+    if (event.t !== "tool") continue;
+    for (const [path] of event.summary.matchAll(/\/[\w@.+-]+(?:\/[\w@.+-]+)+/g)) dirs.set(path, (dirs.get(path) ?? 0) + 1);
+  }
+  const votes = new Map<string, number>();
+  for (const [path, count] of [...dirs].sort((a, b) => b[1] - a[1]).slice(0, 12)) {
+    const top = (await topOf(path)) || (await topOf(dirname(path)));
+    if (top) votes.set(top, (votes.get(top) ?? 0) + count);
+  }
+  return [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+}
+
 const knownFiles = new Map<string, { at: number; files: Set<string> }>();
 
 /**
@@ -69,7 +84,8 @@ export async function loadAgentFiles(run: RunRecord, events: TranscriptEvent[], 
     const r = await git(["--no-optional-locks", "-c", "core.quotepath=false", ...args], at).catch(() => undefined);
     return r?.code === 0 ? r.stdout : "";
   };
-  const root = (await read(["rev-parse", "--show-toplevel"], cwd)).replace(/\n$/, "");
+  const topOf = async (dir: string) => (await read(["rev-parse", "--show-toplevel"], dir)).replace(/\n$/, "");
+  const root = (await topOf(cwd)) || (await workRoot(events, topOf));
   if (!root) return agentFiles(run, events, cwd, [], new Set());
   const before = async (ms: number) => (await read(["rev-list", "-1", `--before=${Math.floor(ms / 1000)}`, "HEAD"], root)).trim();
   const started = Date.parse(run.startedAt);

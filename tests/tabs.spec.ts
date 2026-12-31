@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentesPage, ideiasPage, memoriaPage } from "../src/info.js";
+import { agentesPage, memoriaPage } from "../src/info.js";
 import { visibleWidth } from "../src/theme.js";
 import { applyKey, initialTuiState, measurePanel, renderTui, type TuiData, type TuiState } from "../src/tui.js";
 import { TABS } from "../src/tui/tabs.js";
@@ -7,7 +7,7 @@ import type { RunRecord } from "../src/types.js";
 
 const NOW = Date.parse("2026-12-30T12:00:00.000Z");
 const run = (p: Partial<RunRecord>): RunRecord => ({ id: "r", agent: "dev", provider: "fake", mode: "dispatch", task: "t", epic: "E-1", startedAt: "2026-12-30T11:00:00.000Z", durationMs: 1, exitCode: 0, output: "feito", costUsd: 1, ...p });
-const data: TuiData = { records: [], commits: [], info: { ideias: Array.from({ length: 80 }, (_, i) => `linha ${i}.`).join("\n"), memoria: "m", agentes: "a" } };
+const data: TuiData = { records: [], commits: [], info: { memoria: Array.from({ length: 80 }, (_, i) => `linha ${i}.`).join("\n"), agentes: "a" } };
 
 describe("abas do topo", () => {
   it("Tab percorre todas e volta à primeira; Shift+Tab faz o caminho inverso", () => {
@@ -36,7 +36,7 @@ describe("abas do topo", () => {
     }
   });
   it("texto longo rola, e Esc volta para os épicos", () => {
-    let s = measurePanel(data, { ...initialTuiState(), view: "ideias" }, NOW, 100, 24);
+    let s = measurePanel(data, { ...initialTuiState(), view: "memoria" }, NOW, 100, 24);
     expect(renderTui(data, s, NOW, 100, 24)).not.toContain("linha 79.");
     s = measurePanel(data, applyKey(s, "\u001b[F", []).state, NOW, 100, 24);
     expect(renderTui(data, s, NOW, 100, 24)).toContain("linha 79.");
@@ -45,11 +45,6 @@ describe("abas do topo", () => {
 });
 
 describe("textos das abas", () => {
-  it("ideias separa abertas de encerradas, e vazio ensina a registrar", () => {
-    const page = ideiasPage([{ titulo: "A", observacao: "x", estado: "feita" }, { titulo: "B", observacao: "y", estado: "nova" }], "/p");
-    expect(page.indexOf("**B**")).toBeLessThan(page.indexOf("Encerradas"));
-    expect(ideiasPage([], "/p")).toContain("/ideia");
-  });
   it("memória diz quem usa cada regra e o que foi entregue", () => {
     const page = memoriaPage({ skills: [{ name: "time", summary: "s" }], agents: [{ name: "dev", skills: ["time"] }], records: [run({ card: "E-11" }), run({ exitCode: 1, output: "quebrou" })], dirs: {}, shared: false, skillsPath: "/s" });
     expect(page).toContain("**time** (dev)");

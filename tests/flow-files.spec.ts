@@ -78,6 +78,16 @@ describe("arquivos do agente", () => {
     // Outro agente trabalhou na pasta depois: o que está solto não é deste run.
     expect(await byPath(false)).toEqual({ "src/commit": "changed +1 -0" });
   });
+  it("agente que nasceu fora do repositório: vale o repositório que ele mais usou", async () => {
+    const home = mkdtempSync(join(tmpdir(), "home-"));
+    const repo = join(home, "app");
+    mkdirSync(join(repo, "src"), { recursive: true });
+    writeFileSync(join(repo, "src/x.ts"), "1");
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    const found = await loadAgentFiles(run({ cwd: home }), [tool("Bash", `cd ${repo}; cat src/x.ts`), tool("Read", join(repo, "src/x.ts"))], true);
+    expect(found.root.endsWith("/app")).toBe(true);
+    expect(found.files.map((f) => f.path)).toEqual(["src/x.ts"]);
+  });
   it("fora de repositório a árvore ainda mostra o que a transcrição diz", async () => {
     const dir = mkdtempSync(join(tmpdir(), "nogit-"));
     expect((await loadAgentFiles(run({ cwd: dir }), [tool("Read", join(dir, "x.md"))], true)).files).toEqual([{ path: "x.md", kind: "read" }]);

@@ -55,7 +55,7 @@ export function workingLine(data: TuiData, now: number): string | undefined {
  */
 export function dockLines(state: TuiState, spin: string, width: number, hints: string[], room = Infinity, maxChat = MAX_CHAT, working?: string): string[] {
   const typing = state.mode === "input" || state.mode === "command";
-  let hint = typing ? [MODE_HINT[state.mode]!] : hints;
+  let hint = typing ? [state.replyTo ? `respondendo: ${oneLine(state.replyTo.text)} · Enter envia · Esc desiste` : MODE_HINT[state.mode]!] : hints;
   if (hint.length + (typing ? 1 : 0) > room) hint = hint.slice(-1);
   let left = room - hint.length;
   const mark = `${accent(state.mode === "command" ? ":" : "❯")} `;

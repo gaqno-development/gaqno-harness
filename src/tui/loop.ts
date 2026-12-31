@@ -70,6 +70,9 @@ export async function runTui(
     /** Avisa quando termina um agente que o Maestro despachou. */
     onAgentDone?: (listener: (record: RunRecord) => void) => void;
     /** O texto das abas Ideias, Memória e Agentes. */
+    /** O usuário respondeu uma pergunta do Maestro. */
+    onAnswered?: (id: string) => Promise<void>;
+    onIdeia?: (decision: { index: number; titulo: string; estado: string }) => Promise<void>;
     /** Os arquivos em que um agente mexeu, para a árvore do épico. */
     loadFiles?: (run: RunRecord) => Promise<AgentFiles>;
     loadInfo?: (view: InfoView) => Promise<string>;
@@ -139,7 +142,7 @@ export async function runTui(
     // TUI: mantém o último quadro bom e tenta de novo no próximo tick.
     try {
       const loaded = await load({ detailKey: state.view === "detail" || state.view === "thinking" ? state.detailKey : undefined });
-      data = { ...loaded, sessions: data.sessions, completion: data.completion, info: data.info, files: data.files };
+      data = { ...loaded, sessions: data.sessions, completion: data.completion, info: data.info, files: data.files, permissions: data.permissions };
     } catch {
       // quadro anterior preservado
     }
@@ -177,7 +180,15 @@ export async function runTui(
     draw();
   }, 500);
 
+  const asked = new Map<string, string>();
+  const syncPermissions = () => {
+    const pending = hub?.pending() ?? [];
+    for (const key of asked.keys()) if (!pending.some((p) => p.key === key)) asked.delete(key);
+    for (const p of pending) if (!asked.has(p.key)) asked.set(p.key, new Date().toISOString());
+    data = { ...data, permissions: pending.map((p) => ({ key: p.key, runId: p.runId, agent: p.agent, epic: p.epic, toolName: p.toolName, description: p.description, since: asked.get(p.key)! })) };
+  };
   const offLive = hub?.onChange(() => {
+    syncPermissions();
     draw();
   });
   const decide = async (decision: RunDecision) => {
@@ -275,9 +286,17 @@ export async function runTui(
       const inSession = state.view === "session";
       const before = state.session.open;
       const queue = attentionItems(data, Date.now());
+      const wanted = queue[Math.min(state.attentionSelected, queue.length - 1)];
+      if (hub && state.view === "attention" && state.mode === "nav" && !state.confirm && (seq === "\r" || seq === "\u001b[C") && wanted?.kind === "permission") {
+        liveUi = { ...liveUi, permission: { open: true, scroll: 0, key: wanted.id } };
+        draw();
+        return;
+      }
       const result = applyKey(state, seq, boardKeys(data, state), {
         attentionKeys: queue.map((item) => item.epicKey),
         attentionApprovals: queue.map((item) => (item.kind === "approval" ? item.id : undefined)),
+        attentionQuestions: queue.map((item) => (item.kind === "question" ? data.questions?.find((q) => q.id === item.id) : undefined)),
+        ideias: data.ideias,
         cancelTargets: cancelTargets(data.records, state.detailKey, Date.now()),
         liveRuns: opts?.liveRuns?.(),
         session: inSession ? sessionKeyContext(data, state, Date.now(), size.cols, size.rows) : undefined,
@@ -286,6 +305,16 @@ export async function runTui(
       if (state.view === "session" && (seq === "@" || seq === "/")) void refreshCompletion();
       if (isInfoView(state.view) && !data.info?.[state.view]) void refreshInfo().then(draw);
       if (state.view === "session" && (!inSession || state.session.open !== before)) refreshSessions();
+      if (result.answered) {
+        const { answered } = result;
+        data = { ...data, questions: data.questions?.filter((q) => q.id !== answered) };
+        void opts?.onAnswered?.(answered).catch(() => {});
+      }
+      if (result.ideia) {
+        const failure = await opts?.onIdeia?.(result.ideia).then(() => undefined, (err) => (err as Error).message);
+        if (failure) state = { ...state, notice: `não gravei: ${failure}` };
+        await reload();
+      }
       if (state.edit.paste !== undefined && !state.quit) return; // redesenha uma vez, no fim da colagem
       if (result.submit) {
         autoLeft = autoSteps;

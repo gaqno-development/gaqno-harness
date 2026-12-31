@@ -1,17 +1,7 @@
-import type { Ideia } from "./ideias.js";
 import { lastMessage } from "./tree.js";
 import { runOutcome, type AgentDef, type RunRecord } from "./types.js";
 
-/** Os textos (markdown) das abas Ideias, Memória e Agentes. */
-
-const OPEN = new Set(["nova", "em análise"]);
-
-export function ideiasPage(ideias: Ideia[], path: string): string {
-  const section = (title: string, list: Ideia[]) =>
-    list.length ? [`## ${title} (${list.length})`, ...list.flatMap((i) => [``, `- **${i.titulo}** · ${i.estado}`, `  ${i.observacao || "sem observação"}`, `  *impacto ${i.impacto ?? "a avaliar"}, esforço ${i.esforco ?? "a avaliar"}*`]), ``] : [];
-  const body = [...section("Abertas", ideias.filter((i) => OPEN.has(i.estado))), ...section("Encerradas", ideias.filter((i) => !OPEN.has(i.estado)))];
-  return [...(body.length ? body : ["Nenhuma ideia registrada ainda.", ""]), `> O Maestro registra sozinho quando percebe uma melhoria. Para registrar você mesmo: /ideia "título" "observação"`, `> Arquivo: ${path}`].join("\n");
-}
+/** Os textos (markdown) das abas Memória e Agentes. */
 
 export function memoriaPage(input: { skills: { name: string; summary: string }[]; agents: Pick<AgentDef, "name" | "skills">[]; records: RunRecord[]; dirs: Record<string, string>; shared: boolean; skillsPath: string }): string {
   const users = (skill: string) => input.agents.filter((a) => a.skills.includes(skill)).map((a) => a.name).join(", ") || "nenhum agente";

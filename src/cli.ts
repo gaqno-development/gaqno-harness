@@ -24,6 +24,8 @@ const LOCAL_HARNESS = resolve(process.cwd(), "harness");
 const PKG_HARNESS = resolve(dirname(fileURLToPath(import.meta.url)), "..", "harness");
 const HARNESS_DIR = resolve(process.env.HARNESS_DIR ?? (existsSync(LOCAL_HARNESS) ? LOCAL_HARNESS : PKG_HARNESS));
 const RUNS_DIR = resolve(process.env.HARNESS_RUNS_DIR ?? join(process.cwd(), ".harness", "runs"));
+/** As perguntas do Maestro que esperam o usuário. */
+const QUESTIONS_PATH = join(RUNS_DIR, "..", "perguntas.json");
 
 function usage(): string {
   return [
@@ -171,6 +173,8 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
   const v2runs = boardV2Runs(allV2runs, Date.now());
   const { loadConfig } = await import("./config.js");
   const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()).catch(() => [] as string[]), epics, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
+  data.questions = await (await import("./questions.js")).loadQuestions(QUESTIONS_PATH);
+  data.ideias = (await import("./ideias.js")).parseIdeias(await readFile(join(HARNESS_DIR, "IDEIAS.md"), "utf8").catch(() => ""));
   if (view?.detailKey) {
     let children: import("./tracker.js").TrackerIssue[] = [];
     const cached = childrenCache.get(view.detailKey);
@@ -263,11 +267,14 @@ async function maestroAnswer(
   } catch {
     // sem IDEIAS.md, nada a pesar
   }
+  const { loadQuestions, questionsContext, updateQuestions } = await import("./questions.js");
+  context += questionsContext(await loadQuestions(QUESTIONS_PATH));
   const logPath = join(RUNS_DIR, "..", "maestro.jsonl");
   await logMaestro(logPath, { role: "user", text: message });
-  const { reply, actions, ideias } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts, onEvents: opts?.onEvents });
+  const { reply, actions, ideias, questions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts, onEvents: opts?.onEvents });
   if (opts?.live?.closed) return reply; // a TUI fechou enquanto o Maestro pensava: despacho sem tela não sai
-  const notes: string[] = [];
+  const notes: string[] = questions.asked.map((q) => `- ❓ ${q.text} (responda aqui, ou com s/n na aba Atenção)`);
+  if (questions.asked.length || questions.solved.length) await updateQuestions(QUESTIONS_PATH, questions).catch(() => {});
   if (ideias.length) {
     try {
       const { appendIdeia } = await import("./ideias.js");
@@ -286,7 +293,7 @@ async function maestroAnswer(
   notes.push(
     ...(await runDispatches(actions.map((a) => resolveTarget(a, data.epics)), names, async (action) => {
       const cwd = workdirFor(action, dirs);
-      if (cwd && !(await stat(cwd).catch(() => undefined))?.isDirectory()) throw new Error(`a pasta ${cwd}, do workdirs.json, não existe`);
+      if (cwd && !(await stat(cwd).catch(() => undefined))?.isDirectory()) throw new Error(`a pasta ${cwd}, pedida para o card, não existe`);
       const run = (onStart?: () => void) => execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, card: action.card, cwd, quiet: true, live: opts?.live, onStart });
       // Na TUI o despacho não segura a conversa: basta o agente nascer, e o
       // record mostra o resto. Fora dela, a resposta espera o fim do trabalho.
@@ -388,13 +395,8 @@ let sharedMemory: { at: number; ok: boolean } | undefined;
 
 /** O texto das abas Ideias, Memória e Agentes da TUI. */
 async function loadInfo(view: import("./tui/tabs.js").InfoView): Promise<string> {
-  const { agentesPage, ideiasPage, memoriaPage } = await import("./info.js");
+  const { agentesPage, memoriaPage } = await import("./info.js");
   const agentsPath = join(HARNESS_DIR, "agents");
-  if (view === "ideias") {
-    const { parseIdeias } = await import("./ideias.js");
-    const path = join(HARNESS_DIR, "IDEIAS.md");
-    return ideiasPage(parseIdeias(await readFile(path, "utf8").catch(() => "")), path);
-  }
   const agents = await loadAgents(agentsPath);
   const records = await readAllRuns();
   if (view === "agentes") return agentesPage(agents, records, agentsPath);
@@ -444,6 +446,12 @@ async function openDashboard(): Promise<void> {
       onAgentDone: (listener) => void (agentDone = listener),
       loadInfo,
       loadFiles,
+      onAnswered: async (id) => void (await (await import("./questions.js")).updateQuestions(QUESTIONS_PATH, { solved: [id] })),
+      onIdeia: async ({ index, titulo, estado }) => {
+        const { setIdeiaEstado } = await import("./ideias.js");
+        const path = join(HARNESS_DIR, "IDEIAS.md");
+        await writeFile(path, setIdeiaEstado(await readFile(path, "utf8"), index, titulo, estado));
+      },
       autoSteps: Number(process.env.HARNESS_AUTO_STEPS ?? NaN),
       onCommand: tuiCommand,
       onCancel: cancelRun,
