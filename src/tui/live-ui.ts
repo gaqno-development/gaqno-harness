@@ -3,6 +3,7 @@ import { cleanLine } from "../sanitize.js";
 import { bold, dim, muted, truncateVisible, warn } from "../theme.js";
 import type { RunRecord } from "../types.js";
 import { applyPermissionKey, editText, initialPermissionUi, openPermission, renderPermissionCard, syncPermission, tail, type PermissionUi, type ScreenSize } from "./permission-view.js";
+import { PASTE_END, PASTE_START } from "./input.js";
 import type { TuiState } from "./state.js";
 
 /**
@@ -10,12 +11,14 @@ import type { TuiState } from "./state.js";
  * focado e a linha de mensagem para um agente em execução. O loop entrega
  * cada tecla aqui primeiro; `undefined` devolve a tecla para a tela.
  */
-export const PERMISSION_KEY = "a";
+export const PERMISSION_KEY = "v";
 export const MESSAGE_KEY = "m";
 
 export interface LiveUi {
   permission: PermissionUi;
   message?: { runId: string; agent: string; text: string };
+  /** Colagem em curso nesta camada: vira texto de mensagem ou de motivo, nunca decisão nem envio. */
+  pasting?: boolean;
   notice?: string;
 }
 
@@ -28,7 +31,8 @@ export interface LiveScreen {
 
 export const initialLiveUi = (): LiveUi => ({ permission: initialPermissionUi() });
 
-const typing = (s: TuiState) => s.mode === "input" || s.mode === "command";
+/** Alguém está escrevendo ou respondendo uma pergunta na tela de baixo: nenhuma tecla é desviada. */
+const typing = (s: TuiState) => s.mode === "input" || s.mode === "command" || Boolean(s.confirm || s.detailUi?.prompt) || s.edit.paste !== undefined;
 const inEpic = (s: TuiState) => (s.view === "detail" || s.view === "thinking") && Boolean(s.detailKey);
 
 /** Abre a linha de mensagem para um run. É o ponto de entrada de outra tela (a view de sessão). */
@@ -39,6 +43,15 @@ export function openMessage(ui: LiveUi, target: { runId: string; agent: string }
 export function liveKey(ui: LiveUi, key: string, ctx: LiveScreen): LiveUi | undefined {
   const { hub, state } = ctx;
   if (key === "\u0003") return undefined;
+  if (ui.message || ui.permission.open || ui.pasting) {
+    if (key === PASTE_START) return { ...ui, pasting: true };
+    if (key === PASTE_END) return { ...ui, pasting: false };
+    if (ui.pasting) {
+      if (!ui.message && ui.permission.reason === undefined) return ui;
+      if (key === "\r" || key === "\n" || key === "\t") key = " ";
+      if (key === "\u001b" || key === "\u007f") return ui;
+    }
+  }
   if (ui.message) {
     const { message } = ui;
     if (key === "\u001b") return { ...ui, message: undefined, notice: undefined };
@@ -64,14 +77,15 @@ export function liveKey(ui: LiveUi, key: string, ctx: LiveScreen): LiveUi | unde
   return undefined;
 }
 
-function banner(ui: LiveUi, ctx: LiveScreen): string[] {
+/** Os avisos do topo. O loop desconta a altura deles da tela de baixo. */
+export function bannerLines(ui: LiveUi, ctx: LiveScreen): string[] {
   const { hub, state, size } = ctx;
   const lines: string[] = [];
   const pending = hub.pending();
   if (pending.length) {
     const label = pending.length === 1 ? "1 pedido de permissão" : `${pending.length} pedidos de permissão`;
     const who = [...new Set(pending.map((p) => cleanLine(p.agent)))].join(", ");
-    lines.push(`${warn(bold(`▲ ${label}`))} ${typing(state) || ui.message ? muted(`· termine de digitar e aperte ${PERMISSION_KEY}`) : `· ${PERMISSION_KEY}: abrir`} ${muted(`· ${who}`)}`);
+    lines.push(`${warn(bold(`▲ ${label}`))} ${typing(state) || ui.message ? muted(`· termine de digitar e aperte ${PERMISSION_KEY}`) : `· ${PERMISSION_KEY}: ver`} ${muted(`· ${who}`)}`);
   }
   if (ui.message) lines.push(`${bold(`mensagem para ${cleanLine(ui.message.agent)}`)} ${muted(">")} ${tail(cleanLine(ui.message.text), Math.floor(size.width / 2))}▌ ${dim("Enter envia · Esc cancela")}`);
   if (ui.notice) lines.push(muted(ui.notice));
@@ -87,7 +101,7 @@ function banner(ui: LiveUi, ctx: LiveScreen): string[] {
 export function decorateScreen(screen: string, ui: LiveUi, ctx: LiveScreen): string {
   const permission = syncPermission(ui.permission, ctx.hub.pending());
   if (permission.open) return renderPermissionCard(ctx.hub.pending(), permission, ctx.size);
-  const top = banner(ui, ctx);
+  const top = bannerLines(ui, ctx);
   if (!top.length) return screen;
   return [...top.map((l) => truncateVisible(l, ctx.size.width)), ...screen.split("\n")].slice(0, ctx.size.height).join("\n");
 }

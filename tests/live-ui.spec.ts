@@ -29,16 +29,16 @@ describe("foco do cartão", () => {
     for (const mode of ["input", "command"] as const) {
       const t = setup({ mode });
       t.ask("a");
-      expect(t.type(["a", "1", "\r"]).taken).toBe(0);
+      expect(t.type(["v", "1", "\r"]).taken).toBe(0);
       expect(t.hub.pending()).toHaveLength(1);
     }
   });
 
-  it("a abre o cartão, 1 e Enter aprovam, e a tela volta sozinha quando a fila acaba", () => {
+  it("v abre o cartão, 1 e Enter aprovam, e a tela volta sozinha quando a fila acaba", () => {
     const t = setup();
     t.ask("a");
     expect(t.type(["1", "\r"]).taken).toBe(0); // sem foco, as teclas seguem para a tela
-    const { ui } = t.type(["a", "1", "\r"]);
+    const { ui } = t.type(["v", "1", "\r"]);
     expect(t.written[1].response.response.behavior).toBe("allow");
     expect(decorateScreen("TELA", ui, t.ctx)).toBe("TELA");
   });
@@ -46,7 +46,7 @@ describe("foco do cartão", () => {
   it("Ctrl+C nunca é tomado, nem com o cartão aberto", () => {
     const t = setup();
     t.ask("a");
-    const { ui } = t.type(["a"]);
+    const { ui } = t.type(["v"]);
     expect(liveKey(ui, "\u0003", t.ctx)).toBeUndefined();
   });
 });
@@ -87,5 +87,36 @@ describe("mensagem ao agente em execução", () => {
     const after = t.type(["\r"], ui).ui;
     expect(after.message?.text).toBe("oi");
     expect(after.notice).toContain("não foi entregue");
+  });
+});
+
+describe("nada decide por acidente", () => {
+  const paste = (text: string) => ["\u001b[200~", ...text, "\u001b[201~"];
+
+  it("texto colado não responde o cartão", () => {
+    const t = setup();
+    t.ask("a");
+    const { ui } = t.type(["v", ...paste("1\r")]);
+    expect(t.hub.pending()).toHaveLength(1);
+    expect(ui.permission.choice).toBeUndefined();
+    t.type(["1", "\r"], ui); // depois da colagem, a mão volta a valer
+    expect(t.hub.pending()).toHaveLength(0);
+  });
+
+  it("várias linhas coladas entram no motivo e na mensagem sem enviar", () => {
+    const t = setup({ view: "detail", detailKey: "DEMO-1" }, [run({})]);
+    expect(t.type(["m", ...paste("um\rdois")]).ui.message?.text).toBe("um dois");
+    t.ask("a");
+    expect(t.type(["v", "3", "\r", ...paste("fora\rdo escopo")]).ui.permission.reason).toBe("fora do escopo");
+    expect(t.hub.pending()).toHaveLength(1);
+  });
+
+  it("com o motivo da rejeição ou uma pergunta aberta na tela, v e m são texto dela", () => {
+    const prompt = { action: "reject", stage: "reason", reason: "", run: {} } as never;
+    for (const state of [{ detailUi: { key: "DEMO-1", tab: 2, scroll: 0, prompt } }, { confirm: { kind: "quit", count: 1 } }] as Partial<TuiState>[]) {
+      const t = setup({ view: "detail", detailKey: "DEMO-1", ...state }, [run({})]);
+      t.ask("a");
+      expect(t.type(["v", "m"]).taken).toBe(0);
+    }
   });
 });

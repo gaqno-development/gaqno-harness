@@ -3,14 +3,20 @@
  * detalhe do épico com os agentes trabalhando em tempo real, e a
  * camada de conversa com o Maestro por cima de tudo (tecla i).
  * Atalhos: ↑/↓ ou j/k navegam · Enter/→ abre o épico · ←/Esc volta ·
- * i fala com o Maestro · r atualiza · p pausa · ? ajuda · q sai.
+ * i fala com o Maestro · g fila de atenção · r atualiza · p pausa · ? ajuda · q sai.
+ * No épico: 1/2/3 trocam de aba (Árvore, Approval/Diff, Log/Trace); na
+ * [2], a aprova e r rejeita (só ali; no resto da TUI, r atualiza).
  * O loop redesenha a cada 1s a partir dos records em disco e do
  * tracker: run que nasce "running" aparece com spinner e relógio.
  */
+export * from "./tui/scroll.js";
+export * from "./tui/input.js";
 export * from "./tui/state.js";
+export * from "./tui/attention.js";
 export * from "./tui/format.js";
 export * from "./tui/panels.js";
 export * from "./tui/board-view.js";
+export * from "./tui/detail-state.js";
 export * from "./tui/detail-view.js";
 export * from "./tui/permission-view.js";
 export * from "./tui/live-ui.js";

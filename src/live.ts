@@ -107,7 +107,6 @@ interface Pipe {
 export class LiveSession {
   readonly requests = new Map<string, PendingPermission>();
   private pipe?: Pipe;
-  private child?: ChildProcess;
   private buffer = "";
   private rules = new Set<string>();
   private results: string[] = [];
@@ -117,7 +116,6 @@ export class LiveSession {
   private ended = false;
   private closing = false;
   private drain?: NodeJS.Timeout;
-  private kill9?: NodeJS.Timeout;
 
   constructor(
     readonly ctx: LiveContext,
@@ -136,7 +134,6 @@ export class LiveSession {
 
   /** Liga a sessão a um processo recém-criado com stdin em pipe. */
   attach(child: ChildProcess, prompt: string): void {
-    this.child = child;
     const stdin = child.stdin!;
     stdin.on("error", () => {}); // o processo morreu antes de ler: o close do filho é quem reporta
     this.connect({ write: (t) => void stdin.write(t), end: () => void stdin.end() }, prompt);
@@ -231,12 +228,11 @@ export class LiveSession {
     for (const id of [...this.requests.keys()]) this.respond(id, { behavior: "deny", message: reason });
   }
 
-  /** Embrulha o kill do provider: nega antes de sinalizar e força se o processo não sair. */
+  /** Embrulha o kill do provider: nega o pendente antes de sinalizar. Forçar quem não sai é do children.ts. */
   wrapKill<A extends unknown[]>(kill: (...args: A) => void): (...args: A) => void {
     return (...args) => {
       this.close();
       kill(...args);
-      this.kill9 ??= setTimeout(() => this.child?.kill("SIGKILL"), this.ctx.hub.killAfterMs);
     };
   }
 
@@ -253,7 +249,6 @@ export class LiveSession {
   /** O processo saiu (ou nem nasceu): some da tela e solta os timers. */
   dispose(): void {
     clearTimeout(this.drain);
-    clearTimeout(this.kill9);
     this.ended = true;
     this.requests.clear();
     this.ctx.hub.remove(this);
@@ -268,14 +263,9 @@ export class LiveSession {
 /** As sessões vivas deste processo. A TUI lê a fila daqui e responde por aqui. */
 export class LiveHub {
   closed = false;
-  readonly killAfterMs: number;
   private seq = 0;
   private live = new Map<string, LiveSession>();
   private listeners = new Set<() => void>();
-
-  constructor(opts: { killAfterMs?: number } = {}) {
-    this.killAfterMs = opts.killAfterMs ?? 5_000;
-  }
 
   add(session: LiveSession): void {
     this.live.set(session.ctx.runId, session);

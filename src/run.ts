@@ -1,6 +1,8 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { LiveHub } from "./live.js";
+import { killSurvivor, processStart, stopAllChildren } from "./children.js";
 import type { Provider, RunRecord } from "./types.js";
 
 /**
@@ -9,12 +11,20 @@ import type { Provider, RunRecord } from "./types.js";
  * dispatch e improve passam por aqui), então todo run aparece no
  * board/TUI com progresso ao vivo e custo.
  *
- * Cancelamento: cada run ao vivo registra a função que mata o processo
- * filho; `cancelRunById` usa o registro quando o run é deste processo e
- * limpa o record quando ele é órfão (o processo dono morreu e o record
- * ficou preso em "running").
+ * Cancelamento: quem encerra o agente é sempre o processo dono do run.
+ * Se o dono é este processo, `cancelRunById` usa o registro abaixo; se é
+ * outro harness vivo, deixa um pedido (`<id>.cancel`) que o dono atende;
+ * se o dono morreu, fecha o record e derruba o agente que sobrou.
  */
-const liveRuns = new Map<string, { kill: () => void; cancelled: boolean }>();
+const liveRuns = new Map<string, { kill: () => void; cancelled: boolean; closed: Promise<void> }>();
+const CANCEL_POLL_MS = 500;
+const requestPath = (runsDir: string, id: string) => join(runsDir, `${id}.cancel`);
+
+/** Quantos runs estão trabalhando neste processo (a TUI pergunta antes de sair). */
+export const liveRunCount = (): number => liveRuns.size;
+
+/** O fim do texto: num run ao vivo o que interessa é o mais novo. 500 linhas (V12), com teto de tamanho porque a TUI relê os records a cada segundo. */
+const tail = (text: string): string => text.split("\n").slice(-500).join("\n").slice(-60_000);
 
 export async function runAndRecord(
   runsDir: string,
@@ -36,12 +46,22 @@ export async function runAndRecord(
     exitCode: 0,
     output: "",
     status: "running",
+    pid: process.pid,
+    pidStart: processStart(process.pid),
   };
   await mkdir(runsDir, { recursive: true });
   const recordPath = join(runsDir, `${record.id}.json`);
   await writeFile(recordPath, JSON.stringify(record, null, 2));
-  const live = { kill: () => {}, cancelled: false };
+  let markClosed = () => {};
+  const live = { kill: () => {}, cancelled: false, closed: new Promise<void>((resolve) => (markClosed = resolve)) };
   liveRuns.set(record.id, live);
+  const request = requestPath(runsDir, record.id);
+  const poll = setInterval(() => {
+    if (live.cancelled || !existsSync(request)) return;
+    live.cancelled = true;
+    live.kill();
+  }, CANCEL_POLL_MS);
+  poll.unref();
   // Thinking/texto ao vivo: o provider streama, o record regrava (com
   // throttle) e o board mostra o agente pensando enquanto ele trabalha.
   let lastWrite = 0;
@@ -49,8 +69,8 @@ export async function runAndRecord(
     const now = Date.now();
     if (now - lastWrite < 1_500 && lastWrite !== 0) return;
     lastWrite = now;
-    if (partial.thinking) record.thinking = partial.thinking.slice(0, 6_000);
-    if (partial.text) record.output = partial.text.slice(0, 6_000);
+    if (partial.thinking) record.thinking = tail(partial.thinking);
+    if (partial.text) record.output = tail(partial.text);
     if (partial.activity) record.activity = partial.activity;
     record.updatedAt = new Date().toISOString();
     await writeFile(recordPath, JSON.stringify(record, null, 2)).catch(() => {});
@@ -63,10 +83,12 @@ export async function runAndRecord(
       pluginDirs: input.pluginDirs,
       onProgress,
       live: input.live && { hub: input.live, runId: record.id, agent: input.agent, epic: input.epic, task: input.task },
-      onChild: (kill) => {
+      onChild: (kill, child) => {
         live.kill = kill;
-        // A TUI fechou entre o despacho e o nascimento do processo.
-        if (input.live?.closed) void cancelRunById(runsDir, record.id);
+        record.child = child;
+        // Cancelado, ou TUI fechada, antes de o processo nascer: encerra assim que ele existe.
+        if (input.live?.closed) live.cancelled = true;
+        if (live.cancelled) kill();
       },
     });
     Object.assign(record, {
@@ -75,29 +97,81 @@ export async function runAndRecord(
       exitCode: result.exitCode,
       costUsd: result.costUsd,
       tokensUsed: result.tokensUsed,
-      thinking: result.thinking?.slice(0, 6_000),
+      thinking: result.thinking && tail(result.thinking),
       activity: result.activity,
       cpuMs: result.cpuMs,
       peakMemMb: result.peakMemMb,
       output: live.cancelled ? `${result.text}\n[cancelado pelo usuário]`.trim() : result.text,
       cancelled: live.cancelled || undefined,
-      status: "done" as const,
+      status: live.cancelled ? ("cancelled" as const) : ("done" as const),
     });
-    // Antes de sair do registro: quem espera em cancelAllRuns pode encerrar o processo em seguida.
     await writeFile(recordPath, JSON.stringify(record, null, 2));
+  } catch (err) {
+    // O provider lançou (binário ausente, rede, cancelamento de chamada de
+    // API): o record fecha com o desfecho, nunca fica preso em running.
+    Object.assign(record, {
+      durationMs: Date.now() - startedAt.getTime(),
+      updatedAt: new Date().toISOString(),
+      exitCode: 1,
+      output: `${record.output}\n${live.cancelled ? "[cancelado pelo usuário]" : `[erro] ${(err as Error).message}`}`.trim(),
+      cancelled: live.cancelled || undefined,
+      status: live.cancelled ? ("cancelled" as const) : ("done" as const),
+    });
+    await writeFile(recordPath, JSON.stringify(record, null, 2)).catch(() => {});
+    if (!live.cancelled) throw err;
   } finally {
+    clearInterval(poll);
     liveRuns.delete(record.id);
+    await rm(request, { force: true }).catch(() => {});
+    markClosed();
   }
   return record;
 }
 
-export type CancelResult = "killed" | "orphan-cleaned" | "already-done" | "not-found";
+/** O processo dono do run ainda existe? "unknown" = record antigo, sem dono gravado. */
+export function ownerState(record: RunRecord): "alive" | "dead" | "unknown" {
+  if (!record.pid) return "unknown";
+  if (record.pid === process.pid) return liveRuns.has(record.id) ? "alive" : "dead";
+  if (record.pidStart && processStart(record.pid) !== record.pidStart) return "dead";
+  try {
+    process.kill(record.pid, 0);
+    return "alive";
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM" ? "alive" : "dead";
+  }
+}
+
+/** Encerra tudo que este processo tem rodando e espera os records fecharem. É o que roda antes de o harness sair. */
+export async function shutdownRuns(): Promise<number> {
+  const lives = [...liveRuns.values()];
+  for (const live of lives) {
+    live.cancelled = true;
+    live.kill();
+  }
+  await stopAllChildren();
+  await Promise.race([Promise.all(lives.map((live) => live.closed)), new Promise((resolve) => setTimeout(resolve, 2_000).unref())]);
+  return lives.length;
+}
+
+/** Espera o record sair de "running"; false se o prazo acabar antes. */
+export async function waitClosed(runsDir: string, id: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const record = await readFile(join(runsDir, `${id}.json`), "utf8").then((raw) => JSON.parse(raw) as RunRecord).catch(() => undefined);
+    if (record && record.status !== "running") return true;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  return false;
+}
+
+export type CancelResult = "killed" | "requested" | "orphan-cleaned" | "already-done" | "not-found";
 
 /**
- * Cancela um run pelo id. Ao vivo neste processo: mata o processo filho
- * (o record fecha como cancelado quando o provider retorna). Órfão: o
- * record preso em "running" é fechado como cancelado na hora. É o que a
- * tecla `x` da TUI e o comando `stop` chamam.
+ * Cancela um run pelo id. "killed": o dono é este processo e o agente já
+ * recebeu o SIGINT (SIGKILL se não sair no prazo); "requested": o dono é
+ * outro harness vivo e recebeu o pedido. Nos dois o record fecha quando o
+ * agente sai. "orphan-cleaned": o dono morreu, record fechado na hora. É
+ * o que a tecla `x` da TUI e o comando `stop` chamam.
  */
 export async function cancelRunById(runsDir: string, id: string): Promise<CancelResult> {
   const live = liveRuns.get(id);
@@ -114,28 +188,16 @@ export async function cancelRunById(runsDir: string, id: string): Promise<Cancel
     return "not-found";
   }
   if (record.status !== "running") return "already-done";
-  record.status = "done";
+  if (ownerState(record) === "alive") {
+    await writeFile(requestPath(runsDir, id), "");
+    return "requested";
+  }
+  if (record.child) killSurvivor(record.child.pid, record.child.start);
+  record.status = "cancelled";
   record.cancelled = true;
   record.exitCode = record.exitCode || -2;
   record.updatedAt = new Date().toISOString();
-  record.output = `${record.output}\n[cancelado — run órfão, o processo dono não existe mais]`.trim();
+  record.output = `${record.output}\n[cancelado: run órfão, o processo dono não existe mais]`.trim();
   await writeFile(path, JSON.stringify(record, null, 2));
   return "orphan-cleaned";
-}
-
-/**
- * A saída da TUI: cancela todos os runs deste processo e espera os filhos
- * terminarem, para nenhum agente ficar órfão. O sinal sai antes do primeiro
- * await, então também serve de última chance no evento `exit`. Provider via
- * API não tem processo a matar: só a espera dele é que expira.
- */
-export async function cancelAllRuns(timeoutMs = 8_000): Promise<number> {
-  const count = liveRuns.size;
-  for (const live of liveRuns.values()) {
-    live.cancelled = true;
-    live.kill();
-  }
-  const deadline = Date.now() + timeoutMs;
-  while (liveRuns.size && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
-  return count;
 }

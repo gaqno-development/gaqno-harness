@@ -1,8 +1,12 @@
 import { SORT_KEYS, type SortKey } from "../board.js";
-import type { HarnessRun } from "../contract.js";
+import type { HarnessRun, TraceEvent } from "../contract.js";
 import type { EpicProgress } from "../epics.js";
 import type { TrackerIssue } from "../tracker.js";
 import type { RunRecord } from "../types.js";
+import { commitInput, editInput, PASTE_START, recallHistory, type InputEditor } from "./input.js";
+import { initialScroll, scrollKey, type ScrollState } from "./scroll.js";
+import type { WorkDiff } from "./detail-data.js";
+import type { DetailUi } from "./detail-state.js";
 
 export interface TuiData {
   records: RunRecord[];
@@ -10,7 +14,7 @@ export interface TuiData {
   epics?: EpicProgress[];
   v2runs?: HarnessRun[];
   budgets?: import("../usage.js").Budgets;
-  detail?: { children: TrackerIssue[]; v2runs: HarnessRun[] };
+  detail?: { children: TrackerIssue[]; v2runs: HarnessRun[]; diff?: WorkDiff; events?: TraceEvent[] };
 }
 
 export interface ChatEntry {
@@ -19,11 +23,23 @@ export interface ChatEntry {
 }
 
 export interface TuiState {
+  /** Posição na lista ordenada; quem manda é `selectedKey`, e a posição só vale quando a chave não está na lista. */
   selected: number;
-  view: "board" | "detail" | "console" | "thinking";
+  selectedKey?: string;
+  view: "board" | "detail" | "console" | "thinking" | "attention";
   detailKey?: string;
+  /** Aba, rolagem e aprovação do épico aberto (detail-state.ts). */
+  detailUi?: DetailUi;
   mode: "nav" | "input" | "thinking" | "command" | "executing";
   input: string;
+  /** O resto do editor de input (o texto fica em `input`): cursor, histórico em curso e colagem. */
+  edit: Omit<InputEditor, "text" | "history">;
+  /** Histórico de cada input: o `i` e o `:` não se misturam. */
+  history: { input: string[]; command: string[] };
+  /** Rolagem do painel aberto (ajuda, console, thinking). */
+  scroll: ScrollState;
+  /** Thinking congelado enquanto a rolagem está pausada. */
+  frozen?: { runId: string; text: string };
   chat: ChatEntry[];
   output?: { title: string; lines: string[] };
   sortKey: SortKey;
@@ -32,6 +48,28 @@ export interface TuiState {
   help: boolean;
   quit: boolean;
   frame: number;
+  /** A posição na fila de atenção e a tela pra onde o Esc volta. */
+  attentionSelected: number;
+  attentionFrom: Exclude<TuiState["view"], "attention">;
+  /** Pergunta aberta: só `s` confirma. O alvo é congelado aqui, então o que o usuário leu é o que será cancelado. */
+  confirm?: { kind: "quit"; count: number } | { kind: "cancel"; targets: CancelTarget[]; index: number };
+  /** Aviso de uma linha no rodapé; some na próxima tecla. */
+  notice?: string;
+}
+
+/** Um run que a tecla x pode cancelar, com o nome que o usuário vê na pergunta. */
+export interface CancelTarget {
+  id: string;
+  label: string;
+}
+
+/** O que o redutor precisa saber dos dados, calculado por quem chama. */
+export interface KeyContext {
+  attentionKeys?: (string | undefined)[];
+  /** Na mesma ordem: o runId quando o item é uma aprovação; o Enter abre direto na aba [2]. */
+  attentionApprovals?: (string | undefined)[];
+  cancelTargets?: CancelTarget[];
+  liveRuns?: number;
 }
 
 export const initialTuiState = (): TuiState => ({
@@ -39,6 +77,9 @@ export const initialTuiState = (): TuiState => ({
   view: "board",
   mode: "nav",
   input: "",
+  edit: {},
+  history: { input: [], command: [] },
+  scroll: initialScroll(),
   chat: [],
   sortKey: "activity",
   sortDir: -1,
@@ -46,13 +87,32 @@ export const initialTuiState = (): TuiState => ({
   help: false,
   quit: false,
   frame: 0,
+  attentionSelected: 0,
+  attentionFrom: "board",
 });
+
+/**
+ * Prende a seleção na CHAVE do épico: o board reordena a cada segundo, e o
+ * cursor tem que continuar no mesmo épico. Chave ausente não é esquecida (uma
+ * recarga pode vir vazia por um tick); até ela voltar, vale a posição.
+ */
+export function anchorSelection(state: TuiState, keys: string[]): TuiState {
+  const i = state.selectedKey === undefined ? -1 : keys.indexOf(state.selectedKey);
+  if (i >= 0) return { ...state, selected: i };
+  if (!keys.length) return state;
+  const selected = Math.max(0, Math.min(state.selected, keys.length - 1));
+  return { ...state, selected, selectedKey: state.selectedKey ?? keys[selected] };
+}
+/** O editor do input ativo, montado a partir do estado. */
+export const inputEditor = (state: TuiState): InputEditor => ({ ...state.edit, text: state.input, history: state.history[state.mode === "command" ? "command" : "input"] });
 
 const SS3_TO_CSI: Record<string, string> = {
   "\u001bOA": "\u001b[A",
   "\u001bOB": "\u001b[B",
   "\u001bOC": "\u001b[C",
   "\u001bOD": "\u001b[D",
+  "\u001bOH": "\u001b[H",
+  "\u001bOF": "\u001b[F",
 };
 const NAME_TO_SEQ: Record<string, string> = {
   up: "\u001b[A",
@@ -64,6 +124,11 @@ const NAME_TO_SEQ: Record<string, string> = {
   escape: "\u001b",
   backspace: "\u007f",
   space: " ",
+  home: "\u001b[H",
+  end: "\u001b[F",
+  pageup: "\u001b[5~",
+  pagedown: "\u001b[6~",
+  delete: "\u001b[3~",
 };
 
 /**
@@ -82,11 +147,10 @@ export function normalizeKey(sequence: string, key?: { name?: string; ctrl?: boo
 }
 
 /** Redutor puro de teclas: testável sem TTY. `submit` = mensagem pro Maestro; `command` = comando pra executar sem sair da TUI. */
-export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): { state: TuiState; refresh: boolean; submit?: string; command?: string; cancel?: boolean } {
+export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ctx: KeyContext = {}): { state: TuiState; refresh: boolean; submit?: string; command?: string; cancel?: string } {
   const key = SS3_TO_CSI[rawKey] ?? rawKey;
-  const next: TuiState = { ...state, chat: [...state.chat] };
+  const next: TuiState = { ...anchorSelection(state, epicKeys), chat: [...state.chat], notice: undefined };
   let refresh = false;
-  let cancel = false;
   let submit: string | undefined;
   let command: string | undefined;
 
@@ -95,10 +159,39 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
     return { state: next, refresh, submit, command };
   }
 
-  if (next.mode === "input" || next.mode === "command") {
-    if (key === "\r") {
-      const text = next.input.trim();
-      if (next.mode === "input") {
+  const typing = next.mode === "input" || next.mode === "command" ? next.mode : undefined;
+  const setEditor = ({ text, history, ...edit }: InputEditor) => {
+    next.input = text;
+    next.edit = edit;
+    if (typing) next.history = { ...next.history, [typing]: history };
+  };
+
+  if (!typing && (key === PASTE_START || next.edit.paste !== undefined)) {
+    // Colagem fora do input é descartada: letra colada não vira atalho.
+    const { editor } = editInput(inputEditor(next), key);
+    next.edit = editor.paste === undefined ? {} : { paste: editor.paste };
+    return { state: next, refresh, submit, command };
+  }
+
+  if (next.confirm) {
+    const asked = next.confirm;
+    next.confirm = undefined;
+    if (key === "s" && asked.kind === "quit") next.quit = true;
+    else if (key === "s" && asked.kind === "cancel") return { state: next, refresh, cancel: asked.targets[asked.index].id };
+    else if (key === "x" && asked.kind === "cancel") next.confirm = { ...asked, index: (asked.index + 1) % asked.targets.length };
+    return { state: next, refresh };
+  }
+
+  if (typing) {
+    const edited = editInput(inputEditor(next), key);
+    if (edited.handled) {
+      setEditor(edited.editor);
+    } else if (key === "\u001b[A") {
+      setEditor(recallHistory(inputEditor(next), -1));
+    } else if (key === "\r") {
+      const { text, editor } = commitInput(inputEditor(next));
+      setEditor(editor);
+      if (typing === "input") {
         submit = text || undefined;
         if (submit) {
           next.chat.push({ role: "user", text: submit });
@@ -108,14 +201,10 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
         command = text || undefined;
         next.mode = command ? "executing" : "nav";
       }
-      next.input = "";
     } else if (key === "\u001b") {
       next.mode = "nav";
       next.input = "";
-    } else if (key === "\u007f") {
-      next.input = next.input.slice(0, -1);
-    } else if (key.length === 1 && key >= " ") {
-      next.input += key;
+      next.edit = {};
     }
     return { state: next, refresh, submit, command };
   }
@@ -127,10 +216,59 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
     return { state: next, refresh, submit, command };
   }
 
+  if (next.help || next.view === "console" || next.view === "thinking") {
+    const scrollAlias: Record<string, string> = { j: "\u001b[B", k: "\u001b[A" };
+    const scrolled = scrollKey(next.scroll, scrollAlias[key] ?? key, !next.help && next.view === "thinking");
+    if (scrolled) {
+      next.scroll = scrolled;
+      return { state: next, refresh, submit, command };
+    }
+  }
+
+  if (next.help) {
+    if (key === "\u001b" || key === "\u001b[D" || key === "\r" || key === "q" || key === "?") {
+      next.help = false;
+      next.scroll = initialScroll();
+    }
+    return { state: next, refresh, submit, command };
+  }
+
+  if (key === "g" && next.view !== "attention") {
+    next.attentionFrom = next.view;
+    next.attentionSelected = 0;
+    next.view = "attention";
+    return { state: next, refresh: true };
+  }
+
+  if (next.view === "attention") {
+    const queue = ctx.attentionKeys ?? [];
+    const last = Math.max(0, queue.length - 1);
+    const at = Math.min(next.attentionSelected, last);
+    if (key === "\u001b" || key === "\u001b[D") {
+      next.view = next.attentionFrom;
+      return { state: next, refresh: true };
+    }
+    if (key === "j" || key === "\u001b[B") next.attentionSelected = Math.min(at + 1, last);
+    if (key === "k" || key === "\u001b[A") next.attentionSelected = Math.max(at - 1, 0);
+    if (key === "\r" || key === "\u001b[C") {
+      const epic = queue[at];
+      if (epic) {
+        next.view = "detail";
+        next.detailKey = epic;
+        const runId = ctx.attentionApprovals?.[at];
+        if (runId) next.detailUi = { key: epic, tab: 2, runId, scroll: 0 };
+        return { state: next, refresh: true };
+      }
+      if (queue.length) next.notice = "Este run não tem épico: não há tela pra abrir.";
+      return { state: next, refresh };
+    }
+  }
+
   if (next.view === "console") {
     if (key === "\u001b" || key === "\u001b[D" || key === "\r" || key === "q") {
       next.view = "board";
       next.output = undefined;
+      next.scroll = initialScroll();
     }
     return { state: next, refresh, submit, command };
   }
@@ -138,6 +276,8 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
   if (next.view === "thinking") {
     if (key === "\u001b" || key === "\u001b[D") {
       next.view = "detail";
+      next.scroll = initialScroll();
+      next.frozen = undefined;
       refresh = true;
     }
     return { state: next, refresh, submit, command };
@@ -150,13 +290,17 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
   }
 
   if (next.view === "detail" && key === "x") {
-    cancel = true;
-    return { state: next, refresh, submit, command, cancel };
+    const targets = ctx.cancelTargets ?? [];
+    if (targets.length) next.confirm = { kind: "cancel", targets, index: 0 };
+    else next.notice = `Nenhum run rodando em ${next.detailKey}: nada pra cancelar.`;
+    return { state: next, refresh };
   }
 
   switch (key) {
     case "q":
-      next.quit = true;
+      // Sair encerra os agentes desta TUI: com trabalho em curso, pergunta antes.
+      if (ctx.liveRuns) next.confirm = { kind: "quit", count: ctx.liveRuns };
+      else next.quit = true;
       break;
     case "i":
       next.mode = "input";
@@ -166,17 +310,24 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
       break;
     case "j":
     case "\u001b[B":
-      if (next.view === "board") next.selected = Math.min(next.selected + 1, Math.max(0, epicKeys.length - 1));
+      if (next.view === "board") {
+        next.selected = Math.min(next.selected + 1, Math.max(0, epicKeys.length - 1));
+        next.selectedKey = epicKeys[next.selected] ?? next.selectedKey;
+      }
       break;
     case "k":
     case "\u001b[A":
-      if (next.view === "board") next.selected = Math.max(next.selected - 1, 0);
+      if (next.view === "board") {
+        next.selected = Math.max(next.selected - 1, 0);
+        next.selectedKey = epicKeys[next.selected] ?? next.selectedKey;
+      }
       break;
     case "\r":
     case "\u001b[C": {
       const epic = epicKeys[next.selected];
       if (epic && next.view === "board") {
         next.view = "detail";
+        next.selectedKey = epic;
         next.detailKey = epic;
         refresh = true;
       }
@@ -205,7 +356,8 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
       next.paused = !next.paused;
       break;
     case "?":
-      next.help = !next.help;
+      next.help = true;
+      next.scroll = initialScroll();
       break;
   }
   return { state: next, refresh, submit, command };

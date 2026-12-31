@@ -1,10 +1,14 @@
 import { emitKeypressEvents } from "node:readline";
-import { boardRows, sortRows } from "../board.js";
 import { truncateVisible } from "../theme.js";
 import type { LiveHub } from "../live.js";
-import { decorateScreen, initialLiveUi, liveKey, type LiveScreen } from "./live-ui.js";
+import { bannerLines, decorateScreen, initialLiveUi, liveKey, type LiveScreen } from "./live-ui.js";
+import { boardKeys } from "./board-view.js";
+import { measurePanel } from "./panels.js";
+import { applyDetailKey, detailUi, type RunDecision } from "./detail-state.js";
+import { detailScroll } from "./detail-view.js";
+import { attentionItems, cancelTargets } from "./attention.js";
 import { renderTui } from "./render.js";
-import { applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData } from "./state.js";
+import { anchorSelection, applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData } from "./state.js";
 
 /** Os índices das linhas que mudaram entre dois frames — o redraw escreve só elas. */
 export function diffLines(prev: string[], next: string[]): number[] {
@@ -20,14 +24,30 @@ export function diffLines(prev: string[], next: string[]): number[] {
  * do terminal e fecha com ESC[K (apaga até o fim da linha). Sem o
  * ESC[K, quando a linha nova é mais curta que a do frame anterior, o
  * resto da antiga fica vazando na tela — foi o que o print do Gabriel
- * mostrou ("desenvolvimentoto", cabeçalhos sobrepostos).
+ * mostrou ("desenvolvimentoto", cabeçalhos sobrepostos). Tab e outros
+ * controles saem: moveriam o cursor sem entrar na conta da largura.
  */
 export function frameLines(content: string, cols: number): string {
   return content
     .split("\n")
-    .map((line) => truncateVisible(line, cols) + "\x1b[K")
+    .map((line) => truncateVisible(line.replace(/\t/g, "  ").replace(/[\x00-\x1a\x1c-\x1f\x7f]/g, ""), cols) + "\x1b[K")
     .join("\n");
 }
+
+/**
+ * Corte de segurança de TODA view: nunca mais linhas que a tela, senão o
+ * terminal rola e o redraw por diferença (posição absoluta) erra a linha.
+ * A última linha, o rodapé, sempre fica.
+ */
+export function fitRows(lines: string[], rows: number): string[] {
+  return lines.length <= rows ? lines : [...lines.slice(0, rows - 1), lines[lines.length - 1]];
+}
+
+// Tela alternativa, sem cursor e sem quebra automática: se o terminal medir
+// um caractere mais largo que nós, a sobra some em vez de virar linha nova.
+// O bracketed paste marca começo e fim da colagem: um Enter colado não envia.
+const ENTER_SCREEN = "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h";
+const LEAVE_SCREEN = "\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l";
 
 /** Loop da TUI: só roda com TTY de verdade; quem chama decide o fallback. */
 export type CommandResult = { output: string } | { interactive: true; run: () => Promise<string> };
@@ -37,13 +57,18 @@ export async function runTui(
   opts?: {
     onMaestro?: (message: string, history: ChatEntry[]) => Promise<string>;
     onCommand?: (line: string) => Promise<CommandResult>;
-    onCancel?: (epicKey: string) => Promise<string>;
+    onCancel?: (runId: string) => Promise<string>;
+    /** Aprova ou rejeita o run confirmado na aba [2] do detalhe. */
+    onDecide?: (decision: RunDecision) => Promise<string>;
+    /** Quantos agentes morrem se a TUI sair agora. */
+    liveRuns?: () => number;
+    /** Permissões e mensagens dos agentes que rodam neste processo. */
     live?: LiveHub;
   },
 ): Promise<void> {
   let state = initialTuiState();
   const stdin = process.stdin;
-  process.stdout.write("\x1b[?1049h\x1b[?25l");
+  process.stdout.write(ENTER_SCREEN);
   const { splashFrames } = await import("../ascii.js");
   let data = await splashFrames("carregando épicos, agentes e tracker…", () => load({}));
   stdin.setRawMode?.(true);
@@ -55,16 +80,19 @@ export async function runTui(
   let lastViewKey = "";
   let liveUi = initialLiveUi();
   const hub = opts?.live;
-  const liveScreen = (h: LiveHub): LiveScreen => ({ hub: h, state, records: data.records, size: { width: process.stdout.columns || 120, height: process.stdout.rows || 30 } });
+  const liveScreen = (h: LiveHub): LiveScreen => ({ hub: h, state, records: data.records, size: { width: process.stdout.columns || 120, height: process.stdout.rows || 24 } });
+  // O que sobra para a tela depois dos avisos do canal vivo, que ficam no topo.
+  const screenSize = () => ({ cols: process.stdout.columns || 120, rows: (process.stdout.rows || 24) - (hub ? bannerLines(liveUi, liveScreen(hub)).length : 0) });
   const draw = () => {
-    state = { ...state, frame: state.frame + 1 };
+    state = { ...anchorSelection(state, boardKeys(data, state)), frame: state.frame + 1 };
     const cols = process.stdout.columns || 120; // 0 (PTY sem tamanho) também cai no padrão — senão toda linha trunca pra ""
-    const screen = renderTui(data, state, Date.now(), cols);
-    const content = frameLines(hub ? decorateScreen(screen, liveUi, liveScreen(hub)) : screen, cols);
-    const lines = content.split("\n");
+    const { rows } = screenSize();
+    state = measurePanel(data, state, Date.now(), cols, rows);
+    const view = fitRows(renderTui(data, state, Date.now(), cols, rows).split("\n"), rows).join("\n");
+    const lines = frameLines(hub ? decorateScreen(view, liveUi, liveScreen(hub)) : view, cols).split("\n");
     const viewKey = `${state.view}:${state.detailKey ?? ""}:${liveUi.permission.open}:${Boolean(hub?.pending().length)}`;
     if (forceFull || !lastFrame || viewKey !== lastViewKey) {
-      process.stdout.write("\x1b[2J\x1b[H" + content + "\x1b[J");
+      process.stdout.write("\x1b[2J\x1b[H" + lines.join("\n"));
       forceFull = false;
     } else {
       // Redraw por diferença: só as linhas que mudaram são reescritas —
@@ -73,7 +101,7 @@ export async function runTui(
       for (const i of diffLines(lastFrame, lines)) {
         out += `\x1b[${i + 1};1H` + (lines[i] ?? "\x1b[K");
       }
-      if (out) process.stdout.write(out + `\x1b[${lines.length + 1};1H`);
+      if (out) process.stdout.write(out);
     }
     lastFrame = lines;
     lastViewKey = viewKey;
@@ -101,6 +129,16 @@ export async function runTui(
   const offLive = hub?.onChange(() => {
     if (!suspended) draw();
   });
+  const decide = async (decision: RunDecision) => {
+    const epicKey = state.detailKey;
+    const notice = opts?.onDecide
+      ? await opts.onDecide(decision).catch((err) => `⚠ ${(err as Error).message}`)
+      : "Aprovação não está ligada neste contexto.";
+    await reload();
+    // Quem saiu do épico durante o commit recebe o resultado na conversa.
+    if (state.detailKey === epicKey) state = { ...state, detailUi: { ...detailUi(state), busy: undefined, notice } };
+    else state = { ...state, detailUi: state.detailUi?.key === epicKey ? undefined : state.detailUi, chat: [...state.chat, { role: "maestro", text: notice }] };
+  };
 
   await new Promise<void>((resolve) => {
     stdin.on("keypress", async (_str, key: { sequence?: string; name?: string; ctrl?: boolean }) => {
@@ -112,17 +150,33 @@ export async function runTui(
         return;
       }
       liveUi = { ...liveUi, notice: undefined };
-      const sortedKeys = sortRows(boardRows(data.records, data.epics), state.sortKey, state.sortDir).map((r) => r.key);
-      const result = applyKey(state, seq, sortedKeys);
+      const size = screenSize();
+      const detail = applyDetailKey(state, seq, data, state.view === "detail" ? detailScroll(data, state, Date.now(), size.cols, size.rows) : { max: 0, page: 1 });
+      if (detail) {
+        state = detail.state;
+        draw();
+        if (detail.decide) {
+          await decide(detail.decide);
+          draw();
+        }
+        return;
+      }
+      const queue = attentionItems(data, Date.now());
+      const result = applyKey(state, seq, boardKeys(data, state), {
+        attentionKeys: queue.map((item) => item.epicKey),
+        attentionApprovals: queue.map((item) => (item.kind === "approval" ? item.id : undefined)),
+        cancelTargets: cancelTargets(data.records, state.detailKey, Date.now()),
+        liveRuns: opts?.liveRuns?.(),
+      });
       state = result.state;
+      if (state.edit.paste !== undefined && !state.quit) return; // redesenha uma vez, no fim da colagem
       if (result.submit) {
         const message = result.submit;
         draw();
         const reply = opts?.onMaestro
           ? await opts.onMaestro(message, state.chat).catch((err) => `⚠ ${(err as Error).message}`)
           : "O Maestro não está ligado neste contexto.";
-        // Só sai de "thinking": se a pessoa já digita outra coisa, trocar o modo
-        // faria o resto do texto virar atalho.
+        // Só sai de "thinking": quem já digita outra coisa não perde o input, nem vê o resto do texto virar atalho.
         state = { ...state, mode: state.mode === "thinking" ? "nav" : state.mode, chat: [...state.chat, { role: "maestro", text: reply }] };
         await reload();
       } else if (result.command) {
@@ -134,10 +188,10 @@ export async function runTui(
           if ("interactive" in res) {
             // O comando precisa do terminal de verdade: suspende a TUI, roda, retoma.
             suspended = true;
-            process.stdout.write("\x1b[?25h\x1b[?1049l");
+            process.stdout.write(LEAVE_SCREEN);
             stdin.setRawMode?.(false);
             output = await res.run().catch((err) => `⚠ ${(err as Error).message}`);
-            process.stdout.write("\x1b[?1049h\x1b[?25l");
+            process.stdout.write(ENTER_SCREEN);
             stdin.setRawMode?.(true);
             forceFull = true;
             suspended = false;
@@ -155,7 +209,7 @@ export async function runTui(
         await reload();
       } else if (result.cancel) {
         const message = opts?.onCancel
-          ? await opts.onCancel(state.detailKey ?? "").catch((err) => `⚠ ${(err as Error).message}`)
+          ? await opts.onCancel(result.cancel).catch((err) => `⚠ ${(err as Error).message}`)
           : "Cancelamento não está ligado neste contexto.";
         state = { ...state, view: "console", output: { title: "⛔ cancelar run", lines: message.split("\n") } };
         await reload();
@@ -170,8 +224,8 @@ export async function runTui(
 
   clearInterval(timer);
   offLive?.();
-  stdin.pause();
   process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
-  process.stdout.write("\x1b[?25h\x1b[?1049l");
+  stdin.pause(); // solta o teclado: com o stdin aberto, o processo não encerra depois do q
+  process.stdout.write(LEAVE_SCREEN);
 }

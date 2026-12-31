@@ -8,10 +8,11 @@ import { assemblePrompt, buildBrief } from "./brief.js";
 import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
 import { LOGO, TAGLINE } from "./ascii.js";
 import { PROVIDERS, getProvider } from "./providers.js";
-import { cancelAllRuns, cancelRunById, runAndRecord } from "./run.js";
-import { accent, bold, dim, muted, padEndVisible, statusDot } from "./theme.js";
+import { capturedCount, stopCaptured } from "./executor.js";
 import type { LiveHub } from "./live.js";
-import type { RunRecord } from "./types.js";
+import { cancelRunById, liveRunCount, ownerState, runAndRecord, shutdownRuns, waitClosed } from "./run.js";
+import { accent, bold, dim, muted, padEndVisible, statusDot } from "./theme.js";
+import { runOutcome, type RunRecord } from "./types.js";
 
 // Ordem dos declarativos: HARNESS_DIR > ./harness do projeto atual > o
 // harness/ que vem no pacote (é o que faz o npx funcionar em qualquer
@@ -117,6 +118,7 @@ async function readAllRuns(): Promise<RunRecord[]> {
     const files = (await readdir(RUNS_DIR)).filter((f) => f.endsWith(".json")).sort();
     const records: RunRecord[] = [];
     for (const f of files) records.push(JSON.parse(await readFile(join(RUNS_DIR, f), "utf8")) as RunRecord);
+    for (const r of records) if (r.status === "running" && ownerState(r) === "dead") r.orphan = true;
     return records;
   } catch {
     return [];
@@ -139,7 +141,9 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
   }
   const { TraceStore } = await import("./trace.js");
   const v2store = new TraceStore(join(RUNS_DIR, "..", "v2-runs"), join(RUNS_DIR, "..", "traces"));
-  const v2runs = (await v2store.list()).slice(0, 10);
+  const allV2runs = await v2store.list();
+  const { boardV2Runs } = await import("./tui/attention.js");
+  const v2runs = boardV2Runs(allV2runs, Date.now());
   const { loadConfig } = await import("./config.js");
   const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()).catch(() => [] as string[]), epics, v2runs, budgets: (await loadConfig()).budgets };
   if (view?.detailKey) {
@@ -151,9 +155,36 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
       children = await tracker.listEpicChildren(view.detailKey).catch(() => []);
       childrenCache.set(view.detailKey, { at: Date.now(), children });
     }
-    data.detail = { children, v2runs: v2runs.filter((r) => r.itemKey === view.detailKey) };
+    const { epicEvents } = await import("./tui/detail-data.js");
+    const keys = new Set([view.detailKey, ...children.map((c) => c.key)]);
+    const epicV2 = allV2runs.filter((r) => keys.has(r.itemKey));
+    const diff = epicV2.some((r) => r.state === "waiting_approval") ? await workDiff() : undefined;
+    data.detail = { children, v2runs: epicV2, diff, events: await epicEvents(v2store, epicV2) };
   }
   return data;
+}
+
+let diffCache: { at: number; diff: Promise<import("./tui/detail-data.js").WorkDiff> } | undefined;
+
+/** O diff do diretório de trabalho pra aba [2]; o quadro recarrega a cada 1s e o git não precisa. */
+async function workDiff(): Promise<import("./tui/detail-data.js").WorkDiff> {
+  const { readWorkDiff } = await import("./tui/detail-data.js");
+  if (!diffCache || Date.now() - diffCache.at > 3_000) diffCache = { at: Date.now(), diff: readWorkDiff(process.cwd()) };
+  return diffCache.diff;
+}
+
+/** Aprova ou rejeita um run parado no gate: o caminho único dos comandos approve/reject e da aba [2] da TUI. */
+async function decide(request: import("./tui.js").RunDecision & { commitMessage?: string }): Promise<string> {
+  const { TraceStore } = await import("./trace.js");
+  const { defaultCommit } = await import("./commit.js");
+  const { decideRun } = await import("./tui/detail-data.js");
+  const store = new TraceStore(join(RUNS_DIR, "..", "v2-runs"), join(RUNS_DIR, "..", "traces"));
+  const tracker = new JiraRestTracker(jiraConfigFromEnv());
+  try {
+    return await decideRun(request, { store, commit: (r, s) => defaultCommit(r, s, { cwd: process.cwd(), tracker: tracker.configured().ok ? tracker : null }) });
+  } finally {
+    diffCache = undefined;
+  }
 }
 
 /**
@@ -164,7 +195,7 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
 async function maestroAnswer(
   message: string,
   history: import("./tui.js").ChatEntry[],
-  opts?: { background?: boolean; live?: LiveHub; onChild?: (kill: () => void) => void },
+  opts?: { background?: boolean; live?: LiveHub },
 ): Promise<string> {
   const { askMaestro, buildMaestroContext, logMaestro } = await import("./maestro.js");
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), "maestro");
@@ -192,7 +223,7 @@ async function maestroAnswer(
   }
   const logPath = join(RUNS_DIR, "..", "maestro.jsonl");
   await logMaestro(logPath, { role: "user", text: message });
-  const { reply, actions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts, onChild: opts?.onChild });
+  const { reply, actions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts });
   if (opts?.live?.closed) return reply; // a TUI fechou enquanto o Maestro pensava: despacho sem tela não sai
   const notes: string[] = [];
   for (const action of actions.slice(0, 2)) {
@@ -239,18 +270,39 @@ async function tuiCommand(line: string): Promise<import("./tui.js").CommandResul
   return { output: result.exitCode === 0 ? result.output : `${result.output}\n⚠ saiu com código ${result.exitCode}` };
 }
 
-/** A tecla x do detalhe: cancela o run rodando mais recente do épico aberto. */
-async function cancelEpicRun(epicKey: string): Promise<string> {
-  const records = await readAllRuns();
-  const running = records
-    .filter((r) => r.epic === epicKey && r.status === "running")
-    .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-  if (!running.length) return `Nenhum run rodando em ${epicKey} — nada para cancelar.`;
-  const target = running[0];
-  const result = await cancelRunById(RUNS_DIR, target.id);
-  if (result === "killed") return `⛔ ${target.agent} via ${target.provider} cancelado — o processo foi morto.\nTarefa: ${target.task.slice(0, 90)}\nPra retomar: despache de novo pelo Maestro (i) ou pela linha de comando (:).`;
-  if (result === "orphan-cleaned") return `⛔ O run de ${target.agent} era órfão (o processo dono não existe mais) — record limpo como cancelado.\nTarefa: ${target.task.slice(0, 90)}`;
-  return `O run já estava encerrado (${result}).`;
+/** A tecla x do detalhe, depois do sim: cancela exatamente o run que a pergunta nomeou. */
+async function cancelRun(runId: string): Promise<string> {
+  const target = (await readAllRuns()).find((r) => r.id === runId);
+  const result = await cancelRunById(RUNS_DIR, runId);
+  if (!target || result === "not-found") return `Run ${runId} não encontrado.`;
+  if (result === "already-done") return `O run de ${target.agent} já tinha encerrado: nada foi cancelado.`;
+  const what = `${target.agent} via ${target.provider}\nTarefa: ${target.task.slice(0, 90)}\nRun: ${runId}`;
+  if (result === "orphan-cleaned") return `⛔ Run órfão fechado como cancelado (o processo dono não existe mais): ${what}`;
+  const how = result === "requested" ? "O pedido foi pro outro processo do harness que é dono dele." : "Mandei parar; se não sair em alguns segundos, é encerrado à força.";
+  return `⛔ Cancelando ${what}\n${how} O run aparece como cancelado quando o agente sair.\nPra retomar: despache de novo pelo Maestro (i) ou pela linha de comando (:).`;
+}
+
+/** O canal vivo da TUI aberta neste processo, se houver uma. */
+let liveHub: LiveHub | undefined;
+
+/** Nenhum agente sobrevive ao harness: nega os pedidos pendentes e encerra os deste processo e os dos comandos que a TUI abriu. */
+async function shutdown(): Promise<number> {
+  liveHub?.close();
+  const commands = capturedCount();
+  const [runs] = await Promise.all([shutdownRuns(), stopCaptured()]);
+  return runs + commands;
+}
+
+/** Ctrl+C, kill ou terminal fechado: encerra os agentes em ordem. O segundo sinal sai na hora (o SIGKILL dos agentes ainda roda). */
+function stopAgentsOnSignals(): void {
+  let asked = false;
+  for (const [name, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
+    process.on(name, () => {
+      if (asked) process.exit(code);
+      asked = true;
+      void shutdown().finally(() => process.exit(code));
+    });
+  }
 }
 
 /** O destino de quem abre o harness: o dashboard TUI (ou o board estático sem TTY). */
@@ -258,28 +310,17 @@ async function openDashboard(): Promise<void> {
   if (process.stdout.isTTY) {
     const { runTui } = await import("./tui.js");
     const { LiveHub } = await import("./live.js");
-    const live = new LiveHub();
-    const maestroKills = new Set<() => void>();
-    // Sair da TUI (tecla, sinal ou erro) nega o pendente e encerra os agentes deste processo.
-    const stopAgents = () => {
-      live.close();
-      for (const kill of maestroKills) kill();
-      return cancelAllRuns();
-    };
-    process.once("exit", () => void stopAgents());
-    for (const [signal, code] of [["SIGTERM", 143], ["SIGHUP", 129]] as const) process.once(signal, () => void stopAgents().then(() => process.exit(code)));
-    const onMaestro = async (message: string, history: import("./tui.js").ChatEntry[]) => {
-      let mine: (() => void) | undefined;
-      const onChild = (kill: () => void) => maestroKills.add((mine = kill));
-      try {
-        return await maestroAnswer(message, history, { background: true, live, onChild });
-      } finally {
-        if (mine) maestroKills.delete(mine);
-      }
-    };
-    await runTui(loadBoardData, { onMaestro, onCommand: tuiCommand, onCancel: cancelEpicRun, live });
-    const stopped = await stopAgents();
-    if (stopped) console.log(`[harness] ${stopped} run(s) em andamento cancelado(s) ao sair.`);
+    const live = (liveHub = new LiveHub());
+    await runTui(loadBoardData, {
+      onMaestro: (message, history) => maestroAnswer(message, history, { background: true, live }),
+      onCommand: tuiCommand,
+      onCancel: cancelRun,
+      onDecide: decide,
+      liveRuns: () => liveRunCount() + capturedCount(),
+      live,
+    });
+    const stopped = await shutdown();
+    if (stopped) console.log(`[harness] ${stopped} agente(s) cancelado(s) na saída.`);
   } else {
     const data = await loadBoardData();
     console.log(renderBoard(data.records, data.commits, data.epics));
@@ -437,6 +478,15 @@ async function main() {
       const agent = await loadAgent(join(HARNESS_DIR, "agents"), agentName);
       const skillTexts: string[] = [];
       for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
+      // Item rejeitado no gate: o motivo do humano entra no plano e em cada passo da nova tentativa.
+      const { lastRejection } = await import("./tui/detail-data.js");
+      const rejection = isKey ? await lastRejection(store, itemKey) : undefined;
+      if (rejection) {
+        const note = `A entrega anterior deste item foi REJEITADA pelo humano. Motivo: ${rejection}\nCorrija isso nesta tentativa.`;
+        context += `\n${note}`;
+        skillTexts.push(note);
+        console.error(`[harness] motivo da última rejeição incluído no brief: ${rejection}`);
+      }
       const provider = getProvider(optValue("--provider") ?? agent.provider);
       const availability = await provider.available();
       if (!availability.ok) throw new Error(`Provider ${provider.id} indisponível: ${availability.detail}`);
@@ -515,10 +565,15 @@ async function main() {
         break;
       }
       const result = await cancelRunById(RUNS_DIR, runId);
+      if (result === "requested") {
+        // O dono é outro processo: só afirma que cancelou depois de o record fechar.
+        const closed = await waitClosed(RUNS_DIR, runId, 10_000);
+        console.log(closed ? `⛔ Run ${runId} cancelado.` : `Pedido feito, mas o dono do run ${runId} ainda não respondeu. Confira com: gaqno-harness status`);
+        if (!closed) process.exitCode = 1;
+        break;
+      }
       console.log(
-        result === "killed"
-          ? `⛔ Run ${runId} cancelado — processo morto.`
-          : result === "orphan-cleaned"
+        result === "orphan-cleaned"
             ? `⛔ Run ${runId} era órfão — record limpo como cancelado.`
             : result === "already-done"
               ? `O run ${runId} já estava encerrado.`
@@ -539,20 +594,9 @@ async function main() {
     }
     case "approve":
     case "reject": {
-      const { TraceStore } = await import("./trace.js");
-      const { resumeApproval } = await import("./loop.js");
-      const { defaultCommit } = await import("./commit.js");
       const runId = positional[0];
       if (!runId) throw new Error(`Uso: gaqno-harness ${cmd} <runId>`);
-      const store = new TraceStore(join(RUNS_DIR, "..", "v2-runs"), join(RUNS_DIR, "..", "traces"));
-      const tracker = new JiraRestTracker(jiraConfigFromEnv());
-      const run = await resumeApproval(
-        runId,
-        { decision: cmd === "approve" ? "approve" : "reject", commitMessage: optValue("--message") },
-        { store, commit: (r, s) => defaultCommit(r, s, { cwd: process.cwd(), tracker: tracker.configured().ok ? tracker : null }) },
-      );
-      if (!run) throw new Error(`Run ${runId} não está em waiting_approval (ou não existe).`);
-      console.log(`[harness] run ${run.runId} → ${run.state}${run.diff ? ` · ${run.diff}` : ""}`);
+      console.log(`[harness] ${await decide({ runId, decision: cmd, commitMessage: optValue("--message") })}`);
       break;
     }
     case "plugins": {
@@ -666,7 +710,8 @@ async function main() {
       for (const f of files.slice(0, 10)) {
         const r = JSON.parse(await readFile(join(RUNS_DIR, f), "utf8")) as RunRecord;
         const cost = r.costUsd !== undefined ? ` · US$ ${r.costUsd.toFixed(4)}` : "";
-        const dot = r.status === "running" ? statusDot("running") : statusDot(r.exitCode === 0 ? "ok" : "fail");
+        const outcome = runOutcome(r);
+        const dot = outcome === "cancelled" ? "⛔" : statusDot(outcome === "running" ? "running" : outcome === "ok" ? "ok" : "fail");
         console.log(`${dot} ${muted(r.startedAt)} · ${bold(r.agent)} ${muted(`via ${r.provider} (${r.mode})`)} · ${(r.durationMs / 1000).toFixed(1)}s${cost} ${muted(`· exit ${r.exitCode} ·`)} ${dim(r.task.slice(0, 60))}`);
       }
       break;
@@ -677,6 +722,7 @@ async function main() {
   }
 }
 
+stopAgentsOnSignals();
 applyConfigToEnv()
   .then(() => main())
   .catch((err: Error) => {

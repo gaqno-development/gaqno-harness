@@ -56,7 +56,7 @@ describe("cancelamento de runs", () => {
     expect(await cancelRunById(dir, id)).toBe("killed");
     const record = await promise;
     expect(record.cancelled).toBe(true);
-    expect(record.status).toBe("done");
+    expect(record.status).toBe("cancelled");
   });
 
   it("run órfão (processo morto, record preso em running) é limpo pelo cancelamento", async () => {
@@ -65,7 +65,7 @@ describe("cancelamento de runs", () => {
     await writeFile(join(dir, "orfao-1.json"), JSON.stringify(orphan));
     expect(await cancelRunById(dir, "orfao-1")).toBe("orphan-cleaned");
     const after = JSON.parse(await readFile(join(dir, "orfao-1.json"), "utf8")) as { status: string; cancelled?: boolean };
-    expect(after.status).toBe("done");
+    expect(after.status).toBe("cancelled");
     expect(after.cancelled).toBe(true);
     expect(await cancelRunById(dir, "nao-existe")).toBe("not-found");
   });
@@ -105,5 +105,26 @@ describe("runAndRecord com thinking ao vivo", () => {
     const record = await runAndRecord(dir, { agent: "dev", provider, mode: "dispatch", task: "t", prompt: "p", cwd: process.cwd() });
     expect(midRunThinking).toBe("pensando parcial…");
     expect(record.thinking).toBe("raciocínio completo");
+  });
+
+  it("thinking longo guarda as 500 linhas mais novas, no parcial e no final", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "harness-runs-"));
+    const long = Array.from({ length: 700 }, (_, i) => `passo número ${i + 1}`).join("\n");
+    let partial = "";
+    const provider: Provider = {
+      id: "stub",
+      available: async () => ({ ok: true, detail: "" }),
+      run: async (input) => {
+        await input.onProgress?.({ thinking: long });
+        const [file] = await readdir(dir);
+        partial = (JSON.parse(await readFile(join(dir, file), "utf8")) as { thinking: string }).thinking;
+        return { text: "ok", exitCode: 0, durationMs: 1, thinking: long };
+      },
+    };
+    const record = await runAndRecord(dir, { agent: "dev", provider, mode: "run", task: "t", prompt: "p", cwd: dir });
+    for (const text of [partial, record.thinking ?? ""]) {
+      expect(text.split("\n")).toHaveLength(500);
+      expect(text.endsWith("passo número 700")).toBe(true);
+    }
   });
 });

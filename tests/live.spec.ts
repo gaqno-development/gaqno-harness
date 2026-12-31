@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decodeLine, LiveHub, LiveSession, ruleFor } from "../src/live.js";
 import { claudeCodeProvider } from "../src/providers.js";
-import { cancelAllRuns, cancelRunById, runAndRecord } from "../src/run.js";
+import { shutdownRuns, cancelRunById, runAndRecord } from "../src/run.js";
 
 const ask = (id: string, tool: string, input: Record<string, unknown>) =>
   JSON.stringify({ type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: tool, input } }) + "\n";
@@ -241,14 +241,15 @@ describe("com um processo de verdade (claude falso no PATH)", () => {
 
   it("sair da TUI derruba até o processo que ignora SIGTERM", async () => {
     process.env.FAKE_CLAUDE_TEIMOSO = "1";
-    const hub = new LiveHub({ killAfterMs: 200 });
+    process.env.HARNESS_KILL_GRACE_MS = "200";
+    const hub = new LiveHub();
     const run = start(hub, "CENARIO=bash");
     await until(() => hub.pending().length === 1);
     hub.close();
-    expect(await cancelAllRuns()).toBe(1);
+    expect(await shutdownRuns()).toBe(1);
     // Quem sai por sinal chama process.exit logo depois: o record já tem de estar fechado.
     const file = readdirSync(join(dir, "runs"))[0];
-    expect(JSON.parse(readFileSync(join(dir, "runs", file), "utf8"))).toMatchObject({ status: "done", cancelled: true });
+    expect(JSON.parse(readFileSync(join(dir, "runs", file), "utf8"))).toMatchObject({ status: "cancelled", cancelled: true });
     await run;
     expect(alive(events()[0].pid)).toBe(false);
   });
