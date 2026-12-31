@@ -4,6 +4,8 @@ import { spawn } from "node:child_process";
 export interface RevisorConfig {
   /** Organização acompanhada. */
   org?: string;
+  /** Repositórios fora da organização que também entram na linha do tempo, no formato dono/nome. */
+  linhaDoTempo?: string[];
   /** A conta que revisa por nós; sem ela, a do `gh`. */
   eu?: string;
   /** Quem revisa as nossas PRs. */

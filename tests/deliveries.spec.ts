@@ -38,6 +38,13 @@ describe("leitura", () => {
     expect(got.list.map((d) => [d.number, d.open, d.at])).toEqual([[1, false, Date.parse("2026-12-30T10:00:00Z")], [2, true, Date.parse("2026-12-29T10:00:00Z")]]);
     expect(got.partial).toBe(false);
   });
+  it("diz o que cada revisor respondeu: pedido em aberto vale mais que voto, e voto de commit anterior é antigo", async () => {
+    const vote = (login: string, state: string, oid = "novo", __typename = "User") => ({ author: { __typename, login }, state, commit: { oid } });
+    const open = { ...node(1, "x", null), isDraft: true, headRefOid: "novo", reviewRequests: { nodes: [{ requestedReviewer: { login: "bia" } }] }, votes: { nodes: [vote("ana", "APPROVED", "velho"), vote("bia", "CHANGES_REQUESTED"), vote("caio", "CHANGES_REQUESTED")] }, latest: { nodes: [vote("ana", "COMMENTED"), vote("duda", "COMMENTED"), vote("robo", "COMMENTED", "novo", "Bot"), vote("eu", "COMMENTED")] } };
+    const got = await deliveriesReader({ org: "acme", me: "eu", projects: [], gh: answer([], 0, [open]), epics: async () => new Map() })(NOW);
+    expect(got.list[0]).toMatchObject({ draft: true, reviewers: [{ who: "ana", state: "APPROVED", old: true }, { who: "bia" }, { who: "caio", state: "CHANGES_REQUESTED", old: false }, { who: "duda", state: "COMMENTED" }] });
+    expect(got.list[0].reviewers![1].state).toBeUndefined();
+  });
   it("Jira fora do ar não esconde as PRs", async () => {
     const got = await deliveriesReader({ org: "acme", projects: ["DEMO"], gh: answer([node(1, "[DEMO-2]: a", "2026-12-30T10:00:00Z")]), epics: async () => { throw new Error("fora"); } })(NOW);
     expect(got).toMatchObject({ epicsUnread: true, list: [{ number: 1, card: "DEMO-2" }] });
@@ -47,6 +54,7 @@ describe("leitura", () => {
     expect(query).toContain("org:acme is:pr author:eu is:merged merged:>=2026-12-24");
     expect(query).toContain("org:acme is:pr author:eu is:open created:>=2026-12-24");
     expect(query).not.toContain("mutation");
+    expect(pullsQuery("acme", "eu", NOW, ["outra/ferramenta", "x is:public"])).toContain("org:acme repo:outra/ferramenta is:pr author:eu");
   });
 });
 
@@ -105,6 +113,21 @@ describe("linha do tempo", () => {
   it("a aberta vem primeiro, com marcador próprio e a base quando não é staging", () => {
     const mixed = [pr(3, "2026-12-31T18:00:00Z"), pr(2, "2026-12-31T17:00:00Z", { open: true, base: "main" }), pr(1, "2026-12-31T16:00:00Z", { open: true })];
     expect(timelineLines(read(mixed), NOW, 56, 9)[3]).toBe("      │ ◇ acme-panel→main #2  ◇ acme-panel #1 +1");
+  });
+  it("a aberta mostra os revisores quando há altura, e todos cabem na coluna estreita", () => {
+    const reviewers = [{ who: "revisora-ana", state: "APPROVED" as const }, { who: "revisor-de-nome-longo" }];
+    const list = [pr(2, "2026-12-31T18:00:00Z", { open: true, draft: true, reviewers }), pr(1, "2026-12-31T16:00:00Z")];
+    expect(timelineLines(read(list), NOW, 56, 20).slice(3)).toEqual(["      │ ◇ acme-panel #2 rascunho · abrir o ranking", expect.stringMatching(/│   ✅ revisora-ana  ⏳ revisor-de-nome/), "      │ ○ acme-panel #1 abrir o ranking"]);
+    const narrow = timelineLines(read(list), NOW, 38, 20);
+    expect(narrow[4]).toMatch(/✅ .+⏳ /);
+    for (const line of narrow) expect(visibleWidth(line)).toBeLessThanOrEqual(38);
+    expect(timelineLines(read([pr(1, "2026-12-31T16:00:00Z", { open: true })]), NOW, 56, 20)[4]).toContain("sem revisor chamado");
+  });
+  it("repositório de fora não impede o nome curto dos outros, e PR sem card fica com o repositório", () => {
+    const list = [pr(3, "2026-12-31T18:00:00Z", { repo: "ferramenta-x", card: undefined, epic: undefined }), pr(2, "2026-12-31T17:00:00Z"), pr(1, "2026-12-31T16:00:00Z", { repo: "acme-api" })];
+    const out = timelineLines(read(list), NOW, 56, 20).join("\n");
+    expect(out).toContain("ferramenta-x sem card");
+    expect(out).toContain("○ panel #2  ○ api #1");
   });
   it("card que o Jira não devolveu se explica pelo título da última PR", () => {
     const lost = [2, 1].map((n) => pr(n, "2026-12-31T18:00:00Z", { epic: null, card: "DEMO-7" }));

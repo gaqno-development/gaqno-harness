@@ -1,5 +1,5 @@
 import type { JiraRestTracker, ParentIssue } from "./jira.js";
-import { gh } from "./revisor.js";
+import { gh, type ReviewState } from "./revisor.js";
 import { accentSoft, bold, faint, muted, ok, visibleWidth, warn } from "./theme.js";
 import { clip, oneLine, spread } from "./tui/text.js";
 
@@ -7,6 +7,13 @@ import { clip, oneLine, spread } from "./tui/text.js";
 export interface EpicRef {
   key: string;
   name: string;
+}
+export interface Reviewer {
+  who: string;
+  /** Ausente: pediram o review e ele ainda não veio. */
+  state?: ReviewState;
+  /** O voto é de um commit anterior ao atual. */
+  old?: boolean;
 }
 export interface Delivery {
   repo: string;
@@ -16,6 +23,9 @@ export interface Delivery {
   /** Quando foi mesclada; a aberta conta pelo dia em que abriu. */
   at: number;
   open?: boolean;
+  draft?: boolean;
+  /** Quem revisa a PR aberta; vazio, ninguém foi chamado. */
+  reviewers?: Reviewer[];
   card?: string;
   /** O épico, ou o próprio card quando ele não tem um. `null`: o card não existe no Jira. Ausente: não foi lido. */
   epic?: EpicRef | null;
@@ -48,24 +58,46 @@ export function cardOf(title: string, branch: string, projects: string[]): strin
 export const shortTitle = (title: string): string =>
   title.replace(/^[a-z]+(\([^)]*\))?(\[[^\]]*\])?!?:\s*/, "").replace(/^\[?[A-Z][A-Z0-9_]*-\d+\]?\s*[·:—-]?\s*/, "") || title;
 
-export function pullsQuery(org: string, me: string, now: number): string {
+const REVIEW = "nodes{author{__typename login} state commit{oid}}";
+
+/** `also` são repositórios fora da organização, no formato dono/nome. */
+export function pullsQuery(org: string, me: string, now: number, also: string[] = []): string {
   const since = new Date(now - DELIVERY_DAYS * DAY_MS).toISOString().slice(0, 10);
-  const search = (name: string, which: string) =>
-    `${name}:search(type:ISSUE,first:100,query:${JSON.stringify(`org:${org} is:pr author:${me} ${which}:>=${since} sort:updated-desc`)}){issueCount nodes{... on PullRequest{number title baseRefName headRefName createdAt mergedAt repository{nameWithOwner}}}}`;
-  return `{${search("merged", "is:merged merged")} ${search("open", "is:open created")}}`;
+  const scope = [`org:${org}`, ...also.filter((r) => /^[\w.-]+\/[\w.-]+$/.test(r)).map((r) => `repo:${r}`)].join(" ");
+  const search = (name: string, which: string, more = "") =>
+    `${name}:search(type:ISSUE,first:100,query:${JSON.stringify(`${scope} is:pr author:${me} ${which}:>=${since} sort:updated-desc`)}){issueCount nodes{... on PullRequest{number title baseRefName headRefName createdAt mergedAt repository{nameWithOwner}${more}}}}`;
+  return `{${search("merged", "is:merged merged")} ${search("open", "is:open created", ` isDraft headRefOid reviewRequests(first:10){nodes{requestedReviewer{... on User{login} ... on Team{name}}}} votes:latestOpinionatedReviews(first:10){${REVIEW}} latest:latestReviews(first:10){${REVIEW}}`)}}`;
 }
 
-type Raw = { number: number; title: string; baseRefName: string; headRefName: string; createdAt: string; mergedAt: string | null; repository: { nameWithOwner: string } };
+type Raw = { number: number; title: string; baseRefName: string; headRefName: string; createdAt: string; mergedAt: string | null; repository: { nameWithOwner: string } } & Partial<RawReviews>;
+type RawVote = { author?: { __typename: string; login: string } | null; state: ReviewState; commit?: { oid: string } | null };
+interface RawReviews {
+  isDraft: boolean;
+  headRefOid: string;
+  reviewRequests: { nodes: { requestedReviewer?: { login?: string; name?: string } | null }[] };
+  votes: { nodes: RawVote[] };
+  latest: { nodes: RawVote[] };
+}
 
-export function deliveriesReader(deps: { org: string; me?: string; projects: string[]; epics: (keys: string[]) => Promise<Map<string, EpicRef | null>>; gh?: (args: string[]) => Promise<string> }): (now?: number) => Promise<Deliveries> {
+/** O pedido em aberto vale mais que o voto antigo; aprovar ou pedir mudança vale mais que comentar depois. Robô só conta se votou. */
+function reviewersOf(r: Raw, me: string): Reviewer[] {
+  const out = new Map<string, Reviewer>();
+  const vote = ({ author, state, commit }: RawVote) => author && author.login !== me && out.set(author.login, { who: author.login, state, old: commit?.oid !== r.headRefOid });
+  for (const v of r.latest?.nodes ?? []) if (v.state === "COMMENTED" && v.author?.__typename === "User") vote(v);
+  for (const v of r.votes?.nodes ?? []) if (v.state !== "DISMISSED") vote(v);
+  for (const { requestedReviewer: q } of r.reviewRequests?.nodes ?? []) if (q?.login ?? q?.name) out.set((q.login ?? q.name)!, { who: (q.login ?? q.name)! });
+  return [...out.values()].sort((a, b) => a.who.localeCompare(b.who));
+}
+
+export function deliveriesReader(deps: { org: string; me?: string; also?: string[]; projects: string[]; epics: (keys: string[]) => Promise<Map<string, EpicRef | null>>; gh?: (args: string[]) => Promise<string> }): (now?: number) => Promise<Deliveries> {
   return async (now = Date.now()) => {
-    const answer = await (deps.gh ?? gh)(["api", "graphql", "-f", `query=${pullsQuery(deps.org, deps.me ?? "@me", now)}`]);
+    const answer = await (deps.gh ?? gh)(["api", "graphql", "-f", `query=${pullsQuery(deps.org, deps.me ?? "@me", now, deps.also)}`]);
     type Page = { issueCount: number; nodes: Raw[] };
     const { merged, open } = (JSON.parse(answer) as { data: { merged: Page; open: Page } }).data;
     // Mesclada entre uma busca e a outra, a PR vem nas duas: vale a mesclada.
     const seen = new Map([...open.nodes, ...merged.nodes].filter((n) => n?.number).map((n) => [`${n.repository.nameWithOwner}#${n.number}`, n]));
     const list = [...seen.values()]
-      .map((n): Delivery => ({ repo: n.repository.nameWithOwner.split("/")[1], number: n.number, title: n.title, base: n.baseRefName, at: Date.parse(n.mergedAt ?? n.createdAt), open: !n.mergedAt, card: cardOf(n.title, n.headRefName, deps.projects) }))
+      .map((n): Delivery => ({ repo: n.repository.nameWithOwner.split("/")[1], number: n.number, title: n.title, base: n.baseRefName, at: Date.parse(n.mergedAt ?? n.createdAt), open: !n.mergedAt, ...(n.mergedAt ? {} : { draft: n.isDraft, reviewers: reviewersOf(n, deps.me ?? "") }), card: cardOf(n.title, n.headRefName, deps.projects) }))
       .sort((a, b) => b.at - a.at);
     const cards = [...new Set(list.flatMap((d) => d.card ?? []))];
     const epics = cards.length ? await deps.epics(cards).catch(() => new Map<string, EpicRef | null>()) : new Map<string, EpicRef | null>();
@@ -111,25 +143,26 @@ function groupBy<T>(list: T[], key: (item: T) => string): Map<string, T[]> {
   return groups;
 }
 
-/** O começo que todos os repositórios repetem ("empresa-") só gasta a coluna. */
-function sharedPrefix(repos: string[]): number {
-  const [first, ...rest] = [...new Set(repos)];
-  if (!rest.length) return 0;
-  const end = first.indexOf("-") + 1;
-  return end && rest.every((r) => r.startsWith(first.slice(0, end)) && r.length > end) ? end : 0;
+/** O nome curto do repositório: o começo que vários repetem ("empresa-") só gasta a coluna. */
+function shortRepos(repos: string[]): (repo: string) => string {
+  const heads = [...new Set(repos)].filter((r) => /^[^-]+-./.test(r)).map((r) => r.slice(0, r.indexOf("-") + 1));
+  return (repo) => {
+    const head = heads.find((h, n) => repo.startsWith(h) && heads.indexOf(h, n + 1) > 0);
+    return oneLine(head ? repo.slice(head.length) : repo);
+  };
 }
 
 /** A frente que andou. Card que o Jira não devolveu se explica pelo título da última PR. */
 function front(group: Delivery[], unread: boolean): string {
   const [d] = group;
   if (d.epic) return `${accentSoft(bold(d.epic.key))} ${oneLine(d.epic.name)}`;
-  if (!d.card) return muted("sem card");
+  if (!d.card) return `${bold(oneLine(d.repo))} ${muted("sem card")}`;
   const note = unread && d.epic === undefined ? "épico não lido" : group.length > 1 ? oneLine(shortTitle(d.title)) : "";
   return `${accentSoft(bold(d.card))}${note && muted(` ${note}`)}`;
 }
 
 /** As PRs de um épico no dia, as abertas antes, até onde couber. Sozinha, a PR leva o título. */
-function pullsLine(group: Delivery[], skip: number, width: number): string {
+function pullsLine(group: Delivery[], short: (repo: string) => string, width: number): string {
   let line = "";
   let last = "";
   let shown = 0;
@@ -137,7 +170,7 @@ function pullsLine(group: Delivery[], skip: number, width: number): string {
     const main = MAIN.test(d.base);
     const base = (main && !d.open) || d.base === "staging" ? "" : muted(`→${oneLine(d.base)}`);
     // Destino e repositório só se repetem quando mudam.
-    const place = `${d.open ? warn("◇") : main ? ok("●") : "○"} ${oneLine(d.repo.slice(skip))}${base}`;
+    const place = `${d.open ? warn("◇") : main ? ok("●") : "○"} ${short(d.repo)}${base}`;
     const next = place === last ? `${line} #${d.number}` : `${line}${line && "  "}${place} #${d.number}`;
     const left = group.length - shown - 1;
     // A que não cabe entra na soma, e uma mais curta ainda pode entrar.
@@ -148,6 +181,24 @@ function pullsLine(group: Delivery[], skip: number, width: number): string {
   }
   if (shown < group.length) line += ` ${muted(`+${group.length - shown}`)}`;
   return clip(group.length > 1 ? line : `${line} ${muted(oneLine(shortTitle(group[0].title)))}`, width);
+}
+
+/** Os mesmos sinais da aba Revisor. */
+const VOTE: Partial<Record<ReviewState, string>> = { APPROVED: "✅", CHANGES_REQUESTED: "🔴", COMMENTED: "💬" };
+
+/** A PR aberta em duas linhas: o que é, e o que cada revisor respondeu. */
+function openLines(d: Delivery, short: (repo: string) => string, width: number): string[] {
+  const base = d.base === "staging" ? "" : muted(`→${oneLine(d.base)}`);
+  const title = `${warn("◇")} ${short(d.repo)}${base} #${d.number} ${muted(`${d.draft ? "rascunho · " : ""}${oneLine(shortTitle(d.title))}`)}`;
+  const people = d.reviewers ?? [];
+  // Todos aparecem: faltando largura, cada nome cede um pedaço.
+  const room = Math.max(4, Math.floor((width - 2 * people.length) / Math.max(1, people.length)) - 3);
+  const votes = people.map(({ who, state, old }) => {
+    const note = state && old ? " (antigo)" : "";
+    const name = clip(oneLine(who), Math.max(4, room - note.length));
+    return `${VOTE[state!] ?? "⏳"} ${state ? name : muted(name)}${muted(note)}`;
+  });
+  return [clip(title, width), clip(`  ${people.length ? votes.join("  ") : warn("sem revisor chamado")}`, width)];
 }
 
 /** A hora e o trilho ocupam sempre as mesmas colunas, e o texto começa depois deles. */
@@ -166,8 +217,10 @@ export function timelineLines(read: Deliveries | undefined, now: number, width: 
   if (!read.list.length) return [...lines, muted(`  nenhuma em ${DELIVERY_DAYS} dias`)];
 
   const roomy = height >= ROOMY;
+  // Com pouca altura, o detalhe das abertas não pode tomar o lugar da própria linha do tempo.
+  const detailed = roomy ? 3 : height >= 12 ? 1 : 0;
   const rail = (left: string, mark: string, text = "") => clip(`${left.padEnd(5)} ${faint(mark)}${text && ` ${text}`}`, width);
-  const skip = sharedPrefix(read.list.map((d) => d.repo));
+  const short = shortRepos(read.list.map((d) => d.repo));
   const days = [...groupBy(read.list, (d) => dayOf(d.at))];
   const names = new Map([[dayOf(now), "hoje"], [dayOf(now - DAY_MS), "ontem"]]);
   const blocks: { lines: string[]; pulls: number }[] = [];
@@ -177,9 +230,12 @@ export function timelineLines(read: Deliveries | undefined, now: number, width: 
     const count = `${list.length}${cut ? "+" : ""} ${list.length === 1 && !cut ? "PR" : "PRs"}`;
     const rule = `┬${"─".repeat(Math.max(1, width - RAIL - count.length))}`;
     let before = [...(i || roomy ? [""] : []), clip(`${bold((names.get(day) ?? day).padEnd(5))} ${faint(rule)} ${muted(count)}`, width)];
-    for (const group of groupBy(list, (d) => d.epic?.key ?? d.card ?? "").values()) {
+    for (const group of groupBy(list, (d) => d.epic?.key ?? d.card ?? d.repo).values()) {
       const hour = muted(hourOf(group[0].at));
-      blocks.push({ lines: [...before, rail(hour, "├", front(group, read.epicsUnread)), rail("", "│", pullsLine(group, skip, width - RAIL))], pulls: group.length });
+      const own = group.filter((d) => d.open).slice(0, detailed);
+      const others = group.filter((d) => !own.includes(d));
+      const body = [...own.flatMap((d) => openLines(d, short, width - RAIL)), ...(others.length ? [pullsLine(others, short, width - RAIL)] : [])];
+      blocks.push({ lines: [...before, rail(hour, "├", front(group, read.epicsUnread)), ...body.map((line) => rail("", "│", line))], pulls: group.length });
       before = roomy ? [rail("", "│")] : [];
     }
   });
