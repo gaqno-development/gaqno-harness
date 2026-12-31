@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { accessToken } from "./mcp-oauth.js";
 import { discoverPlugins } from "./plugins.js";
 
 /**
@@ -53,7 +54,11 @@ type RawServer = { type?: string; command?: string; args?: string[]; env?: Recor
 interface HarnessMcpFile {
   mcpServers?: Record<string, RawServer>;
   usarClaudeCode?: boolean;
+  /** Os agentes só enxergam servidor que passa pelo harness; os do próprio CLI não sobem. */
+  soCentral?: boolean;
 }
+
+export const onlyCentral = async (harnessDir: string): Promise<boolean> => Boolean((await readJson<HarnessMcpFile>(join(harnessDir, "mcp.json")))?.soCentral);
 
 const readJson = async <T>(path: string): Promise<T | undefined> => {
   try {
@@ -119,6 +124,8 @@ export async function discoverMcp(opts: { harnessDir: string; env?: NodeJS.Proce
 }
 
 export class McpAuthError extends Error {}
+/** O servidor esqueceu a sessão antes de executar o pedido: dá para repetir numa conexão nova. */
+class McpSessionExpired extends Error {}
 
 const PROTOCOL = "2025-06-18";
 /** Servidor em contêiner demora a subir numa máquina ocupada. */
@@ -242,18 +249,31 @@ export class McpClient {
     });
   }
 
-  private async send(msg: object, timeoutMs: number): Promise<void> {
-    if (this.closed) throw new Error("o servidor não está mais conectado");
-    if (this.child) return void this.child.stdin.write(`${JSON.stringify(msg)}\n`);
-    const res = await fetch(this.def.url!, {
+  private post(msg: object, timeoutMs: number, token: string | undefined): Promise<Response> {
+    return fetch(this.def.url!, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": PROTOCOL, ...(this.session ? { "Mcp-Session-Id": this.session } : {}), ...this.def.headers },
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": PROTOCOL, ...(this.session ? { "Mcp-Session-Id": this.session } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...this.def.headers },
       body: JSON.stringify(msg),
       signal: AbortSignal.timeout(timeoutMs),
     }).catch((err: Error) => {
       throw new Error(redact(`sem conexão: ${err.message}`, this.def));
     });
+  }
+
+  private async send(msg: object, timeoutMs: number): Promise<void> {
+    if (this.closed) throw new Error("o servidor não está mais conectado");
+    if (this.child) return void this.child.stdin.write(`${JSON.stringify(msg)}\n`);
+    const token = this.def.headers.Authorization ? undefined : await accessToken(this.def.url!);
+    let res = await this.post(msg, timeoutMs, token);
+    if (res.status === 401 && token) {
+      const renewed = await accessToken(this.def.url!, token);
+      if (renewed) res = await this.post(msg, timeoutMs, renewed);
+    }
     if (res.status === 401 || res.status === 403) throw new McpAuthError("o servidor pede login");
+    if (res.status === 404 && this.session) {
+      this.closed = true;
+      throw new McpSessionExpired("a sessão com o servidor expirou");
+    }
     if (!res.ok) throw new Error(`o servidor respondeu ${res.status}`);
     this.session = res.headers.get("mcp-session-id") ?? this.session;
     const body = await res.text();
@@ -266,24 +286,24 @@ export class McpClient {
 }
 
 /** Conecta, lista as ferramentas e desliga: é assim que o status é medido, não pela presença no arquivo. */
-export async function probe(def: McpServerDef, timeoutMs = START_TIMEOUT_MS): Promise<McpStatus> {
+export async function probe(def: McpServerDef, timeoutMs = START_TIMEOUT_MS, pool?: McpPool): Promise<McpStatus> {
   const base = { name: def.name, source: def.source, kind: def.url ? ("http" as const) : ("local" as const), tools: [] };
   if (def.missing.length) return { ...base, state: "missing", detail: `defina ${def.missing.join(", ")}` };
   const started = Date.now();
   let client: McpClient | undefined;
   try {
-    client = await McpClient.connect(def, timeoutMs);
+    client = pool ? await pool.client(def.name) : await McpClient.connect(def, timeoutMs);
     const tools = (await client.tools()).map((t) => ({ name: t.name, readOnly: isReadOnly(t) }));
     return { ...base, state: "ok", detail: "conectado", tools, ms: Date.now() - started };
   } catch (err) {
     return { ...base, state: err instanceof McpAuthError ? "auth" : "failed", detail: (err as Error).message };
   } finally {
-    client?.close();
+    if (!pool) client?.close();
   }
 }
 
 /** Mede todos, poucos de cada vez (cada um pode ser um contêiner), avisando a cada resultado. */
-export async function probeAll(defs: McpServerDef[], onUpdate: (all: McpStatus[]) => void = () => {}, limit = 3): Promise<McpStatus[]> {
+export async function probeAll(defs: McpServerDef[], onUpdate: (all: McpStatus[]) => void = () => {}, limit = 3, pool?: McpPool): Promise<McpStatus[]> {
   const all: McpStatus[] = defs.map((d) => ({ name: d.name, source: d.source, kind: d.url ? "http" : "local", state: "checking", detail: "verificando…", tools: [] }));
   onUpdate([...all]);
   let next = 0;
@@ -291,7 +311,7 @@ export async function probeAll(defs: McpServerDef[], onUpdate: (all: McpStatus[]
     Array.from({ length: Math.min(limit, defs.length) }, async () => {
       while (next < defs.length) {
         const i = next++;
-        all[i] = await probe(defs[i]);
+        all[i] = await probe(defs[i], undefined, pool);
         onUpdate([...all]);
       }
     }),
@@ -317,25 +337,64 @@ export interface GatewayTool {
   tool: McpTool;
 }
 
-/** As ferramentas liberadas de vários servidores, atrás de uma porta só. */
-export class McpGateway {
-  private readonly clients = new Map<string, Promise<McpClient>>();
-  /** Servidores que não conectaram, e por quê. */
-  readonly failures: string[] = [];
+/** Servidor sem uso por este tempo é desligado; o próximo pedido o religa. */
+const IDLE_MS = 15 * 60_000;
 
-  constructor(private readonly defs: McpServerDef[], private readonly allow: string[]) {}
+/** Uma conexão por servidor, dividida por todos que a usam. */
+export class McpPool {
+  private readonly clients = new Map<string, Promise<McpClient>>();
+  private readonly used = new Map<string, number>();
+  private readonly sweep: NodeJS.Timeout;
+
+  constructor(public defs: McpServerDef[], idleMs = IDLE_MS) {
+    this.sweep = setInterval(() => {
+      for (const [name, at] of this.used) if (Date.now() - at > idleMs) this.drop(name);
+    }, Math.min(idleMs, 60_000));
+    this.sweep.unref();
+  }
+
+  /** Desliga um servidor: o próximo uso conecta de novo, com o login que houver. */
+  drop(server: string): void {
+    this.clients.get(server)?.then((c) => c.close(), () => {});
+    this.clients.delete(server);
+    this.used.delete(server);
+  }
 
   client(server: string): Promise<McpClient> {
     const def = this.defs.find((d) => d.name === server);
     if (!def) return Promise.reject(new Error(`o servidor MCP ${server} não está declarado nesta máquina`));
     const open = this.clients.get(server) ?? McpClient.connect(def);
     this.clients.set(server, open);
-    open.catch(() => this.clients.delete(server));
+    this.used.set(server, Date.now());
+    open.catch(() => this.clients.get(server) === open && this.clients.delete(server));
     return open.then((c) => {
       if (!c.closed) return c;
-      this.clients.delete(server);
+      if (this.clients.get(server) === open) this.clients.delete(server);
       return this.client(server);
     });
+  }
+
+  close(): void {
+    clearInterval(this.sweep);
+    for (const name of [...this.clients.keys()]) this.drop(name);
+  }
+}
+
+/** As ferramentas liberadas de vários servidores, atrás de uma porta só. */
+export class McpGateway {
+  /** Servidores que não conectaram, e por quê. */
+  readonly failures: string[] = [];
+  private readonly pool: McpPool;
+  private readonly own: boolean;
+
+  /** Com uma lista de servidores, o portão abre e fecha as conexões; com um `McpPool`, só as usa. */
+  constructor(servers: McpServerDef[] | McpPool, private readonly allow: string[]) {
+    this.own = Array.isArray(servers);
+    this.pool = Array.isArray(servers) ? new McpPool(servers) : servers;
+  }
+
+  client(server: string): Promise<McpClient> {
+    return this.pool.client(server);
   }
 
   async tools(): Promise<GatewayTool[]> {
@@ -358,12 +417,15 @@ export class McpGateway {
   async call(id: string, args: Record<string, unknown>): Promise<McpResult> {
     const hit = (await this.tools()).find((t) => t.id === id);
     if (!hit) return { isError: true, content: [{ type: "text", text: `A ferramenta ${id} não está liberada para este agente.` }] };
-    return (await this.client(hit.server)).call(hit.tool.name, args);
+    const run = async () => (await this.client(hit.server)).call(hit.tool.name, args);
+    return run().catch((err) => {
+      if (err instanceof McpSessionExpired) return run();
+      throw err;
+    });
   }
 
   close(): void {
-    for (const c of this.clients.values()) c.then((x) => x.close(), () => {});
-    this.clients.clear();
+    if (this.own) this.pool.close();
   }
 }
 
@@ -379,7 +441,10 @@ export interface GatewayCommand {
 
 /** O acesso de um agente aos servidores que ele declarou. */
 export interface McpAccess {
-  gateway: GatewayCommand;
+  /** Ausente quando o agente não declarou nenhum servidor. */
+  gateway?: GatewayCommand;
+  /** Os servidores do próprio CLI ficam desligados: só vale o que passa pelo harness. */
+  only?: boolean;
   open: () => McpGateway;
 }
 
@@ -388,10 +453,10 @@ export function codexGatewayArgs(gw: GatewayCommand): string[] {
   return [...set("command", gw.command), ...set("args", gw.args), ...set("env_vars", gw.vars), ...set("startup_timeout_sec", 120), ...set("tool_timeout_sec", 90), ...set("default_tools_approval_mode", "approve")];
 }
 
-export const claudeGatewayConfig = (gw: GatewayCommand): string => JSON.stringify({ mcpServers: { harness: { command: gw.command, args: gw.args } } });
+export const claudeGatewayConfig = (gw?: GatewayCommand): string => JSON.stringify({ mcpServers: gw ? { harness: { command: gw.command, args: gw.args } } : {} });
 
 /** O portão visto por fora: um servidor MCP em stdio com as ferramentas liberadas. */
-export async function serveGateway(gateway: McpGateway, input: NodeJS.ReadableStream = process.stdin, write: (line: string) => void = (l) => void process.stdout.write(l)): Promise<void> {
+export async function serveGateway(gateway: McpGateway, input: NodeJS.ReadableStream | AsyncIterable<string> = process.stdin, write: (line: string) => void = (l) => void process.stdout.write(l)): Promise<void> {
   const reply = (id: unknown, body: object) => write(`${JSON.stringify({ jsonrpc: "2.0", id, ...body })}\n`);
   const handle = async (msg: { id?: unknown; method?: string; params?: { name?: string; arguments?: Record<string, unknown>; protocolVersion?: string } }) => {
     if (msg.id === undefined) return;
@@ -410,7 +475,7 @@ export async function serveGateway(gateway: McpGateway, input: NodeJS.ReadableSt
     }
   };
   const pending = new Set<Promise<void>>();
-  for await (const line of createInterface({ input })) {
+  for await (const line of "read" in input ? createInterface({ input }) : input) {
     let msg;
     try {
       msg = JSON.parse(line);

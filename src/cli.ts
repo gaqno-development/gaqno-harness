@@ -74,7 +74,7 @@ function usage(): string {
     `  preset list                  os presets disponíveis (pacotes de times/agentes/skills)`,
     `  preset install <nome>        instala um preset no diretório do harness (nunca sobrescreve suas edições)`,
     `  roster                       o prestígio dos agentes, derivado dos runs (10 pts por entrega verificada)`,
-    `  mcp                          os servidores MCP desta máquina, com o estado medido (mcp serve: o portão que os agentes usam)`,
+    `  mcp                          os servidores MCP desta máquina, com o estado medido (mcp login|logout <servidor>: entrar ou sair de um servidor remoto)`,
     `  logs [--filtro app=x] [--nivel error] [--desde 1h] [--texto "…"] [--limite 50] [--json]   logs do Grafana`,
     `  deps [--instalar]            as dependências desta máquina; ao abrir, o harness instala as que estão em deps.json`,
     `  boards                       os BoardProviders (Jira, GitHub Projects, …), o ativo e o estado de cada um`,
@@ -534,7 +534,7 @@ async function maestroAnswer(
   context += questionsContext(await loadQuestions(QUESTIONS_PATH));
   const logPath = join(RUNS_DIR, "..", "maestro.jsonl");
   await logMaestro(logPath, { role: "user", text: message });
-  const { reply, actions, ideias, questions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts, onEvents: opts?.onEvents, protocol: hasCoordinator ? CTO_PROTOCOL : undefined });
+  const { reply, actions, ideias, questions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts, onEvents: opts?.onEvents, protocol: hasCoordinator ? CTO_PROTOCOL : undefined, mcp: await mcpAccess(agent.mcp) });
   if (opts?.live?.closed) return reply; // a TUI fechou enquanto o Maestro pensava: despacho sem tela não sai
   const notes: string[] = questions.asked.map((q) => `- ❓ ${q.text} (responda aqui, ou com s/n na aba Atenção)`);
   if (questions.asked.length || questions.solved.length) await updateQuestions(QUESTIONS_PATH, questions).catch(() => {});
@@ -604,6 +604,7 @@ let liveHub: LiveHub | undefined;
 /** Nenhum agente sobrevive ao harness: nega os pedidos pendentes e encerra os deste processo e os dos comandos que a TUI abriu. */
 async function shutdown(): Promise<number> {
   liveTeam?.close();
+  mcpHub?.close();
   liveHub?.close();
   const commands = capturedCount();
   const [runs] = await Promise.all([shutdownRuns(), stopCaptured()]);
@@ -686,21 +687,41 @@ async function agentPluginDirs(record: RunRecord): Promise<string[] | undefined>
   return resolvePluginDirs(await discoverPlugins(), agent.plugins).dirs;
 }
 
+/** As conexões MCP deste harness aberto e o canal por onde os agentes as usam. */
+let mcpHub: { pool: import("./mcp.js").McpPool; path?: string; close: () => void } | undefined;
+
+async function openMcpHub(): Promise<NonNullable<typeof mcpHub>> {
+  const { discoverMcp, McpPool } = await import("./mcp.js");
+  const { openHub } = await import("./mcp-hub.js");
+  const pool = new McpPool(await discoverMcp({ harnessDir: HARNESS_DIR }));
+  const hub = await openHub(pool).catch(() => undefined); // sem o canal, cada agente abre os servidores que usa
+  return (mcpHub = { pool, path: hub?.path, close: () => (hub?.close(), pool.close()) });
+}
+
 /** O acesso MCP declarado por um agente, igual para qualquer provider. O comando do portão leva só nomes, nunca credencial. */
-async function mcpAccess(allow: string[] | undefined): Promise<import("./mcp.js").McpAccess | undefined> {
-  if (!allow?.length) return undefined;
-  const { discoverMcp, McpGateway } = await import("./mcp.js");
+async function mcpAccess(allow: string[] = []): Promise<import("./mcp.js").McpAccess | undefined> {
+  const { discoverMcp, McpGateway, onlyCentral } = await import("./mcp.js");
+  const only = await onlyCentral(HARNESS_DIR);
+  if (!allow.length) return only ? { only, open: () => new McpGateway([], []) } : undefined;
   const defs = await discoverMcp({ harnessDir: HARNESS_DIR });
   const used = new Set(allow.map((a) => a.split("/")[0]));
-  const vars = new Set(["HARNESS_DIR", "DOCKER_HOST", "XDG_RUNTIME_DIR", ...defs.filter((d) => used.has(d.name)).flatMap((d) => d.vars)]);
+  const vars = new Set(["HARNESS_DIR", "DOCKER_HOST", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "HARNESS_MCP_TOKENS", ...defs.filter((d) => used.has(d.name)).flatMap((d) => d.vars)]);
+  const hub = mcpHub;
   return {
-    gateway: { command: process.execPath, args: [fileURLToPath(import.meta.url), "mcp", "serve", "--allow", allow.join(","), "--harness", resolve(HARNESS_DIR)], vars: [...vars].filter((v) => process.env[v] !== undefined) },
-    open: () => new McpGateway(defs, allow),
+    only,
+    gateway: { command: process.execPath, args: [fileURLToPath(import.meta.url), "mcp", "serve", "--allow", allow.join(","), "--harness", resolve(HARNESS_DIR), ...(hub?.path ? ["--central", hub.path] : [])], vars: [...vars].filter((v) => process.env[v] !== undefined) },
+    open: () => new McpGateway(hub?.pool ?? defs, allow),
   };
 }
 
 async function agentMcp(record: RunRecord): Promise<import("./mcp.js").McpAccess | undefined> {
   return mcpAccess((await loadAgent(join(HARNESS_DIR, "agents"), record.agent).catch(() => undefined))?.mcp);
+}
+
+/** Abre um endereço no navegador da pessoa, sem passar pelo shell. */
+function openInBrowser(url: string): void {
+  if (!/^https?:/.test(url)) return;
+  spawn(process.platform === "darwin" ? "open" : "xdg-open", [url], { stdio: "ignore", detached: true }).on("error", () => {}).unref();
 }
 
 const harnessJson = async <T>(file: string): Promise<T> => {
@@ -717,7 +738,7 @@ async function openLogs(): Promise<{ reader: import("./logs.js").LogReader; clos
   const { DEFAULT_LOGS, LogReader } = await import("./logs.js");
   const { discoverMcp, McpGateway } = await import("./mcp.js");
   const config = { ...DEFAULT_LOGS, ...(JSON.parse(await readFile(join(HARNESS_DIR, "logs.json"), "utf8").catch(() => "{}")) as object) };
-  const gateway = new McpGateway(await discoverMcp({ harnessDir: HARNESS_DIR }), []);
+  const gateway = new McpGateway(mcpHub?.pool ?? (await discoverMcp({ harnessDir: HARNESS_DIR })), []);
   return { reader: new LogReader(() => gateway.client(config.servidor), config), close: () => gateway.close() };
 }
 
@@ -735,6 +756,7 @@ async function openDashboard(): Promise<void> {
     const store = new SessionStore(RUNS_DIR, mainPath);
     let agentDone: (record: RunRecord, extra?: string) => void = () => {};
     const team = (liveTeam = await createTeam({ live, keepPending: true, report: ({ record, extra }) => agentDone(record, extra) }));
+    const { pool } = await openMcpHub();
     const logs = await openLogs();
     await runTui(loadBoardData, {
       onOpen: async () => {
@@ -787,7 +809,21 @@ async function openDashboard(): Promise<void> {
       loadDeps: async (onUpdate) => (await import("./deps.js")).ensureDeps(await harnessJson("deps.json"), true, onUpdate),
       loadMcp: async (onUpdate) => {
         const { discoverMcp, probeAll } = await import("./mcp.js");
-        return probeAll(await discoverMcp({ harnessDir: HARNESS_DIR }), onUpdate);
+        pool.defs = await discoverMcp({ harnessDir: HARNESS_DIR });
+        return probeAll(pool.defs, onUpdate, undefined, pool);
+      },
+      onMcp: async (name, onPage) => {
+        const def = pool.defs.find((d) => d.name === name);
+        if (!def) throw new Error(`${name} não está mais declarado`);
+        const { probe } = await import("./mcp.js");
+        pool.drop(name);
+        let status = await probe(def, undefined, pool);
+        if (status.state === "auth" && def.url) {
+          const { login } = await import("./mcp-oauth.js");
+          await login(def.url, (page) => (openInBrowser(page), onPage()));
+          status = await probe(def, undefined, pool);
+        }
+        return status;
       },
       onMaestro: (message, history, shown) => withMaestroTranscript(mainLog, shown ?? message, (onEvents) => maestroAnswer(message, history, { live, onEvents, team }), shown !== undefined),
       onAgentDone: (listener) => void (agentDone = listener),
@@ -1113,13 +1149,24 @@ async function main() {
       break;
     }
     case "mcp": {
-      const { discoverMcp, McpGateway, probeAll, renderMcp, serveGateway } = await import("./mcp.js");
+      const { discoverMcp, McpGateway, probe, probeAll, renderMcp, serveGateway } = await import("./mcp.js");
       const defs = await discoverMcp({ harnessDir: optValue("--harness") ?? HARNESS_DIR });
       if (rest[0] === "serve") {
         const allow = (optValue("--allow") ?? "").split(",").filter(Boolean);
         if (!allow.length) throw new Error("Uso: gaqno-harness mcp serve --allow servidor,servidor/ferramenta");
+        const central = optValue("--central");
+        if (central && (await (await import("./mcp-hub.js")).relay(central, allow))) process.exit(0);
         await serveGateway(new McpGateway(defs, allow));
         process.exit(0);
+      }
+      if (rest[0] === "login" || rest[0] === "logout") {
+        const def = defs.find((d) => d.name === rest[1]);
+        if (!def?.url) throw new Error(`Uso: gaqno-harness mcp ${rest[0]} <servidor remoto>. Remotos: ${defs.filter((d) => d.url).map((d) => d.name).join(", ") || "nenhum"}`);
+        const { login, logout } = await import("./mcp-oauth.js");
+        if (rest[0] === "logout") await logout(def.url);
+        else await login(def.url, (page) => (openInBrowser(page), console.log(`Conclua o login no navegador. Se ele não abriu, use este endereço:\n${page}`)));
+        console.log(rest[0] === "logout" ? `Login de ${def.name} esquecido nesta máquina.` : renderMcp([await probe(def)]));
+        break;
       }
       console.log(renderMcp(await probeAll(defs)));
       break;

@@ -171,6 +171,8 @@ export interface KeyResult {
   toggleAuto?: boolean;
   /** Épico a tirar da lista, ou a devolver. */
   hide?: { key: string; hidden: boolean };
+  /** Ligar de novo o servidor MCP escolhido, com login se ele pedir. */
+  connect?: boolean;
   /** Épico a subir ou descer um nível de prioridade. */
   rank?: { key: string; step: 1 | -1 };
   /** Id do run a cancelar, já confirmado. */
@@ -424,7 +426,7 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     const last = Math.max(0, (ctx.mcpCount ?? 0) - 1);
     if (key === "j" || key === "\u001b[B") next.mcpSelected = Math.min(next.mcpSelected + 1, last);
     if (key === "k" || key === "\u001b[A") next.mcpSelected = Math.max(Math.min(next.mcpSelected, last) - 1, 0);
-    if (["j", "k", "r", "\r", "\u001b[A", "\u001b[B", "\u001b[C"].includes(key)) return { state: next, refresh, remeasure: key === "r" };
+    if (["j", "k", "r", "\r", "\u001b[A", "\u001b[B", "\u001b[C"].includes(key)) return { state: next, refresh, remeasure: key === "r", connect: key === "\r" };
   }
 
   if (key === "g" && next.view !== "attention") {
