@@ -48,8 +48,10 @@ export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "quest
     ...data.records.filter((r) => ["stuck", "orphan"].includes(heartbeat(r, now).level)).map((r) => fromRun("stuck", r, heartbeatLabel(r, now))),
     ...v2.filter((r) => isStuckV2(r, now)).map((r) => fromV2("stuck", r, `pipeline v2 · parado em ${r.state}`)),
   ];
+  // Quem vai ser retomado sozinho, ou já foi, ainda não precisa da pessoa.
+  const resumed = new Set(data.records.map((r) => r.continues));
   const failures = [
-    ...data.records.filter((r) => runOutcome(r) === "failed" && isRecent(endedAt(r), now)).map((r) => fromRun("failure", r, lastMessage(r.output) || `exit ${r.exitCode}`)),
+    ...data.records.filter((r) => runOutcome(r) === "failed" && !(r.retry && r.retry.at > now) && !resumed.has(r.id) && isRecent(endedAt(r), now)).map((r) => fromRun("failure", r, lastMessage(r.output) || `exit ${r.exitCode}`)),
     ...v2.filter((r) => r.state === "failed" && isRecent(r.updatedAt, now)).map((r) => fromV2("failure", r, `pipeline v2 · tentativa ${r.attempt}/${r.maxAttempts}`)),
   ];
   const permissions = (data.permissions ?? []).map((p): AttentionItem => ({ kind: "permission", id: p.key, epicKey: p.epic, title: `${p.agent} pede para usar ${p.toolName}`, detail: p.description || "Enter mostra o pedido inteiro", since: p.since }));

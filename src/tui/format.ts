@@ -47,6 +47,9 @@ export function heartbeat(r: RunRecord, now: number): { ageMs: number; level: "o
 }
 
 /** O texto pronto do sinal de vida, igual em todas as telas. */
+/** "retoma em 42s (2/5)", enquanto a próxima tentativa espera a vez. */
+export const retryLabel = (r: RunRecord, now: number): string | undefined => (r.retry && r.retry.at > now ? `retoma em ${fmtDuration(r.retry.at - now)} (${r.retry.n}/${r.retry.max})` : undefined);
+
 export function heartbeatLabel(r: RunRecord, now: number): string {
   const { ageMs, level } = heartbeat(r, now);
   const age = fmtDuration(ageMs);

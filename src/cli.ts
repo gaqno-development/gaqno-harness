@@ -277,13 +277,24 @@ async function createTeam(opts: { live?: LiveHub; report: (event: { record: RunR
   const { agentDoneMessage, agentsContext, buildMaestroContext, coordinatorBrief, parseMaestroActions, runDispatches, stripActions, workdirFor } = await import("./maestro.js");
   const { loadQuestions, parseQuestions, questionsContext, stripQuestions, updateQuestions } = await import("./questions.js");
   const { continueRun } = await import("./tui/session-data.js");
+  const { DEFAULT_RETRIES, withRetries } = await import("./retry.js");
   const positive = (name: string, fallback: number) => (Number(process.env[name]) >= 1 ? Math.floor(Number(process.env[name])) : fallback);
   const clean = (text: string) => stripQuestions(stripActions(text));
 
   const scheduler = new Scheduler({
     max: positive("HARNESS_MAX_AGENTS", DEFAULT_MAX_AGENTS),
     cwd: process.cwd(),
-    run: ({ action, dir }, context, onStart) => execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, card: action.card, cwd: dir, context, quiet: true, live: opts.live, onStart }),
+    run: async ({ action, dir }, context, onStart) => {
+      const first = await execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, card: action.card, cwd: dir, context, quiet: true, live: opts.live, onStart });
+      return first && withRetries(first, {
+        max: process.env.HARNESS_RETRIES === "0" ? 0 : positive("HARNESS_RETRIES", DEFAULT_RETRIES),
+        resume: (_, message) => new Promise((resolve, reject) => {
+          continueRun(RUNS_DIR, first.id, message, { getProvider, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, onDone: resolve, onFail: reject }).catch(reject);
+        }),
+        mark: (last, retry) => writeFile(join(RUNS_DIR, `${last.id}.json`), JSON.stringify({ ...last, retry }, null, 2)).catch(() => {}),
+        taken: async (last) => (await readAllRuns()).some((r) => r.continues === last.id),
+      });
+    },
     onSettled: ({ job, record, error, dropped, continues }) => {
       if (record && runOutcome(record) === "cancelled") return; // quem cancelou foi a pessoa: ninguém decide por cima
       const { agent, epic, card, task } = job.action;
@@ -319,7 +330,7 @@ async function createTeam(opts: { live?: LiveHub; report: (event: { record: RunR
       const waiting = waitingContext(scheduler.waiting().filter((w) => w.epic === epic));
       if (root) {
         const record = await new Promise<RunRecord>((resolve, reject) => {
-          continueRun(RUNS_DIR, root, `${message}${waiting}`, { getProvider, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, clean, onRaw, onDone: resolve }).then(onStart, reject);
+          continueRun(RUNS_DIR, root, `${message}${waiting}`, { getProvider, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, clean, onRaw, onDone: resolve, onFail: reject }).then(onStart, reject);
         });
         return { record, raw };
       }

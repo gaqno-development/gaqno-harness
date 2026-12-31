@@ -5,13 +5,13 @@ import { machineText } from "../sysinfo.js";
 import { accent, bold, danger, faint, muted, ok, padEndVisible, progressBarColored, warn } from "../theme.js";
 import type { TrackerIssue } from "../tracker.js";
 import { epicTree, lastMessage, type ChildNode } from "../tree.js";
-import { runOutcome, type RunRecord } from "../types.js";
+import { runOutcome, TIMED_OUT_EXIT, type RunRecord } from "../types.js";
 import { detailUi, waitingRuns, type DetailScroll } from "./detail-state.js";
 import { fileTreeLines } from "./files-view.js";
 import { flowLines } from "./flow-view.js";
 import { approvalBody, detailFooter, logBody, tabsLine } from "./detail-tabs.js";
 import { dockLines, workingLine } from "./dock.js";
-import { elapsed, fmtDuration, heartbeatLabel, PULSE, SPINNER } from "./format.js";
+import { elapsed, fmtDuration, heartbeatLabel, PULSE, retryLabel, SPINNER } from "./format.js";
 import type { TuiData, TuiState } from "./state.js";
 import { clip, fit, oneLine, spread } from "./text.js";
 
@@ -132,10 +132,11 @@ function treeBody(data: TuiData, state: TuiState, now: number, fullWidth: number
   const runLines = (r: RunRecord, room: number): string[] => {
     const outcome = runOutcome(r);
     const working = running(r);
+    const retry = retryLabel(r, now);
     // O verde de concluído é só do card: rodada que terminou não quer dizer trabalho pronto.
-    const mark = working ? pulse : outcome === "cancelled" ? muted("⊘") : outcome === "ok" ? muted("•") : danger("✗");
+    const mark = working ? pulse : outcome === "cancelled" ? muted("⊘") : outcome === "ok" ? muted("•") : retry ? warn("↻") : danger("✗");
     const who = `${mark} ${bold(oneLine(r.agent))} ${muted(`via ${r.provider}`)}`;
-    const time = working ? `${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${heartbeatLabel(r, now)}` : muted(`${outcome === "cancelled" ? "cancelado após" : outcome === "ok" ? "rodada encerrada, durou" : "falhou após"} ${elapsed(r, now)}`);
+    const time = working ? `${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${heartbeatLabel(r, now)}` : muted(`${outcome === "cancelled" ? "cancelado após" : outcome === "ok" ? "rodada encerrada, durou" : r.exitCode === TIMED_OUT_EXIT ? "cortado pelo prazo após" : "falhou após"} ${elapsed(r, now)}`) + (retry ? ` ${muted("·")} ${warn(`↻ ${retry}`)}` : "");
     const at = r.id === chosen?.id;
     const lines = [clip(`${at ? `${accent("❯")} ` : ""}${who} ${muted("·")} ${time} ${muted("·")} ${oneLine((!working && lastMessage(r.output, 400)) || r.task).replace(/\*\*|`/g, "")}`, room)];
     if (r.thinking && working) lines.push(`  ${muted(fit(`✻ ${oneLine(lastMessage(r.thinking, 400))}`, room - 2))}`);
@@ -165,7 +166,7 @@ function treeBody(data: TuiData, state: TuiState, now: number, fullWidth: number
   const titleWidth = Math.max(10, width - 2 - keyWidth - statusWidth - 2);
   /** Card aberto que já teve agente e ficou sem ninguém: é o que precisa de cobrança. */
   const idleLine = ({ issue, runs, v2runs }: ChildNode): string[] => {
-    if (issue.category === "done" || !runs.length || runs.some(running) || v2runs.some((v) => !["done", "failed", "cancelled"].includes(v.state)) || data.waiting?.some((w) => w.card === issue.key)) return [];
+    if (issue.category === "done" || !runs.length || runs.some((r) => running(r) || retryLabel(r, now)) || v2runs.some((v) => !["done", "failed", "cancelled"].includes(v.state)) || data.waiting?.some((w) => w.card === issue.key)) return [];
     const since = Math.max(...runs.map((r) => Date.parse(r.startedAt) + r.durationMs));
     return [warn(fit(`⏸ não concluído e sem agente há ${fmtDuration(Math.max(0, now - since))} · c cobra o Maestro`, width - 5))];
   };

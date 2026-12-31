@@ -78,7 +78,7 @@ export async function continueRun(
   runsDir: string,
   id: string,
   message: string,
-  deps: { getProvider: (id: string) => Provider; pluginDirs?: (record: RunRecord) => Promise<string[] | undefined>; mcp?: (record: RunRecord) => Promise<import("../mcp.js").McpAccess | undefined>; live?: LiveHub; clean?: (text: string) => string; onRaw?: (text: string) => void; onDone?: (record: RunRecord) => void },
+  deps: { getProvider: (id: string) => Provider; pluginDirs?: (record: RunRecord) => Promise<string[] | undefined>; mcp?: (record: RunRecord) => Promise<import("../mcp.js").McpAccess | undefined>; live?: LiveHub; clean?: (text: string) => string; onRaw?: (text: string) => void; onDone?: (record: RunRecord) => void; onFail?: (err: Error) => void },
 ): Promise<void> {
   const last = buildChains(new SessionStore(runsDir).load(id).records).find((c) => c.id === id)?.runs.at(-1);
   if (!last) throw new Error("o run não existe mais");
@@ -109,7 +109,7 @@ export async function continueRun(
       clean: deps.clean,
       onRaw: deps.onRaw,
       onStart: resolve,
-    }).then((record) => (resolve(), deps.onDone?.(record)), reject);
+    }).then((record) => (resolve(), deps.onDone?.(record)), (err: Error) => (reject(err), deps.onFail?.(err))); // depois de nascer, só o onFail avisa
   });
 }
 

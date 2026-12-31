@@ -68,6 +68,10 @@ Sem configuração, o board mostra os épicos em andamento atribuídos a você. 
 - `jql`: troca o filtro padrão. O projeto continua valendo.
 - Na tela, **`b`** passa por Todos e por cada quadro. Um quadro que não pôde ser lido aparece com o motivo, e os outros seguem.
 
+## Agente que não conclui
+
+Cada rodada de um agente tem 30 minutos. Quem é cortado pelo prazo, ou cai com erro, é retomado sozinho **na mesma conversa**, 1 minuto depois, até 5 vezes (`HARNESS_RETRIES`; `0` desliga). A tela mostra `↻ retoma em 42s (2/5)`. Só depois disso a falha chega ao coordenador e à aba Atenção. Não há nova tentativa para quem foi cancelado, para quem ficou sem cota, nem quando você mesmo continua a conversa.
+
 ## Tirar um épico da lista
 
 Na aba Épicos, **`h`** tira o épico escolhido da lista e **`H`** mostra os ocultos, onde `h` devolve. Só a tela muda: nada é apagado no tracker, os agentes em andamento seguem, e o Maestro deixa de cobrar o épico por conta própria. A lista fica em `.harness/ocultos.json`.
