@@ -1,3 +1,4 @@
+import { learnSecrets, setOwnEnv } from "./secrets.js";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -38,14 +39,15 @@ export async function saveConfig(partial: HarnessConfig, path: string = CONFIG_P
 /** Preenche o ambiente com o que estiver no arquivo e faltar no ambiente (ambiente sempre vence). */
 export async function applyConfigToEnv(path: string = CONFIG_PATH): Promise<void> {
   const cfg = await loadConfig(path);
-  if (cfg.openrouterApiKey && !process.env.OPENROUTER_API_KEY) process.env.OPENROUTER_API_KEY = cfg.openrouterApiKey;
+  learnSecrets(cfg.openrouterApiKey, cfg.jira?.apiToken, cfg.github?.token);
+  if (cfg.openrouterApiKey && !process.env.OPENROUTER_API_KEY) setOwnEnv("OPENROUTER_API_KEY", cfg.openrouterApiKey);
   if (cfg.ollama) {
     if (!process.env.OLLAMA_HOST) process.env.OLLAMA_HOST = cfg.ollama.host;
     if (!process.env.OLLAMA_MODEL) process.env.OLLAMA_MODEL = cfg.ollama.model;
   }
   if (cfg.jira) {
-    if (!process.env.JIRA_BASE_URL) process.env.JIRA_BASE_URL = cfg.jira.baseUrl;
-    if (!process.env.JIRA_EMAIL) process.env.JIRA_EMAIL = cfg.jira.email;
-    if (!process.env.JIRA_API_TOKEN) process.env.JIRA_API_TOKEN = cfg.jira.apiToken;
+    if (!process.env.JIRA_BASE_URL) setOwnEnv("JIRA_BASE_URL", cfg.jira.baseUrl);
+    if (!process.env.JIRA_EMAIL) setOwnEnv("JIRA_EMAIL", cfg.jira.email);
+    if (!process.env.JIRA_API_TOKEN) setOwnEnv("JIRA_API_TOKEN", cfg.jira.apiToken);
   }
 }

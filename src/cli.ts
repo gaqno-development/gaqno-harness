@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { maskSecrets } from "./secrets.js";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { loadAgent, loadAgents, loadSkill } from "./agents.js";
@@ -548,7 +549,7 @@ async function maestroAnswer(
         md = appendIdeia(md, ideia);
         notes.push(`- 💡 ideia registrada: ${ideia.titulo}`);
       }
-      await writeFile(path, md);
+      await writeFile(path, maskSecrets(md));
     } catch {
       // registrar ideia nunca quebra a conversa
     }
@@ -1213,7 +1214,7 @@ async function main() {
       const { readFile, writeFile } = await import("node:fs/promises");
       const path = join(HARNESS_DIR, "IDEIAS.md");
       const md = await readFile(path, "utf8").catch(() => "");
-      await writeFile(path, appendIdeia(md, { titulo, observacao: observacao ?? "" }));
+      await writeFile(path, maskSecrets(appendIdeia(md, { titulo, observacao: observacao ?? "" })));
       console.log(`💡 ideia registrada em ${path}: ${titulo}`);
       break;
     }

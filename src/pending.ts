@@ -1,3 +1,4 @@
+import { maskSecrets } from "./secrets.js";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -38,7 +39,7 @@ export function openPending(dir: string): PendingStore {
         else {
           mkdirSync(dir, { recursive: true });
           const file: PendingFile = { pid: process.pid, start: processStart(process.pid) ?? "", at: Date.now(), epics };
-          writeFileSync(`${path}.tmp`, JSON.stringify(file, null, 2));
+          writeFileSync(`${path}.tmp`, maskSecrets(JSON.stringify(file, null, 2)));
           renameSync(`${path}.tmp`, path);
         }
         last = text;

@@ -1,3 +1,4 @@
+import { maskSecrets } from "./secrets.js";
 import { appendFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { HarnessRun, TraceEvent } from "./contract.js";
@@ -22,13 +23,13 @@ export class TraceStore {
   async save(run: HarnessRun): Promise<void> {
     run.updatedAt = new Date().toISOString();
     await mkdir(this.runsDir, { recursive: true });
-    await writeFile(this.runPath(run.runId), JSON.stringify(run, null, 2));
+    await writeFile(this.runPath(run.runId), maskSecrets(JSON.stringify(run, null, 2)));
   }
 
   async emit(event: Omit<TraceEvent, "ts" | "runId"> & { runId: string }): Promise<void> {
     await mkdir(this.tracesDir, { recursive: true });
     const line: TraceEvent = { ts: new Date().toISOString(), ...event };
-    await appendFile(this.tracePath(event.runId), JSON.stringify(line) + "\n");
+    await appendFile(this.tracePath(event.runId), maskSecrets(JSON.stringify(line)) + "\n");
   }
 
   async load(runId: string): Promise<HarnessRun | null> {
