@@ -136,7 +136,7 @@ function treeBody(data: TuiData, state: TuiState, now: number, fullWidth: number
     // O verde de concluído é só do card: rodada que terminou não quer dizer trabalho pronto.
     const mark = working ? pulse : outcome === "cancelled" ? muted("⊘") : outcome === "ok" ? muted("•") : retry ? warn("↻") : danger("✗");
     const who = `${mark} ${bold(oneLine(r.agent))} ${muted(`via ${r.provider}`)}`;
-    const time = working ? `${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${heartbeatLabel(r, now)}` : muted(`${outcome === "cancelled" ? "cancelado após" : outcome === "ok" ? "rodada encerrada, durou" : r.exitCode === TIMED_OUT_EXIT ? "cortado pelo prazo após" : "falhou após"} ${elapsed(r, now)}`) + (retry ? ` ${muted("·")} ${warn(`↻ ${retry}`)}` : "");
+    const time = working ? `${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${heartbeatLabel(r, now)}` : muted(`${outcome === "cancelled" ? (r.interrupted ? "interrompido ao fechar, após" : "cancelado após") : outcome === "ok" ? "rodada encerrada, durou" : r.exitCode === TIMED_OUT_EXIT ? "cortado pelo prazo após" : "falhou após"} ${elapsed(r, now)}`) + (retry ? ` ${muted("·")} ${warn(`↻ ${retry}`)}` : "");
     const at = r.id === chosen?.id;
     const lines = [clip(`${at ? `${accent("❯")} ` : ""}${who} ${muted("·")} ${time} ${muted("·")} ${oneLine((!working && lastMessage(r.output, 400)) || r.task).replace(/\*\*|`/g, "")}`, room)];
     if (r.thinking && working) lines.push(`  ${muted(fit(`✻ ${oneLine(lastMessage(r.thinking, 400))}`, room - 2))}`);

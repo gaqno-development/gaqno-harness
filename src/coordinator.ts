@@ -53,6 +53,13 @@ export class Coordinators {
     return started;
   }
 
+  /** Assume um épico cujo time voltou depois de o harness reabrir: a próxima notícia cai na conversa que já existia. */
+  adopt(epic: string, root: string): void {
+    const desk = this.desk(epic);
+    desk.root ??= root;
+    desk.owes = true;
+  }
+
   /** Notícia do time. Entrega comum espera o resto do time acabar, para decidir uma vez só; problema acorda na hora. */
   news(epic: string, message: string, urgent: boolean): void {
     const desk = this.desk(epic);

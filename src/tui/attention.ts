@@ -70,7 +70,7 @@ export function cancelTargets(records: RunRecord[], epicKey: string | undefined,
 /** A pergunta ou o aviso aberto, pra última linha da tela. */
 export function promptLine(state: TuiState): string | undefined {
   const { confirm, notice } = state;
-  if (confirm?.kind === "quit") return warn(`Sair cancela ${confirm.count} agente(s) trabalhando. s ou Ctrl+C: sair mesmo assim · outra tecla: ficar`);
+  if (confirm?.kind === "quit") return warn(`Sair interrompe ${confirm.count} agente(s); quem trabalha num épico volta quando você abrir de novo. s ou Ctrl+C: sair mesmo assim · outra tecla: ficar`);
   if (confirm?.kind === "cancel") {
     const { targets, index } = confirm;
     const several = targets.length > 1 ? ` · x: próximo (${index + 1} de ${targets.length})` : "";

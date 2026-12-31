@@ -18,7 +18,7 @@ import type { Provider, RunRecord, PlanLimits } from "./types.js";
  * outro harness vivo, deixa um pedido (`<id>.cancel`) que o dono atende;
  * se o dono morreu, fecha o record e derruba o agente que sobrou.
  */
-const liveRuns = new Map<string, { kill: () => void; cancelled: boolean; closed: Promise<void> }>();
+const liveRuns = new Map<string, { kill: () => void; cancelled: boolean; closing?: boolean; closed: Promise<void> }>();
 let lastStart = 0;
 const CANCEL_POLL_MS = 500;
 const requestPath = (runsDir: string, id: string) => join(runsDir, `${id}.cancel`);
@@ -62,7 +62,8 @@ export async function runAndRecord(
   await mkdir(runsDir, { recursive: true });
   const recordPath = join(runsDir, `${record.id}.json`);
   let markClosed = () => {};
-  const live = { kill: () => {}, cancelled: false, closed: new Promise<void>((resolve) => (markClosed = resolve)) };
+  const live: { kill: () => void; cancelled: boolean; closing?: boolean; closed: Promise<void> } = { kill: () => {}, cancelled: false, closed: new Promise<void>((resolve) => (markClosed = resolve)) };
+  const stopNote = () => (live.closing ? "[interrompido: o harness fechou]" : "[cancelado pelo usuário]");
   // Antes do record ir ao disco: quem o lê e cancela tem de achar o dono vivo, não um órfão.
   liveRuns.set(record.id, live);
   try {
@@ -142,8 +143,9 @@ export async function runAndRecord(
       sessionId: result.sessionId ?? record.sessionId,
       cpuMs: result.cpuMs,
       peakMemMb: result.peakMemMb,
-      output: live.cancelled ? `${result.text}\n[cancelado pelo usuário]`.trim() : result.text,
+      output: live.cancelled ? `${result.text}\n${stopNote()}`.trim() : result.text,
       cancelled: live.cancelled || undefined,
+      interrupted: live.closing || undefined,
       status: live.cancelled ? ("cancelled" as const) : ("done" as const),
     });
     if (!streamed) {
@@ -168,8 +170,9 @@ export async function runAndRecord(
       durationMs: Date.now() - startedAt.getTime(),
       updatedAt: new Date().toISOString(),
       exitCode: 1,
-      output: `${record.output}\n${live.cancelled ? "[cancelado pelo usuário]" : `[erro] ${(err as Error).message}`}`.trim(),
+      output: `${record.output}\n${live.cancelled ? stopNote() : `[erro] ${(err as Error).message}`}`.trim(),
       cancelled: live.cancelled || undefined,
+      interrupted: live.closing || undefined,
       status: live.cancelled ? ("cancelled" as const) : ("done" as const),
     });
     await writeFile(recordPath, JSON.stringify(record, null, 2)).catch(() => {});
@@ -201,6 +204,7 @@ export function ownerState(record: RunRecord): "alive" | "dead" | "unknown" {
 export async function shutdownRuns(): Promise<number> {
   const lives = [...liveRuns.values()];
   for (const live of lives) {
+    live.closing = !live.cancelled; // quem a pessoa já tinha cancelado não volta
     live.cancelled = true;
     live.kill();
   }

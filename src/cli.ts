@@ -8,6 +8,7 @@ import { assemblePrompt, buildBrief } from "./brief.js";
 import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
 import { LOGO, TAGLINE } from "./ascii.js";
 import { PROVIDERS, getProvider } from "./providers.js";
+import { processStart } from "./children.js";
 import { capturedCount, stopCaptured } from "./executor.js";
 import type { LiveHub } from "./live.js";
 import { cancelRunById, liveRunCount, ownerState, runAndRecord, shutdownRuns, waitClosed } from "./run.js";
@@ -268,6 +269,8 @@ interface Team {
   /** Fala direta com o coordenador, a partir da conversa dele. */
   order(epic: string, message: string, root: string): Promise<void>;
   waiting(): ReturnType<Scheduler["waiting"]>;
+  /** Retoma quem o último fechamento interrompeu; devolve quem voltou. */
+  reopen(): Promise<string[]>;
   idle(): Promise<void>;
 }
 
@@ -278,20 +281,26 @@ async function createTeam(opts: { live?: LiveHub; report: (event: { record: RunR
   const { loadQuestions, parseQuestions, questionsContext, stripQuestions, updateQuestions } = await import("./questions.js");
   const { continueRun } = await import("./tui/session-data.js");
   const { DEFAULT_RETRIES, withRetries } = await import("./retry.js");
+  const { coordinatorRoot, interruptedRuns, LOST_QUEUE, reopenMessage } = await import("./reopen.js");
+  const { blockedReason } = await import("./tui/session-model.js");
   const positive = (name: string, fallback: number) => (Number(process.env[name]) >= 1 ? Math.floor(Number(process.env[name])) : fallback);
   const clean = (text: string) => stripQuestions(stripActions(text));
+
+  const saveRun = (record: RunRecord) => writeFile(join(RUNS_DIR, `${record.id}.json`), JSON.stringify(record, null, 2)).catch(() => {});
+  const resumeRun = (root: string, message: string, onStart = () => {}) =>
+    new Promise<RunRecord>((resolve, reject) => {
+      continueRun(RUNS_DIR, root, message, { getProvider, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, onDone: resolve, onFail: reject }).then(onStart, reject);
+    });
 
   const scheduler = new Scheduler({
     max: positive("HARNESS_MAX_AGENTS", DEFAULT_MAX_AGENTS),
     cwd: process.cwd(),
-    run: async ({ action, dir }, context, onStart) => {
-      const first = await execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, card: action.card, cwd: dir, context, quiet: true, live: opts.live, onStart });
+    run: async ({ action, dir, resume }, context, onStart) => {
+      const first = resume ? await resumeRun(resume, action.task, onStart) : await execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, card: action.card, cwd: dir, context, quiet: true, live: opts.live, onStart });
       return first && withRetries(first, {
         max: process.env.HARNESS_RETRIES === "0" ? 0 : positive("HARNESS_RETRIES", DEFAULT_RETRIES),
-        resume: (_, message) => new Promise((resolve, reject) => {
-          continueRun(RUNS_DIR, first.id, message, { getProvider, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, onDone: resolve, onFail: reject }).catch(reject);
-        }),
-        mark: (last, retry) => writeFile(join(RUNS_DIR, `${last.id}.json`), JSON.stringify({ ...last, retry }, null, 2)).catch(() => {}),
+        resume: (_, message) => resumeRun(resume ?? first.id, message),
+        mark: (last, retry) => saveRun({ ...last, retry }),
         taken: async (last) => (await readAllRuns()).some((r) => r.continues === last.id),
       });
     },
@@ -300,6 +309,7 @@ async function createTeam(opts: { live?: LiveHub; report: (event: { record: RunR
       const { agent, epic, card, task } = job.action;
       const extra = [
         `Parte do plano: ${job.id}${job.dir ? `, em ${job.dir}` : ""}.`,
+        ...(job.resume ? [`Ele foi retomado depois de o harness reabrir. ${LOST_QUEUE}`] : []),
         ...(dropped.length ? [`Por causa disso não começaram: ${dropped.map((d) => `${d.action.agent} (${d.id})`).join(", ")}.`] : []),
       ].join(" ");
       const shown: RunRecord = record ?? { id: job.id, agent, epic, card, task, provider: "", mode: "dispatch", startedAt: new Date().toISOString(), durationMs: 0, exitCode: 1, output: `não começou: ${error}` };
@@ -369,6 +379,40 @@ async function createTeam(opts: { live?: LiveHub; report: (event: { record: RunR
       return [...(await Promise.all(orders)), ...(direct.length ? await launch(direct) : [])];
     },
     order: (epic, message, root) => coordinators.order(epic, message, root),
+    async reopen() {
+      const agents = await loadAgents(join(HARNESS_DIR, "agents"));
+      const records = await readAllRuns();
+      const found = interruptedRuns(records, Date.now()).filter(({ last }) => agents.some((a) => a.name === last.agent));
+      const me = { pid: process.pid, start: processStart(process.pid) ?? "" };
+      for (const item of found) {
+        // Dono morto à força: o agente pode ter sobrado, e dois não podem mexer na mesma pasta.
+        if (item.last.status === "running") await cancelRunById(RUNS_DIR, item.last.id);
+        const { orphan: _, ...saved } = item.last;
+        item.last = { ...saved, status: saved.status === "running" ? "cancelled" : saved.status, retry: undefined, interrupted: true, resumer: me };
+        await saveRun(item.last);
+      }
+      const label = ({ last }: (typeof found)[number]) => `${last.agent} no ${last.card ?? last.epic}`;
+      const workers = found.filter(({ last }) => last.agent !== COORDINATOR);
+      for (const { last } of workers) {
+        const root = coordinatorRoot(records, last.epic!);
+        if (root) coordinators.adopt(last.epic!, root);
+      }
+      const births = scheduler.add(workers.map(({ root, last }) => {
+        const talks = !blockedReason(last); // sem a conversa guardada, a tarefa recomeça
+        return {
+          action: { agent: last.agent, epic: last.epic, card: last.card, task: talks ? reopenMessage() : last.task },
+          writes: !agents.find((a) => a.name === last.agent)?.readOnly,
+          dir: last.cwd === process.cwd() ? undefined : last.cwd,
+          resume: talks ? root : undefined,
+        };
+      }));
+      for (const birth of births) birth.catch(() => {}); // o motivo chega pelo onSettled
+      for (const { root, last } of found.filter((f) => f.last.agent === COORDINATOR)) {
+        const team = workers.filter((w) => w.last.epic === last.epic).map(label);
+        void coordinators.order(last.epic!, `${reopenMessage(team)}\n${LOST_QUEUE}`, blockedReason(last) ? undefined : root).catch(() => {});
+      }
+      return found.map(label);
+    },
     waiting: () => scheduler.waiting(),
     async idle() {
       do {
@@ -644,6 +688,11 @@ async function openDashboard(): Promise<void> {
     const team = (liveTeam = await createTeam({ live, report: ({ record, extra }) => agentDone(record, extra) }));
     const logs = await openLogs();
     await runTui(loadBoardData, {
+      onOpen: async () => {
+        if (process.env.HARNESS_RESUME === "0") return undefined;
+        const back = await team.reopen();
+        return back.length ? `↻ ${back.length} interrompido(s) no último fechamento voltaram: ${back.join(", ")}` : undefined;
+      },
       logsConfig: logs.reader.config,
       loadLogs: async (filter) => {
         const [page, ...values] = await Promise.all([logs.reader.read(filter), ...logs.reader.config.filtros.map((l) => logs.reader.options(l, filter).catch(() => undefined))]);
@@ -718,7 +767,7 @@ async function openDashboard(): Promise<void> {
     });
     logs.close();
     const stopped = await shutdown();
-    if (stopped) console.log(`[harness] ${stopped} agente(s) cancelado(s) na saída.`);
+    if (stopped) console.log(`[harness] ${stopped} agente(s) interrompido(s) na saída. Quem trabalhava num épico volta quando você abrir de novo.`);
   } else {
     const data = await loadBoardData();
     console.log(renderBoard(data.records, data.commits, data.epics));

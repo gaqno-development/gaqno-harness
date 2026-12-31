@@ -72,6 +72,10 @@ Sem configuração, o board mostra os épicos em andamento atribuídos a você. 
 
 Cada rodada de um agente tem 30 minutos. Quem é cortado pelo prazo, ou cai com erro, é retomado sozinho **na mesma conversa**, 1 minuto depois, até 5 vezes (`HARNESS_RETRIES`; `0` desliga). A tela mostra `↻ retoma em 42s (2/5)`. Só depois disso a falha chega ao coordenador e à aba Atenção. Não há nova tentativa para quem foi cancelado, para quem ficou sem cota, nem quando você mesmo continua a conversa.
 
+## Fechar e abrir de novo
+
+Sair interrompe os agentes, mas quem trabalhava num épico **volta sozinho** quando o harness abre: cada um retoma a própria conversa, com o coordenador do épico no comando. Vale também se a janela foi fechada à força. Não volta quem você cancelou, quem já foi substituído por outro run no mesmo card, nem trabalho de mais de 24 horas. `HARNESS_RESUME=0` desliga.
+
 ## Tirar um épico da lista
 
 Na aba Épicos, **`h`** tira o épico escolhido da lista e **`H`** mostra os ocultos, onde `h` devolve. Só a tela muda: nada é apagado no tracker, os agentes em andamento seguem, e o Maestro deixa de cobrar o épico por conta própria. A lista fica em `.harness/ocultos.json`.
