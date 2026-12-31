@@ -15,6 +15,9 @@ import type { Provider, RunRecord } from "./types.js";
  */
 const liveRuns = new Map<string, { kill: () => void; cancelled: boolean }>();
 
+/** O fim do texto: num run ao vivo o que interessa é o mais novo. 500 linhas (V12), com teto de tamanho porque a TUI relê os records a cada segundo. */
+const tail = (text: string): string => text.split("\n").slice(-500).join("\n").slice(-60_000);
+
 export async function runAndRecord(
   runsDir: string,
   input: { agent: string; provider: Provider; model?: string; mode: RunRecord["mode"]; epic?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[] },
@@ -47,8 +50,8 @@ export async function runAndRecord(
     const now = Date.now();
     if (now - lastWrite < 1_500 && lastWrite !== 0) return;
     lastWrite = now;
-    if (partial.thinking) record.thinking = partial.thinking.slice(0, 6_000);
-    if (partial.text) record.output = partial.text.slice(0, 6_000);
+    if (partial.thinking) record.thinking = tail(partial.thinking);
+    if (partial.text) record.output = tail(partial.text);
     if (partial.activity) record.activity = partial.activity;
     record.updatedAt = new Date().toISOString();
     await writeFile(recordPath, JSON.stringify(record, null, 2)).catch(() => {});
@@ -70,7 +73,7 @@ export async function runAndRecord(
       exitCode: result.exitCode,
       costUsd: result.costUsd,
       tokensUsed: result.tokensUsed,
-      thinking: result.thinking?.slice(0, 6_000),
+      thinking: result.thinking && tail(result.thinking),
       activity: result.activity,
       cpuMs: result.cpuMs,
       peakMemMb: result.peakMemMb,

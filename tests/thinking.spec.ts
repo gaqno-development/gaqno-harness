@@ -106,4 +106,25 @@ describe("runAndRecord com thinking ao vivo", () => {
     expect(midRunThinking).toBe("pensando parcial…");
     expect(record.thinking).toBe("raciocínio completo");
   });
+
+  it("thinking longo guarda as 500 linhas mais novas, no parcial e no final", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "harness-runs-"));
+    const long = Array.from({ length: 700 }, (_, i) => `passo número ${i + 1}`).join("\n");
+    let partial = "";
+    const provider: Provider = {
+      id: "stub",
+      available: async () => ({ ok: true, detail: "" }),
+      run: async (input) => {
+        await input.onProgress?.({ thinking: long });
+        const [file] = await readdir(dir);
+        partial = (JSON.parse(await readFile(join(dir, file), "utf8")) as { thinking: string }).thinking;
+        return { text: "ok", exitCode: 0, durationMs: 1, thinking: long };
+      },
+    };
+    const record = await runAndRecord(dir, { agent: "dev", provider, mode: "run", task: "t", prompt: "p", cwd: dir });
+    for (const text of [partial, record.thinking ?? ""]) {
+      expect(text.split("\n")).toHaveLength(500);
+      expect(text.endsWith("passo número 700")).toBe(true);
+    }
+  });
 });
