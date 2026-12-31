@@ -506,8 +506,8 @@ async function main() {
       break;
     }
     case "preset": {
-      const { listPresets, loadPreset, installPreset } = await import("./preset.js");
-      const presetsDir = join(HARNESS_DIR, "presets");
+      const { listPresets, loadPreset, installPreset, bundledPresetsDir } = await import("./preset.js");
+      const presetsDir = bundledPresetsDir();
       const sub = positional[0] ?? "list";
       if (sub === "list") {
         for (const name of await listPresets(presetsDir)) {
@@ -517,6 +517,8 @@ async function main() {
       } else if (sub === "install") {
         const name = positional[1];
         if (!name) throw new Error("Uso: gaqno-harness preset install <nome>");
+        const available = await listPresets(presetsDir);
+        if (!available.includes(name)) throw new Error(`Preset "${name}" não encontrado (disponíveis: ${available.join(", ") || "nenhum"})`);
         const result = await installPreset(join(presetsDir, name), HARNESS_DIR);
         console.log(`✓ preset ${name}: ${result.installed.length} arquivo(s) instalado(s) em ${HARNESS_DIR}`);
         if (result.skipped.length) console.log(`  ${result.skipped.length} já existia(m) e foram preservados: ${result.skipped.slice(0, 5).join(", ")}${result.skipped.length > 5 ? "…" : ""}`);

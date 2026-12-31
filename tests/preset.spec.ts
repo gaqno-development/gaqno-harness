@@ -30,6 +30,18 @@ describe("preset: formato e instalação", () => {
   });
 });
 
+describe("preset: os exemplos moram no PACOTE, não no diretório ativo do usuário", () => {
+  it("bundledPresetsDir aponta pros presets empacotados (onde o exemplos existe)", async () => {
+    const { bundledPresetsDir, listPresets } = await import("../src/preset.js");
+    expect(await listPresets(bundledPresetsDir())).toContain("exemplos");
+  });
+
+  it("instalar de uma origem inexistente ERRA — nunca finge que preservou", async () => {
+    const target = await mkdtemp(join(tmpdir(), "harness-preset-"));
+    await expect(installPreset(join(target, "nao-existe"), target)).rejects.toThrow();
+  });
+});
+
 describe("teams: estrutura e épico → time", () => {
   it("o teams.json dos exemplos é íntegro: leads e membros existem como agentes", async () => {
     const base = join(process.cwd(), "harness", "presets", "exemplos");
