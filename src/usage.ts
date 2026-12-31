@@ -88,6 +88,10 @@ function budgetOf(entry: ProviderUsage | undefined, budget: Budgets[string] | un
   return undefined;
 }
 
+/** O uso do plano numa frase: "semana 91% (zera 05/01)". */
+export const limitsText = (plan: PlanLimits | undefined, now: number): string =>
+  (plan?.windows ?? []).map((w) => `${w.id === "five_hour" ? "5 h" : "semana"} ${pct(w.used)} (zera ${resetText(w.resetsAt, now)})`).join(" · ");
+
 /** O provider mais apertado primeiro; sem limite conhecido, o mais caro. */
 function ranked(usage: Map<string, ProviderUsage>, budgets: Budgets | undefined, limits: Map<string, PlanLimits>) {
   return [...new Set([...usage.keys(), ...limits.keys()])]
