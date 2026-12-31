@@ -30,6 +30,14 @@ export function elapsed(r: RunRecord, now: number): string {
   return fmtDuration(r.status === "running" ? now - Date.parse(r.startedAt) : r.durationMs);
 }
 
+/** "há 12min", "há 3h": quanto tempo passou, sem a precisão que ninguém lê. */
+export function fmtAge(ms: number): string {
+  const min = Math.max(0, Math.floor(ms / 60_000));
+  if (min < 1) return "agora";
+  if (min < 60) return `há ${min}min`;
+  return min < 48 * 60 ? `há ${Math.floor(min / 60)}h` : `há ${Math.floor(min / 1440)}d`;
+}
+
 const QUIET_MS = 2 * 60_000;
 
 /**

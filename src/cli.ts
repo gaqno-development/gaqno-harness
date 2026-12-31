@@ -3,6 +3,8 @@ import { maskSecrets } from "./secrets.js";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { loadAgent, loadAgents, loadSkill } from "./agents.js";
+import { RunFiles } from "./run-files.js";
+import { SlowValue } from "./slow-value.js";
 import { renderBoard, recentCommits } from "./board.js";
 import { applyConfigToEnv } from "./config.js";
 import { assemblePrompt, buildBrief } from "./brief.js";
@@ -160,17 +162,8 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
   return record;
 }
 
-async function readAllRuns(): Promise<RunRecord[]> {
-  try {
-    const files = (await readdir(RUNS_DIR)).filter((f) => f.endsWith(".json")).sort();
-    const records: RunRecord[] = [];
-    for (const f of files) records.push(JSON.parse(await readFile(join(RUNS_DIR, f), "utf8")) as RunRecord);
-    for (const r of records) if (r.status === "running" && ownerState(r) === "dead") r.orphan = true;
-    return records;
-  } catch {
-    return [];
-  }
-}
+const runFiles = new RunFiles(RUNS_DIR);
+const readAllRuns = async (): Promise<RunRecord[]> => runFiles.read();
 
 let codexReadAt = 0;
 
@@ -183,8 +176,29 @@ async function refreshCodexLimits(): Promise<void> {
   rememberLimits("codex", await readCodexLimits().catch(() => undefined));
 }
 
-let epicsCache: ({ at: number } & Awaited<ReturnType<typeof readTracker>>) | undefined;
-let epicsReading: Promise<void> | undefined;
+const EPICS_PATH = join(RUNS_DIR, "..", "epicos.json");
+const boardsText = () => readFile(join(HARNESS_DIR, "boards.json"), "utf8").catch(() => "");
+
+/** Os épicos do Jira. A leitura leva segundos, então a última boa fica em disco e a tela abre com ela. */
+const epicsRead = new SlowValue(async () => {
+  const read = await readTracker(new JiraRestTracker(jiraConfigFromEnv()));
+  if (!read.boards?.some((b) => b.error)) {
+    await mkdir(dirname(EPICS_PATH), { recursive: true });
+    await writeRecord(EPICS_PATH, { at: Date.now(), of: await boardsText(), ...read });
+  }
+  return read;
+}, 15_000);
+let epicsSeeded: Promise<void> | undefined;
+
+/** A última leitura boa de outra abertura, se os quadros ainda são os mesmos. */
+async function seedEpics(): Promise<void> {
+  const saved = await readFile(EPICS_PATH, "utf8").then((t) => JSON.parse(t) as { at: number; of: string; epics: import("./epics.js").EpicProgress[] }).catch(() => undefined);
+  if (epicsRead.value || !Array.isArray(saved?.epics) || saved.of !== (await boardsText())) return;
+  Object.assign(epicsRead, { value: saved, at: saved.at });
+}
+
+const commitsRead = new SlowValue(() => recentCommits(process.cwd()), 10_000);
+const mcpUsersRead = new SlowValue(async () => (await loadAgents(join(HARNESS_DIR, "agents"))).flatMap((a) => (a.mcp ? [{ agent: a.name, allow: a.mcp }] : [])), 10_000);
 
 /** Quanto o retrato do Maestro espera pelo Jira antes de sair com a última leitura boa. */
 const JIRA_WAIT_MS = 15_000;
@@ -209,30 +223,31 @@ async function readTracker(tracker: JiraRestTracker): Promise<{ epics: import(".
   const boards = parseBoards(await readFile(join(HARNESS_DIR, "boards.json"), "utf8").catch(() => ""));
   return boards.length ? fetchBoards(tracker, boards) : { epics: await fetchEpicsProgress(tracker) };
 }
-const childrenCache = new Map<string, { at: number; children: import("./tracker.js").TrackerIssue[] }>();
+const childrenReads = new Map<string, SlowValue<import("./tracker.js").TrackerIssue[]>>();
 
-/** Dados do dashboard (board/TUI): runs locais + commits + épicos do tracker + detalhe do épico aberto. */
-async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number }): Promise<import("./tui.js").TuiData> {
+/**
+ * Dados do dashboard (board/TUI): runs locais + commits + épicos do tracker +
+ * detalhe do épico aberto. Com `background`, nada de rede segura a resposta:
+ * vem o último valor lido, e o novo aparece na próxima chamada.
+ */
+async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; background?: boolean }): Promise<import("./tui.js").TuiData> {
   let epics: import("./epics.js").EpicProgress[] | undefined;
   let boards: import("./boards.js").BoardStatus[] | undefined;
   const unread: string[] = [];
-  const tracker = new JiraRestTracker(jiraConfigFromEnv());
-  if (tracker.configured().ok) {
-    try {
-      // A TUI recarrega a cada segundo; o tracker, não.
-      const { within } = await import("./card-facts.js"); // antes de começar a leitura: ela não pode falhar sem ninguém esperando
-      if (!epicsCache || Date.now() - epicsCache.at > 15_000) {
-        epicsReading ??= readTracker(tracker).then((read) => void (epicsCache = { at: Date.now(), ...read })).finally(() => (epicsReading = undefined));
-        await (view?.jiraWaitMs ? within(epicsReading, view.jiraWaitMs, "o Jira") : epicsReading);
-      }
-      ({ epics, boards } = epicsCache!);
-    } catch (err) {
-      epics = undefined; // tracker fora do ar não derruba o quadro local
-      const old = view?.jiraWaitMs ? epicsCache : undefined;
-      if (old) ({ epics, boards } = old);
-      unread.push(`${(err as Error).message}${old ? `; os épicos acima são da leitura das ${new Date(old.at).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : ""}`);
-      if ((err as Error).message.startsWith("boards.json")) boards = [{ projeto: "", nome: "boards.json", error: (err as Error).message }];
+  const connected = new JiraRestTracker(jiraConfigFromEnv()).configured().ok;
+  if (connected) {
+    if (view?.background) {
+      await (epicsSeeded ??= seedEpics());
+      epicsRead.peek();
+    } else if (!epicsRead.value || Date.now() - epicsRead.at > 15_000) {
+      const { within } = await import("./card-facts.js");
+      const reading = epicsRead.refresh();
+      const late = await (view?.jiraWaitMs ? within(reading, view.jiraWaitMs, "o Jira") : reading).then(() => epicsRead.error, (err: Error) => err.message);
+      if (late) unread.push(`${late}${epicsRead.value ? `; os épicos acima são da leitura das ${new Date(epicsRead.at).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : ""}`);
     }
+    ({ epics, boards } = { boards: undefined, ...epicsRead.value });
+    // boards.json com erro precisa aparecer: a pessoa acabou de editá-lo.
+    if (epicsRead.error?.startsWith("boards.json")) boards = [{ projeto: "", nome: "boards.json", error: epicsRead.error }];
   }
   for (const b of boards ?? []) if (b.error && b.projeto) unread.push(`quadro ${b.nome}: ${b.error}`);
   const { TraceStore } = await import("./trace.js");
@@ -241,28 +256,30 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number })
   const { boardV2Runs } = await import("./tui/attention.js");
   const v2runs = boardV2Runs(allV2runs, Date.now());
   const { loadConfig } = await import("./config.js");
-  const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()).catch(() => [] as string[]), epics, boards, unread, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
+  const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: (view?.background ? commitsRead.peek() : await recentCommits(process.cwd()).catch(() => undefined)) ?? [], epics, boards, unread, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
   await refreshCodexLimits();
   data.waiting = liveTeam?.waiting();
   data.hidden = await loadHidden(HIDDEN_PATH);
   data.priorities = await loadPriorities(PRIORITY_PATH);
-  data.mcpUsers = (await loadAgents(join(HARNESS_DIR, "agents")).catch(() => [])).flatMap((a) => (a.mcp ? [{ agent: a.name, allow: a.mcp }] : []));
+  if (connected) data.tracker = { at: epicsRead.at, loading: epicsRead.loading, error: epicsRead.error };
+  if (!mcpUsersRead.value) await mcpUsersRead.refresh();
+  data.mcpUsers = mcpUsersRead.peek() ?? [];
   data.questions = await (await import("./questions.js")).loadQuestions(QUESTIONS_PATH);
   data.ideias = (await import("./ideias.js")).parseIdeias(await readFile(join(HARNESS_DIR, "IDEIAS.md"), "utf8").catch(() => ""));
   if (view?.detailKey) {
-    let children: import("./tracker.js").TrackerIssue[] = [];
-    const cached = childrenCache.get(view.detailKey);
-    if (cached && Date.now() - cached.at < 15_000) {
-      children = cached.children;
-    } else if (tracker.configured().ok) {
-      children = await tracker.listEpicChildren(view.detailKey).catch(() => []);
-      childrenCache.set(view.detailKey, { at: Date.now(), children });
+    const { detailKey } = view;
+    const read = childrenReads.get(detailKey) ?? new SlowValue(() => new JiraRestTracker(jiraConfigFromEnv()).listEpicChildren(detailKey), 15_000);
+    childrenReads.set(detailKey, read);
+    if (connected) {
+      if (view.background) read.peek();
+      else if (Date.now() - read.at > 15_000) await read.refresh();
     }
+    const children = read.value ?? [];
     const { epicEvents } = await import("./tui/detail-data.js");
     const keys = new Set([view.detailKey, ...children.map((c) => c.key)]);
     const epicV2 = allV2runs.filter((r) => keys.has(r.itemKey));
     const diff = epicV2.some((r) => r.state === "waiting_approval") ? await workDiff() : undefined;
-    data.detail = { children, v2runs: epicV2, diff, events: await epicEvents(v2store, epicV2) };
+    data.detail = { loading: read.loading && !read.value, children, v2runs: epicV2, diff, events: await epicEvents(v2store, epicV2) };
   }
   return data;
 }
@@ -911,7 +928,8 @@ async function main() {
   // depois cai no dashboard TUI. Pendência opcional (outra IA) não
   // segura a entrada: vira uma linha de aviso.
   if (!cmd) {
-    const { connectionStatus, essentialsOk, runConnectWizard } = await import("./connect.js");
+    const { connectionStatus, essentialsOk, readyLocally, runConnectWizard } = await import("./connect.js");
+    if (process.stdin.isTTY && (await readyLocally())) return openDashboard();
     const { withSplash } = await import("./ascii.js");
     const { loadConfig } = await import("./config.js");
     const items = await withSplash("verificando conexões…", async () => connectionStatus(await loadConfig()));

@@ -1,3 +1,4 @@
+import { runTitle } from "./task-title.js";
 import { accent, bold, dim, faint, muted } from "../theme.js";
 import { inputLines } from "./input.js";
 import { markdownLines } from "./markdown.js";
@@ -44,7 +45,7 @@ export function workingLine(data: TuiData, now: number): string | undefined {
   if (!running.length) return undefined;
   const [r] = running;
   const count = running.length > 1 ? `${running.length} agentes trabalhando · ` : "";
-  return `${count}${oneLine(r.agent)}${r.card ?? r.epic ? ` no ${r.card ?? r.epic}` : ""} há ${fmtDuration(now - Date.parse(r.startedAt))} · ${oneLine(r.activity ?? r.task)}`;
+  return `${count}${oneLine(r.agent)}${r.card ?? r.epic ? ` no ${r.card ?? r.epic}` : ""} há ${fmtDuration(now - Date.parse(r.startedAt))} · ${r.activity ? oneLine(r.activity) : runTitle(r, data.records)}`;
 }
 
 /**

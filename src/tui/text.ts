@@ -43,6 +43,8 @@ export function wrapCells(line: string, width: number): string[] {
 }
 /** Corta na largura com reticências (texto sem estilo). */
 export const fit = (line: string, width: number): string => {
+  // Só o começo interessa: a tarefa de um agente tem milhares de letras e a linha, cem.
+  if (line.length > width * 4 + 64) line = line.slice(0, width * 4 + 64);
   const [first, ...rest] = wrapCells(line, Math.max(1, width));
   if (!rest.length) return first;
   return `${wrapCells(line, Math.max(1, width - 1))[0]}…`;

@@ -1,4 +1,4 @@
-import { accent, bold, dim } from "./theme.js";
+import { accent, bold, dim, gradientText } from "./theme.js";
 import { SPINNER } from "./tui.js";
 
 /**
@@ -21,26 +21,24 @@ export const TAGLINE = "H A R N E S S · o fluxo do office em CLI";
 
 export function splashFrame(frame: number, label: string): string {
   const spin = SPINNER[frame % SPINNER.length];
-  const logo = LOGO.split("\n").map((line) => accent(line)).join("\n");
+  const logo = LOGO.split("\n").map((line) => gradientText(line, frame)).join("\n");
   return `\n${logo}\n\n  ${bold(TAGLINE)}\n\n  ${accent(spin)} ${dim(label)}`;
 }
 
 /**
  * Frames do loading DENTRO da tela atual (quem chama controla a tela
  * alternativa): redesenha no lugar com cursor-home + apaga-abaixo,
- * nunca empilha quadro novo no scrollback.
+ * nunca empilha quadro novo no scrollback. Trabalho que termina antes de
+ * `after` não mostra nada: logo que só pisca atrapalha.
  */
-export async function splashFrames<T>(label: string, work: () => Promise<T>): Promise<T> {
+export async function splashFrames<T>(label: string, work: () => Promise<T>, after = 0): Promise<T> {
   let frame = 0;
-  const draw = () => process.stdout.write("\x1b[H" + splashFrame(frame++, label) + "\x1b[J");
+  const started = Date.now();
+  const draw = () => Date.now() - started >= after && process.stdout.write("\x1b[H" + splashFrame(frame++, label) + "\x1b[J");
   draw();
   const timer = setInterval(draw, 90);
-  const started = Date.now();
   try {
-    const result = await work();
-    const remaining = 900 - (Date.now() - started);
-    if (remaining > 0) await new Promise((r) => setTimeout(r, remaining));
-    return result;
+    return await work();
   } finally {
     clearInterval(timer);
   }

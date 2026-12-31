@@ -49,6 +49,9 @@ function runStatus(r: RunRecord): ItemStatus {
   return r.exitCode === 0 ? "done" : "failed";
 }
 
+/** Data ISO já ordena como texto; o localeCompare custa muito mais e roda duas vezes por segundo. */
+const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 /** Agrupa os runs em conversas, cada uma na ordem em que aconteceu. */
 export function buildChains(records: RunRecord[]): Chain[] {
   const byId = new Map(records.map((r) => [r.id, r]));
@@ -62,7 +65,7 @@ export function buildChains(records: RunRecord[]): Chain[] {
     return current.id;
   };
   const chains = new Map<string, Chain>();
-  for (const r of [...records].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) {
+  for (const r of [...records].sort((a, b) => byText(a.startedAt, b.startedAt))) {
     const id = rootOf(r);
     const chain = chains.get(id) ?? { id, runs: [] };
     chain.runs.push(r);
@@ -74,7 +77,7 @@ export function buildChains(records: RunRecord[]): Chain[] {
 /** As conversas que cabem na lista: quem roda, os recentes e a que está aberta. */
 export function visibleChains(records: RunRecord[], open: string): Chain[] {
   const last = (c: Chain) => c.runs[c.runs.length - 1];
-  const sorted = buildChains(records).sort((a, b) => last(b).startedAt.localeCompare(last(a).startedAt));
+  const sorted = buildChains(records).sort((a, b) => byText(last(b).startedAt, last(a).startedAt));
   const running = sorted.filter((c) => isRunning(last(c)));
   const finished = sorted.filter((c) => !isRunning(last(c)));
   return [...running, ...finished.filter((c, i) => i < RECENT || c.id === open.split(SEP)[0])];

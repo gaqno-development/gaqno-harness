@@ -2,7 +2,7 @@ import type { HarnessRun } from "../contract.js";
 import { COORDINATOR } from "../coordinator.js";
 import { fmtDayFull } from "../epics.js";
 import { machineText } from "../sysinfo.js";
-import { accent, bold, danger, faint, muted, ok, padEndVisible, progressBarColored, warn } from "../theme.js";
+import { accent, accentSoft, bold, danger, faint, muted, ok, padEndVisible, progressBarColored, warn } from "../theme.js";
 import type { TrackerIssue } from "../tracker.js";
 import { epicTree, lastMessage, type ChildNode } from "../tree.js";
 import { runOutcome, TIMED_OUT_EXIT, type RunRecord } from "../types.js";
@@ -77,7 +77,7 @@ function detailHeader(data: TuiData, state: TuiState, full: boolean, width: numb
 
 /** As filhas pela ordem em que interessam: o que anda, o que espera, o que acabou. */
 const GROUPS: { category: TrackerIssue["category"]; title: string; mark: string }[] = [
-  { category: "indeterminate", title: "EM ANDAMENTO", mark: accent("◐") },
+  { category: "indeterminate", title: "EM ANDAMENTO", mark: accentSoft("◐") },
   { category: "new", title: "A FAZER", mark: muted("○") },
   { category: "done", title: "CONCLUÍDAS", mark: ok("✓") },
 ];
@@ -214,6 +214,7 @@ function treeBody(data: TuiData, state: TuiState, now: number, fullWidth: number
     }
     lines.push(``);
   }
+  if (data.detail?.loading) lines.push(`${accent(SPINNER[state.frame % SPINNER.length])} ${muted("lendo os cards no Jira…")}`, ``);
   lines.push(bold("AGENTES NO ÉPICO"));
   if (!direct.length && !tree.unassignedV2.length) lines.push(muted("  nenhum agente direto no épico"));
   for (const r of direct) place(r, runLines(r, width - 2).map((l) => `  ${l}`));

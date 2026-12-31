@@ -9,8 +9,10 @@ import { inputLines } from "./input.js";
 import { markdownLines } from "./markdown.js";
 import { inputEditor, type TuiData, type TuiState } from "./state.js";
 import { queueLine } from "./dock.js";
+import { homeLines } from "./home.js";
 import { header, roomyHeader } from "./header.js";
 import { tabBar } from "./tabs.js";
+import { taskTitle } from "./task-title.js";
 import { clip, fit, oneLine, sanitizeTerminal, wrapCells } from "./text.js";
 
 export { sanitizeTerminal, wrapCells } from "./text.js";
@@ -144,14 +146,17 @@ function itemLine(item: SessionItem, state: TuiState, now: number, width: number
   const mark = { idle: muted("○"), running: accent(pulse), done: ok("✓"), failed: danger("✗"), cancelled: muted("⊘") }[item.status];
   const at = focus === "list" && cursor === item.id;
   const stale = item.last && heartbeat(item.last, now).stale ? ` · sem sinal há ${fmtDuration(heartbeat(item.last, now).ageMs)}` : "";
-  const right = `${metrics(item.ms, item.tokens)}${stale}`;
+  const right = `${metrics(item.ms || undefined, item.tokens)}${stale}`.replace(/^ · /, "");
   const indent = "  ".repeat(Math.min(item.depth, 4));
   const nameWidth = Math.max(6, Math.min(22, Math.floor(width / 4)));
   const name = fit(oneLine(item.name), nameWidth);
   const hidden = item.hiddenSubagents ? ` (+${item.hiddenSubagents} subagente${item.hiddenSubagents > 1 ? "s" : ""})` : "";
   const left = `${at ? "❯" : " "} ${indent}${mark} ${item.id === open ? bold(name) : name}`;
   const room = width - visibleWidth(left) - visibleWidth(right) - 4;
-  const task = room > 4 ? `  ${muted(fit(oneLine(item.task) + hidden, room))}` : "";
+  const where = item.kind === "run" ? item.last?.card ?? item.last?.epic : undefined;
+  // O despacho começa com "OBJETIVO:"; numa linha só, o rótulo rouba o lugar do assunto.
+  const about = `${where ? `${where} · ` : ""}${taskTitle(item.task)}${hidden}`;
+  const task = room > 4 ? `  ${muted(fit(about, room))}` : "";
   const body = `${left}${task}`;
   const line = visibleWidth(body) + visibleWidth(right) + 2 <= width ? `${padEndVisible(body, width - visibleWidth(right) - 1)}${stale ? warn(right) : muted(right)}` : body;
   return at ? selectedStyle(line) : line;
@@ -167,7 +172,7 @@ export function renderSession(data: TuiData, state: TuiState, now: number, fullW
   const maxTop = Math.max(0, lines.length - viewport);
   const from = top === undefined ? maxTop : Math.min(top, maxTop);
   const visible = lines.slice(from, from + viewport);
-  if (!lines.length) visible.push(muted(fit(open.kind === "main" ? "Converse com o Maestro: ele enxerga os épicos e despacha os agentes." : "aguardando o primeiro sinal do agente…", width)));
+  if (!lines.length) visible.push(...(open.kind === "main" ? homeLines(data, now, width, viewport) : [muted(fit("aguardando o primeiro sinal do agente…", width))]));
   while (visible.length < viewport) visible.push("");
 
   const below = lines.length - from - viewport;
@@ -187,7 +192,7 @@ export function renderSession(data: TuiData, state: TuiState, now: number, fullW
   const hint = focus === "list" ? `↑/↓ escolhe · Enter abre · x cancela · Esc main${more}` : `↓ agentes${more} · PgUp/PgDn rola · Esc main · Tab troca de aba · Ctrl+C sai`;
   const rule = faint("─".repeat(width));
   const attention = attentionItems(data, now).length;
-  const who = open.kind === "main" ? "" : muted(` · ${oneLine(open.name)} · ${oneLine(open.task)}`);
+  const who = open.kind === "main" ? "" : muted(` · ${oneLine(open.name)} · ${taskTitle(open.task)}`);
   return [
 ...(roomyHeader(width, height) ? header("session", data, width, height, attention, who) : [`${tabBar("session", width, attention)}${who}`]).map((l) => clip(l, width)),
     ...visible,

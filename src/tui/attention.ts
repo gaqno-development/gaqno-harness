@@ -6,6 +6,7 @@ import { fmtDuration, heartbeat, heartbeatLabel, SPINNER } from "./format.js";
 import { dockLines, workingLine } from "./dock.js";
 import { header } from "./header.js";
 import { markdownLines } from "./markdown.js";
+import { runTitle } from "./task-title.js";
 import { clip, fit, oneLine } from "./text.js";
 import type { CancelTarget, TuiData, TuiState } from "./state.js";
 
@@ -41,7 +42,7 @@ export function boardV2Runs(runs: HarnessRun[], now: number, recent = 10): Harne
 export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "questions" | "permissions">, now: number): AttentionItem[] {
   const v2 = data.v2runs ?? [];
   const fromV2 = (kind: AttentionItem["kind"], r: HarnessRun, detail: string): AttentionItem => ({ kind, id: r.runId, epicKey: r.itemKey, title: r.title, detail, since: r.updatedAt });
-  const fromRun = (kind: AttentionItem["kind"], r: RunRecord, detail: string): AttentionItem => ({ kind, id: r.id, epicKey: r.epic, title: r.task, detail: `${r.agent} via ${r.provider} · ${detail}`, since: endedAt(r) });
+  const fromRun = (kind: AttentionItem["kind"], r: RunRecord, detail: string): AttentionItem => ({ kind, id: r.id, epicKey: r.epic, title: runTitle(r, data.records), detail: `${r.agent} via ${r.provider} · ${detail}`, since: endedAt(r) });
   const oldestFirst = (a: AttentionItem, b: AttentionItem) => a.since.localeCompare(b.since);
   const approvals = v2.filter((r) => r.state === "waiting_approval").map((r) => fromV2("approval", r, "pipeline v2 · espera a sua aprovação"));
   const stuck = [

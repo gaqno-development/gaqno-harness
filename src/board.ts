@@ -62,7 +62,7 @@ export function boardRows(records: RunRecord[], epics?: EpicProgress[]): BoardRo
     };
     for (const run of runs) {
       if (!row.agentsUsed.includes(run.agent)) row.agentsUsed.push(run.agent);
-      if (run.status === "running" && !row.agentsRunning.includes(run.agent)) row.agentsRunning.push(run.agent);
+      if (run.status === "running" && !run.orphan && !row.agentsRunning.includes(run.agent)) row.agentsRunning.push(run.agent);
       row.costUsd += run.costUsd ?? 0;
       row.tokens += run.tokensUsed ?? 0;
       if (run.startedAt > row.lastActivity) row.lastActivity = run.startedAt;

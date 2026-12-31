@@ -8,7 +8,7 @@ O fluxo do office em CLI: uma abstração sobre Claude Code, Codex e OpenRouter 
 npx github:gaqno-development/gaqno-harness
 ```
 
-**Sem comando, ele abre o wizard e cai no dashboard**: checa as conexões (Claude Code, Codex, OpenRouter, Ollama e o board), mostra as pendências e conecta as faltantes pelo próprio harness (instala CLI via npm, baixa modelo do Ollama, valida chave e board). Com o essencial conectado (uma IA + o board), ele abre direto o **dashboard TUI**; pendência opcional vira só uma linha de aviso.
+**Sem comando, ele abre o wizard e cai no dashboard**: checa as conexões (Claude Code, Codex, OpenRouter, Ollama e o board), mostra as pendências e conecta as faltantes pelo próprio harness (instala CLI via npm, baixa modelo do Ollama, valida chave e board). Com o essencial conectado (uma IA + o board), ele abre direto o **dashboard TUI**; pendência opcional vira só uma linha de aviso. Com uma CLI de IA instalada e o Jira configurado, essa checagem nem roda: a tela abre em menos de um segundo com a última leitura dos épicos, guardada em `.harness/epicos.json`, e o Jira atualiza em segundo plano (`⠧ lendo o Jira… dados das 14:02`). Se ele não responder, o quadro diz e mantém os dados anteriores.
 
 **O board é uma escolha sua** (`connect` pergunta; `boards` mostra o estado; `items` lista o board ativo): **Jira** (REST) ou **GitHub Projects** (GraphQL Projects v2), sobre o mesmo modelo canônico de item (backlog · a fazer · em andamento · em revisão · concluído). Linear entra na próxima rodada.
 
@@ -159,6 +159,12 @@ node dist/cli.js roster                    # prestígio: 10 pts por entrega veri
 ```
 
 Instalado, o Maestro passa a saber **qual time é dono de cada épico** (regra épico→time do preset) e despacha nomeando o lead certo.
+
+## O que a tela mostra sem você pedir
+
+- **Conversa vazia**: o que espera a sua resposta e o que terminou nas últimas 24 horas, uma linha por card, com o veredito.
+- **Épicos**: embaixo da lista, o épico sob o cursor com nome inteiro, datas, quem trabalha nele e as últimas entregas. Some quando a tela é baixa.
+- **Movimento**: só anda o que está acontecendo de verdade. `HARNESS_ANIMATION=0` deixa as marcas paradas, útil em conexão lenta ou para quem prefere tela quieta.
 
 ## O Maestro e o detalhe do épico
 

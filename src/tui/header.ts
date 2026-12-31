@@ -42,7 +42,7 @@ export function header(view: TuiState["view"], data: Pick<TuiData, "records">, w
   const working = data.records.filter((r) => r.status === "running" && !r.orphan).length;
   const side = [
     machineText(),
-    working ? accent(`◐ ${working} ${working === 1 ? "agente trabalhando" : "agentes trabalhando"}`) : muted("nenhum agente trabalhando"),
+    working ? `${accent("◐")} ${accent(`${working} ${working === 1 ? "agente trabalhando" : "agentes trabalhando"}`)}` : muted("nenhum agente trabalhando"),
     attention ? warn(`⚠ ${attention} ${attention === 1 ? "item pede" : "itens pedem"} a sua atenção`) : muted("nada pede a sua atenção"),
   ];
   return [
