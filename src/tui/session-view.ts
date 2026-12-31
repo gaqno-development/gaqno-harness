@@ -9,6 +9,7 @@ import { inputLines } from "./input.js";
 import { markdownLines } from "./markdown.js";
 import { inputEditor, type TuiData, type TuiState } from "./state.js";
 import { queueLine } from "./dock.js";
+import { header, roomyHeader } from "./header.js";
 import { tabBar } from "./tabs.js";
 import { clip, fit, oneLine, sanitizeTerminal, wrapCells } from "./text.js";
 
@@ -105,6 +106,8 @@ function taskLines(open: SessionItem, events: TranscriptEvent[], width: number, 
 
 /** Cabeçalho, aviso, duas réguas e dica; o input entra à parte porque cresce com o texto. */
 const CHROME = 5;
+/** As linhas do cabeçalho grande além da única linha do pequeno. */
+const extraHeader = (width: number, height: number): number => (roomyHeader(width, height) ? header("session", { records: [] }, width, height, 0).length - 1 : 0);
 const MAX_INPUT_LINES = 4;
 
 function sessionInput(open: SessionItem, state: TuiState, width: number): string[] {
@@ -121,7 +124,7 @@ function layout(data: TuiData, state: TuiState, now: number, width: number, heig
   const open = openItem(items, state.session.open);
   const lines = cachedLines(ownerEvents(data, open.owner), open.scope, width);
   const input = sessionInput(open, state, width);
-  const free = height - CHROME - input.length;
+  const free = height - CHROME - extraHeader(width, height) - input.length;
   const maxRows = Math.max(1, Math.min(12, Math.floor(free / 2.5)));
   // O autocompletar ocupa o lugar da lista enquanto está aberto.
   const menu = openCompletion(state, data.completion);
@@ -184,10 +187,9 @@ export function renderSession(data: TuiData, state: TuiState, now: number, fullW
   const hint = focus === "list" ? `↑/↓ escolhe · Enter abre · x cancela · Esc main${more}` : `↓ agentes${more} · PgUp/PgDn rola · Esc main · Tab troca de aba · Ctrl+C sai`;
   const rule = faint("─".repeat(width));
   const attention = attentionItems(data, now).length;
-  const tabs = tabBar("session", width, attention);
   const who = open.kind === "main" ? "" : muted(` · ${oneLine(open.name)} · ${oneLine(open.task)}`);
   return [
-clip(`${tabs}${who}`, width),
+...(roomyHeader(width, height) ? header("session", data, width, height, attention, who) : [`${tabBar("session", width, attention)}${who}`]).map((l) => clip(l, width)),
     ...visible,
     ...tasks,
     status,

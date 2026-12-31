@@ -20,13 +20,18 @@ export const TABS: { view: TuiState["view"]; label: string }[] = [
 
 export const isInfoView = (view: TuiState["view"]): view is InfoView => view === "memoria" || view === "agentes";
 
+const tabLabel = (view: TuiState["view"], attention: number) => (tab: (typeof TABS)[number]) => {
+  const text = tab.view === "attention" && attention ? `${tab.label} ${attention}` : tab.label;
+  return tab.view === view ? accent(bold(`[${text}]`)) : muted(` ${text} `);
+};
+
+/** Só as abas, para o cabeçalho que já mostra a marca. */
+export const tabList = (view: TuiState["view"], attention = 0): string => TABS.map(tabLabel(view, attention)).join("");
+
 /** A linha do topo: marca e abas, com a atual entre colchetes. Sem largura para todas, fica só a atual. */
 export function tabBar(view: TuiState["view"], width: number, attention = 0): string {
   const brand = `${accent("◆")} ${bold("GAQNO HARNESS")}`;
-  const label = (tab: (typeof TABS)[number]) => {
-    const text = tab.view === "attention" && attention ? `${tab.label} ${attention}` : tab.label;
-    return tab.view === view ? accent(bold(`[${text}]`)) : muted(` ${text} `);
-  };
+  const label = tabLabel(view, attention);
   const full = `${brand}  ${TABS.map(label).join("")}`;
   if (visibleWidth(full) <= width) return full;
   const short = `${accent("◆")} ${TABS.map(label).join("")}`; // sem o nome, as abas ainda cabem em 80 colunas

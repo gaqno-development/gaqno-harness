@@ -4,7 +4,7 @@ import { attentionItems } from "./attention.js";
 import { dockLines, workingLine } from "./dock.js";
 import { SPINNER } from "./format.js";
 import type { TuiData, TuiState } from "./state.js";
-import { tabBar } from "./tabs.js";
+import { header } from "./header.js";
 import { clip, fit, oneLine, wrapCells, wrapItems } from "./text.js";
 
 export interface RevisorData {
@@ -31,7 +31,7 @@ export function renderRevisor(data: TuiData, state: TuiState, now: number, fullW
   const { page, reviewers = [], loading, auto } = data.revisor ?? { loading: true };
   const pulls = revisorPulls(data.revisor);
   const at = Math.min(state.revisorSelected, Math.max(0, pulls.length - 1));
-  const lines = [tabBar("revisor", width, attentionItems(data, now).length), ``];
+  const lines = [...header("revisor", data, width, height, attentionItems(data, now).length, "", false)];
   if (page && !page.error) {
     // Verde até 3 h sem review, amarelo até 24 h: é o sinal de que quem revisa parou.
     const pulse = page.alive.map(({ who, at: last }) => {

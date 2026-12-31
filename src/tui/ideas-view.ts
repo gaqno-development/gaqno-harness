@@ -6,7 +6,7 @@ import { markdownLines } from "./markdown.js";
 import { dockLines, workingLine } from "./dock.js";
 import { SPINNER } from "./format.js";
 import type { TuiData, TuiState } from "./state.js";
-import { tabBar } from "./tabs.js";
+import { header } from "./header.js";
 import { fit, oneLine, wrapItems } from "./text.js";
 
 /** As ideias na ordem da tela: as que esperam decisão primeiro. `index` é a posição no arquivo. */
@@ -20,7 +20,7 @@ export function renderIdeas(data: TuiData, state: TuiState, now: number, fullWid
   const width = Math.max(20, fullWidth - 1);
   const list = orderedIdeias(data.ideias);
   const at = Math.min(state.ideiaSelected, Math.max(0, list.length - 1));
-  const lines = [tabBar("ideias", width, attentionItems(data, now).length), ``];
+  const lines = [...header("ideias", data, width, height, attentionItems(data, now).length, "", false)];
   const dock = dockLines(state, SPINNER[state.frame % SPINNER.length], width, wrapItems("↑/↓: escolher · s: aprovar e mandar ao Maestro · n: descartar · f: já feita · u: reabrir · Tab: próxima aba · Esc: épicos".split(" · "), width), Math.max(2, height - lines.length - 4), 4, workingLine(data, now));
   const body: string[] = [];
   let from = 0;

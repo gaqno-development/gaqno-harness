@@ -6,7 +6,8 @@ import { inputLines } from "./input.js";
 import { attentionItems } from "./attention.js";
 import { dockLines, workingLine } from "./dock.js";
 import { markdownLines } from "./markdown.js";
-import { isInfoView, tabBar, type InfoView } from "./tabs.js";
+import { header } from "./header.js";
+import { isInfoView, type InfoView } from "./tabs.js";
 import { spread } from "./text.js";
 import { scrollWindow, wrapText } from "./scroll.js";
 import { inputEditor, type TuiData, type TuiState } from "./state.js";
@@ -160,7 +161,7 @@ function thinkingPanel(data: TuiData, state: TuiState, now: number, width: numbe
 function infoPanel(data: TuiData, state: TuiState, view: InfoView, now: number, fullWidth: number, height: number): Panel {
   const width = Math.max(20, fullWidth - 1);
   const spin = SPINNER[state.frame % SPINNER.length];
-  const head = [tabBar(view, width, attentionItems(data, now).length), ``];
+  const head = header(view, data, width, height, attentionItems(data, now).length, "", false);
   const hints = ["Tab: próxima aba · ↑/↓ PgUp/PgDn: rolar · Esc: épicos · i: Maestro · /: menu · q: sair"];
   const text = data.info?.[view];
   return {
