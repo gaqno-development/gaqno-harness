@@ -162,5 +162,6 @@ export async function runTui(
   clearInterval(timer);
   process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
+  stdin.pause(); // solta o teclado: com o stdin aberto, o processo não encerra depois do q
   process.stdout.write(LEAVE_SCREEN);
 }
