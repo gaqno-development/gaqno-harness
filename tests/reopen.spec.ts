@@ -1,10 +1,10 @@
-import { mkdtemp, readdir, readFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { Coordinators } from "../src/coordinator.js";
 import { processStart } from "../src/children.js";
-import { coordinatorRoot, interruptedRuns, reopenMessage } from "../src/reopen.js";
+import { closeOrphans, coordinatorRoot, interruptedRuns, reopenMessage } from "../src/reopen.js";
 import { cancelRunById, runAndRecord, shutdownRuns } from "../src/run.js";
 import { Scheduler } from "../src/scheduler.js";
 import type { Provider, RunRecord } from "../src/types.js";
@@ -79,4 +79,21 @@ it("acha a conversa mais recente do coordenador e diz quem já voltou", () => {
   expect(coordinatorRoot([c("x", "2026-12-30T09:00:00.000Z"), c("y", "2026-12-30T10:00:00.000Z"), c("x2", "2026-12-30T11:00:00.000Z", { continues: "x" })], "E-1")).toBe("x");
   expect(coordinatorRoot([rec()], "E-1")).toBeUndefined();
   expect(reopenMessage(["dev no E-2"])).toMatch(/sem recomeçar[\s\S]*não despache de novo: dev no E-2/);
+});
+
+it("órfão que não volta é fechado; quem volta e quem tem dono vivo ficam como estão", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orfao-"));
+  const running = { status: "running" as const, cancelled: undefined, interrupted: undefined };
+  const replaced = rec({ id: "velho", ...running, ...dead });
+  const next = rec({ id: "novo", status: "done", cancelled: undefined, interrupted: undefined, startedAt: "2026-12-30T11:00:00.000Z" });
+  const back = rec({ id: "volta", card: "E-3", ...running, ...dead });
+  const alive = rec({ id: "vivo", card: "E-4", ...running, pid: process.ppid, pidStart: processStart(process.ppid) });
+  const all = [replaced, next, back, alive];
+  for (const r of all) await writeFile(join(dir, `${r.id}.json`), JSON.stringify(r));
+  const found = interruptedRuns(all, now);
+  expect(found.map((i) => i.last.id)).toEqual(["volta"]);
+  expect(await closeOrphans(dir, all, found)).toBe(1);
+  const status = async (id: string) => JSON.parse(await readFile(join(dir, `${id}.json`), "utf8")).status;
+  expect(await Promise.all(["velho", "volta", "vivo"].map(status))).toEqual(["cancelled", "running", "running"]);
+  expect((await readdir(dir)).filter((f) => !f.endsWith(".json"))).toEqual([]);
 });

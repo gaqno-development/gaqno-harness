@@ -1,6 +1,6 @@
 import { processStart } from "./children.js";
 import { COORDINATOR } from "./coordinator.js";
-import { ownerState } from "./run.js";
+import { cancelRunById, ownerState } from "./run.js";
 import { buildChains } from "./tui/session-model.js";
 import type { RunRecord } from "./types.js";
 
@@ -35,6 +35,18 @@ export function interruptedRuns(records: RunRecord[], now: number): Interrupted[
     if (records.some((r) => r.agent === last.agent && (r.card ?? r.epic) === target && r.startedAt > endOf(last))) return [];
     return [{ root: id, last }];
   });
+}
+
+/**
+ * Fecha como cancelado o run que ficou "rodando" sem dono e não volta:
+ * outro já assumiu o card, é antigo ou não era de um épico. Sem isto ele
+ * aparece como órfão para sempre.
+ */
+export async function closeOrphans(runsDir: string, records: RunRecord[], resumed: Interrupted[]): Promise<number> {
+  const back = new Set(resumed.map((i) => i.last.id));
+  const left = records.filter((r) => r.status === "running" && !back.has(r.id) && ownerState(r) === "dead");
+  const results = await Promise.all(left.map((r) => cancelRunById(runsDir, r.id).catch(() => "not-found")));
+  return results.filter((r) => r === "orphan-cleaned").length;
 }
 
 /** A conversa do coordenador mais recente de um épico. */
