@@ -101,6 +101,19 @@ A aba **Revisor** só lê o GitHub, pelo `gh`, e mostra o que espera o seu revie
 - **`v`** põe o agente `revisor` para ler a PR e devolver achados, veredito e o texto do review. O pedido diz para não publicar nada.
 - **`m`** manda a PR ao Maestro (corrigir o que pediram, investigar o check que falhou), **Enter** abre no navegador, **`r`** relê. Com a aba aberta, ela relê a cada 2 minutos.
 
+### Revisão automática
+
+Com `auto` em `revisor.json` e a TUI aberta, o agente pega sozinho as PRs que pedem o seu review e **publica o parecer pela conta do `gh`**. Sem essa chave, nada é publicado sozinho.
+
+```json
+{ "auto": { "ligado": true, "agente": "revisor-pr", "descobrir": ["python3", "~/scripts/pendentes.py"], "horario": "09:00-19:30", "fuso": "America/Sao_Paulo", "sempre": ["ana"], "intervaloMin": 10, "pasta": "~/coding" } }
+```
+
+- `descobrir` imprime `[{ "repo": "org/api", "number": 1, "sha": "<40 dígitos>", "event_key": "..." }]`; os outros campos seguem para o agente.
+- Uma PR por vez, só com os checks terminados e no horário (seg a sex). `sempre` lista autores atendidos a qualquer hora.
+- A mesma rodada é tentada no máximo duas vezes; depois vira pergunta na aba Atenção. Com duas janelas abertas, só uma revisa.
+- **`a`** na aba Revisor pausa e religa.
+
 ## Uma instância por épico, uma memória por papel
 
 Cada épico tem o próprio coordenador e o próprio time, com conversas separadas: um não enxerga o assunto do outro. As instâncias do mesmo papel dividem uma memória em `.harness/memoria/<papel>.md`. Quando uma aprende algo que serve às outras, emite `[[memoria: <uma frase>]]`; as novas já nascem lendo isso e as que estão em conversa recebem o que mudou na rodada seguinte. O arquivo é seu: edite ou apague linhas. A aba Agentes lista cada instância e a aba Memória, o que cada papel aprendeu.

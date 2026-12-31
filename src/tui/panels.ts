@@ -54,6 +54,7 @@ export const HELP_SECTIONS: { title: string; items: [keys: string, text: string]
     title: "REVISOR",
     items: [
       ["v", "o agente revisor lê a PR e devolve o parecer; nada é publicado"],
+      ["a", "pausar ou religar a revisão automática"],
       ["m", "mandar a PR ao Maestro: corrigir o que pediram, ou dizer o que falta"],
       ["Enter / r", "abrir no navegador / reler o GitHub"],
     ],

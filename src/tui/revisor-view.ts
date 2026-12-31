@@ -11,6 +11,8 @@ export interface RevisorData {
   page?: RevisorPage;
   reviewers: string[];
   loading: boolean;
+  /** O que a revisão automática está fazendo; ausente quando não foi configurada. */
+  auto?: string;
 }
 
 /** As PRs selecionáveis, na ordem da tela: primeiro o que depende de nós. */
@@ -26,7 +28,7 @@ const stamp = (at: number): string => new Date(at).toLocaleString("pt-BR", { day
 
 export function renderRevisor(data: TuiData, state: TuiState, now: number, fullWidth = 100, height = Infinity): string {
   const width = Math.max(20, fullWidth - 1);
-  const { page, reviewers = [], loading } = data.revisor ?? { loading: true };
+  const { page, reviewers = [], loading, auto } = data.revisor ?? { loading: true };
   const pulls = revisorPulls(data.revisor);
   const at = Math.min(state.revisorSelected, Math.max(0, pulls.length - 1));
   const lines = [tabBar("revisor", width, attentionItems(data, now).length), ``];
@@ -41,6 +43,7 @@ export function renderRevisor(data: TuiData, state: TuiState, now: number, fullW
     const count = (s: ReviewState) => day.filter((r) => r.review.state === s).length;
     lines.push(clip(muted(`últimas 24 h: ${day.length} reviews · ✅ ${count("APPROVED")} · 🔴 ${count("CHANGES_REQUESTED")} · 💬 ${count("COMMENTED")} · lido às ${new Date(page.at).toLocaleTimeString("pt-BR", { hour12: false })}${loading ? " · relendo…" : ""}`), width), ``);
   } else if (!page) lines.push(muted("consultando o GitHub…"), ``);
+  if (auto) lines.splice(lines.length - 1, 0, clip(`${bold("Revisão automática:")} ${oneLine(auto)} ${muted("· a liga e pausa")}`, width));
   const hints = wrapItems("↑/↓: escolher · v: o agente revisa · m: mandar ao Maestro · Enter: abrir no navegador · r: reler · Tab: próxima aba".split(" · "), width);
   const dock = dockLines(state, SPINNER[state.frame % SPINNER.length], width, hints, Math.max(2, height - lines.length - 3), 4, workingLine(data, now));
 
