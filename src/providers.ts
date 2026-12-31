@@ -1,7 +1,10 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { LIVE_ARGS, LiveSession } from "./live.js";
+import { isStopping, processStart, supervise } from "./children.js";
 import { parseCpuTicks, parseVmHwmKb } from "./sysinfo.js";
-import type { Provider, ProviderRunInput, ProviderRunResult } from "./types.js";
+import { claudeParser, codexParser, parseAll, streamFeed, TASK_TOOLS, type StreamSnapshot } from "./transcript.js";
+import { STEP_TIMEOUT_MS, type Provider, type ProviderRunInput, type ProviderRunResult } from "./types.js";
 
 interface CaptureResult {
   stdout: string;
@@ -16,11 +19,18 @@ interface CaptureResult {
  * VmHWM (pico de RAM) a cada 200ms e lê utime+stime no fim. Fora do
  * Linux, os campos voltam ausentes — nunca estimados.
  */
-function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = 1_800_000, onStdoutChunk?: (chunk: string) => void, env?: NodeJS.ProcessEnv, onChild?: (kill: () => void) => void): Promise<CaptureResult> {
+function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = STEP_TIMEOUT_MS, onStdoutChunk?: (chunk: string) => void, env?: NodeJS.ProcessEnv, onChild?: ProviderRunInput["onChild"], onStdin?: (child: ChildProcess) => void): Promise<CaptureResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: env ?? process.env });
-    onChild?.(() => child.kill("SIGTERM"));
-    const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
+    if (isStopping()) return reject(new Error("o harness está encerrando: nenhum agente novo começa."));
+    // Grupo próprio: o Ctrl+C do terminal chega só ao harness, que encerra
+    // o agente e os filhos dele em ordem (ver children.ts).
+    const child = spawn(cmd, args, { cwd, stdio: [onStdin ? "pipe" : "ignore", "pipe", "pipe"], env: env ?? process.env, detached: process.platform !== "win32" }) as ChildProcessWithoutNullStreams;
+    child.stdout.setEncoding("utf8"); // acento partido entre dois chunks não pode virar outro caractere
+    const terminate = supervise(child);
+    const start = child.pid ? processStart(child.pid) : undefined;
+    onStdin?.(child);
+    onChild?.(() => terminate("SIGINT"), child.pid && start ? { pid: child.pid, start } : undefined);
+    const timer = setTimeout(() => terminate("SIGTERM"), timeoutMs);
     let stdout = "";
     let stderr = "";
     let peakKb = 0;
@@ -68,124 +78,69 @@ async function which(cmd: string): Promise<boolean> {
   }
 }
 
+/** O mesmo processo com o stdin aberto e ligado à sessão viva; o tempo esperando a pessoa não conta no limite. */
+async function runLive(live: LiveSession, args: string[], input: ProviderRunInput, env: NodeJS.ProcessEnv, progress?: (chunk: string) => void): Promise<CaptureResult> {
+  let stopLimit = () => {};
+  const onChunk = (chunk: string) => {
+    live.feed(chunk);
+    progress?.(chunk);
+  };
+  const onChild: ProviderRunInput["onChild"] = (kill, child) => {
+    const stop = live.wrapKill(kill);
+    stopLimit = live.limit(input.timeoutMs ?? STEP_TIMEOUT_MS, stop);
+    input.onChild?.(stop, child);
+  };
+  try {
+    return await spawnCapture("claude", args, input.cwd, 2 ** 31 - 1, onChunk, env, onChild, (child) => live.attach(child, input.prompt));
+  } finally {
+    stopLimit();
+    live.dispose();
+  }
+}
+
 /** Claude Code via o CLI `claude -p` com saída JSON (traz custo e uso). */
 export const claudeCodeProvider: Provider = {
   id: "claude-code",
+  resumable: true,
   async available() {
     const ok = await which("claude");
     return { ok, detail: ok ? "CLI claude no PATH" : "CLI claude não encontrado no PATH" };
   },
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
     const started = Date.now();
-    const args = ["-p", input.prompt, "--output-format", "stream-json", "--verbose"];
+    const live = input.live && new LiveSession(input.live);
+    // Mensagem começando com "-" seria lida como opção pelo CLI: o espaço na frente evita.
+    const prompt = input.prompt.startsWith("-") ? ` ${input.prompt}` : input.prompt;
+    // No modo -p o CLI só oferece a lista de tarefas quando ela é pedida pelo nome; ela não toca em nada fora da sessão.
+    const args = [...(live ? LIVE_ARGS : ["-p", prompt, "--output-format", "stream-json", "--verbose"]), "--forward-subagent-text", "--allowedTools", TASK_TOOLS.join(",")];
+    if (input.resume) args.unshift("--resume", input.resume);
     if (input.model) args.push("--model", input.model);
     for (const dir of input.pluginDirs ?? []) args.push("--plugin-dir", dir);
     // Sem pedir, o Claude em modo -p não emite blocos de thinking: o
     // MAX_THINKING_TOKENS liga o raciocínio estendido (HARNESS_THINKING_TOKENS ajusta; 0 desliga).
     const env = { ...process.env, MAX_THINKING_TOKENS: process.env.HARNESS_THINKING_TOKENS ?? "10000" };
-    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("claude", args, input.cwd, input.timeoutMs, streamProgress(input, parseClaudeStream), env, input.onChild);
-    const parsed = parseClaudeStream(stdout);
-    let text = parsed.text || stdout.trim();
+    const feed = streamFeed(input, claudeParser());
+    const { stdout, stderr, code, cpuMs, peakMemMb } = live
+      ? await runLive(live, args, input, env, feed.chunk)
+      : await spawnCapture("claude", args, input.cwd, input.timeoutMs, feed.chunk, env, input.onChild);
+    const parsed = feed.end();
+    // Stream sem texto do run (cancelado cedo, por exemplo) não pode despejar o JSONL cru na saída.
+    let text = live?.resultText() || parsed.text || (parsed.sawJson ? "" : stdout.trim());
     if (code !== 0 && stderr) text = `${text}\n[stderr] ${stderr.trim()}`.trim();
-    return { text, thinking: parsed.thinking, activity: parsed.activity, exitCode: code, durationMs: Date.now() - started, costUsd: parsed.costUsd, tokensUsed: parsed.tokensUsed, cpuMs, peakMemMb };
+    return { text, thinking: parsed.thinking, activity: parsed.activity, exitCode: code, durationMs: Date.now() - started, costUsd: parsed.costUsd, tokensUsed: parsed.tokensUsed, sessionId: parsed.sessionId, cpuMs, peakMemMb };
   },
 };
 
+/** Parser do stream-json do Claude Code (a lógica incremental mora em transcript.ts). */
+export const parseClaudeStream = (stdout: string): StreamSnapshot => parseAll(claudeParser(), stdout);
+
+/** Parser do --json do Codex. Sem JSONL, o stdout cru é o texto. */
+export function parseCodexStream(stdout: string): StreamSnapshot {
+  const parsed = parseAll(codexParser(), stdout);
+  return parsed.sawJson ? parsed : { ...parsed, text: stdout.trim() };
+}
+
 /** Codex via o CLI `codex exec`. */
-/** Descreve a ferramenta em uso numa frase curta: "Bash: git status", "Read: src/app.ts". */
-function describeTool(name: string, input?: Record<string, unknown>): string {
-  if (!input) return name;
-  if (name === "Bash" && typeof input.command === "string") return `Bash: ${input.command.slice(0, 60)}`;
-  if (typeof input.file_path === "string") return `${name}: ${input.file_path}`;
-  if (typeof input.pattern === "string") return `${name}: ${input.pattern.slice(0, 60)}`;
-  if (typeof input.path === "string") return `${name}: ${input.path}`;
-  return name;
-}
-
-/** Parser do stream-json do Claude Code: thinking e texto dos eventos assistant + o result final. */
-export function parseClaudeStream(stdout: string): { text: string; thinking?: string; activity?: string; costUsd?: number; tokensUsed?: number } {
-  let text = "";
-  let thinking = "";
-  let activity: string | undefined;
-  let costUsd: number | undefined;
-  let tokensUsed: number | undefined;
-  for (const line of stdout.split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const event = JSON.parse(line) as {
-        type?: string;
-        result?: string;
-        total_cost_usd?: number;
-        usage?: { input_tokens?: number; output_tokens?: number };
-        message?: { content?: { type: string; text?: string; thinking?: string; name?: string; input?: Record<string, unknown> }[] };
-      };
-      if (event.type === "assistant") {
-        for (const block of event.message?.content ?? []) {
-          if (block.type === "thinking" && block.thinking) thinking += (thinking ? "\n" : "") + block.thinking;
-          if (block.type === "text" && block.text) text += block.text;
-          if (block.type === "tool_use" && block.name) activity = describeTool(block.name, block.input);
-        }
-      }
-      if (event.type === "result") {
-        if (event.result) text = event.result;
-        if (typeof event.total_cost_usd === "number") costUsd = event.total_cost_usd;
-        if (event.usage) tokensUsed = (event.usage.input_tokens ?? 0) + (event.usage.output_tokens ?? 0);
-      }
-    } catch {
-      // linha não-JSON no stream: ignora
-    }
-  }
-  return { text, thinking: thinking || undefined, activity, costUsd, tokensUsed };
-}
-
-/** Parser do --json do Codex: reasoning vira thinking, agent_message vira texto. Sem JSONL, o stdout cru é o texto. */
-export function parseCodexStream(stdout: string): { text: string; thinking?: string; activity?: string } {
-  let text = "";
-  let thinking = "";
-  let activity: string | undefined;
-  let sawJson = false;
-  for (const line of stdout.split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const event = JSON.parse(line) as { type?: string; item?: { type?: string; text?: string; command?: string } };
-      if (event.item?.type === "reasoning" && event.item.text) {
-        sawJson = true;
-        thinking += (thinking ? "\n" : "") + event.item.text;
-      }
-      if (event.item?.type === "agent_message" && event.item.text) {
-        sawJson = true;
-        text = event.item.text;
-      }
-      if (event.item?.type === "command_execution") {
-        sawJson = true;
-        activity = `Bash: ${(event.item.command ?? "").slice(0, 60)}`;
-      }
-    } catch {
-      // não é JSONL
-    }
-  }
-  if (!sawJson) return { text: stdout.trim() };
-  return { text, thinking: thinking || undefined, activity };
-}
-
-/** Alimenta o onProgress a cada linha completa do stream, com o acumulado parcial. */
-function streamProgress(input: ProviderRunInput, parse: (acc: string) => { text?: string; thinking?: string; activity?: string }): ((chunk: string) => void) | undefined {
-  if (!input.onProgress) return undefined;
-  let buffer = "";
-  let acc = "";
-  return (chunk) => {
-    buffer += chunk;
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      acc += line + "\n";
-      const partial = parse(acc);
-      void input.onProgress?.({ text: partial.text, thinking: partial.thinking, activity: partial.activity });
-    }
-  };
-}
-
 export const codexProvider: Provider = {
   id: "codex",
   async available() {
@@ -196,9 +151,10 @@ export const codexProvider: Provider = {
     const started = Date.now();
     const args = ["exec", "--json", input.prompt];
     if (input.model) args.push("--model", input.model);
-    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("codex", args, input.cwd, input.timeoutMs, streamProgress(input, parseCodexStream), undefined, input.onChild);
-    const parsed = parseCodexStream(stdout);
-    const text = parsed.text || stderr.trim();
+    const feed = streamFeed(input, codexParser());
+    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("codex", args, input.cwd, input.timeoutMs, feed.chunk, undefined, input.onChild);
+    const parsed = feed.end();
+    const text = parsed.text || (parsed.sawJson ? "" : stdout.trim()) || stderr.trim();
     return { text, thinking: parsed.thinking, activity: parsed.activity, exitCode: code, durationMs: Date.now() - started, cpuMs, peakMemMb };
   },
 };
@@ -215,7 +171,10 @@ export const openRouterProvider: Provider = {
     const key = process.env.OPENROUTER_API_KEY;
     if (!key) throw new Error("OPENROUTER_API_KEY não definida no ambiente.");
     const model = input.model ?? "deepseek/deepseek-chat";
+    const abort = new AbortController();
+    input.onChild?.(() => abort.abort());
     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      signal: abort.signal,
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({ model, messages: [{ role: "user", content: input.prompt }], usage: { include: true } }),
@@ -273,11 +232,13 @@ export const ollamaProvider: Provider = {
     const host = process.env.OLLAMA_HOST ?? "http://localhost:11434";
     const model = input.model ?? process.env.OLLAMA_MODEL ?? "llama3.1";
     const started = Date.now();
+    const abort = new AbortController();
+    input.onChild?.(() => abort.abort());
     const res = await fetch(`${host}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model, messages: [{ role: "user", content: input.prompt }], stream: false }),
-      signal: AbortSignal.timeout(input.timeoutMs ?? 1_800_000),
+      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(input.timeoutMs ?? STEP_TIMEOUT_MS)]),
     });
     if (!res.ok) {
       return { text: `Ollama respondeu ${res.status}: ${(await res.text()).slice(0, 300)}`, exitCode: 1, durationMs: Date.now() - started, costUsd: 0 };

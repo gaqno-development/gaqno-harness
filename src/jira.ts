@@ -89,7 +89,7 @@ export class JiraRestTracker implements Tracker {
 
   async listEpicChildren(epicKey: string): Promise<TrackerIssue[]> {
     const jql = encodeURIComponent(`parent = ${epicKey} OR "Epic Link" = ${epicKey} ORDER BY created ASC`);
-    const data = (await this.call(`/rest/api/3/search/jql?jql=${jql}&fields=summary,status,issuetype,created,updated,duedate`)) as { issues: RawIssue[] };
+    const data = (await this.call(`/rest/api/3/search/jql?jql=${jql}&fields=summary,status,issuetype,created,updated,duedate&maxResults=100`)) as { issues: RawIssue[] };
     return data.issues.map(toIssue);
   }
 

@@ -51,6 +51,8 @@ O board abre com tela de loading (logo ASCII + spinner), mostra CPU/RAM da máqu
 
 O dashboard é a casa: você não sai do programa pra rodar comando nenhum. Aperte **`:`** e digite qualquer comando do harness (`roster`, `preset install exemplos`, `agents`, `dispatch dev "tarefa" --epic X`, `work`, `approve <runId>`…) — ele roda ali mesmo e a saída abre no painel console; `Esc` volta pro board. O `connect` é a única exceção de forma: por ser um wizard interativo, ele assume o terminal com a TUI suspensa e devolve ao terminar. A tecla **`i`** continua sendo a conversa com o Maestro.
 
+**Tab** alterna entre o board e as **sessões**: em cima, a transcrição aberta (mensagens, ferramentas, thinking) acompanhando ao vivo; embaixo, o input e a lista com o `main` (Maestro), os agentes e os subagentes deles. **↓** com o input vazio desce para a lista, **Enter** abre, **Esc** volta ao main, **PgUp/PgDn** rolam. Escrever num agente terminado continua a conversa dele (Claude Code); em execução, a tela avisa que ainda não aceita mensagem. A transcrição fica em `.harness/runs/<id>.jsonl`, com permissão 0600.
+
 ## Presets de times
 
 O harness traz um preset no molde de um escritório de verdade (Maestro no topo, um lead por time, membros executores, protocolos como skills), com **times de exemplo** genéricos — UX, Marketing, Financeiro, Produto, Engenharia, Dados, Comercial e Atendimento:
@@ -86,6 +88,8 @@ node dist/cli.js reject <runId>
 ```
 
 Fluxo: **Context Loader** (o item do Jira vira contexto) → **Planner** (tarefas + critérios de aceite em JSON) → **Runner** (provedor executa) → **Verifier** (comandos reais de teste/lint; falhou, a saída realimenta a próxima tentativa até o teto) → **Approval Gate** (resumo com passos, verificações, tokens e custo; `[a]` aprova, `[e]` edita a mensagem do commit, `[r]` rejeita; sem terminal, o run estaciona em `waiting_approval` com snapshot) → **Committer idempotente** (git commit + comentário da entrega no Jira, com chave `runId:stepId` no trace pra nunca repetir). Cada transição grava evento no Trace Store (`.harness/traces/<runId>.jsonl`) e o snapshot em `.harness/v2-runs/` permite resume e replay. Circuit breakers: `maxAttempts`, `budgetTokens` e o timeout do provedor.
+
+**Aprovar sem sair da TUI:** no detalhe do épico, `1`/`2`/`3` trocam entre Árvore, Approval/Diff (com a quantidade aguardando) e Log/Trace. Na aba `2` você vê passos, verificações, custo e o diff do diretório de trabalho; `a` aprova e `r` rejeita com um motivo, sempre com `s` para confirmar. O motivo fica no trace e entra no brief do próximo `work` do mesmo item do Jira. Se o git recusar o commit (um hook, por exemplo), o run continua em `waiting_approval` e nada é comentado no Jira. Arquivos em `.harness/` nunca entram no commit.
 
 ## Improve (método Harness², Google Research)
 

@@ -25,7 +25,13 @@ export const muted = wrap("38;5;245");
 export const faint = wrap("38;5;240");
 export const bold = wrap("1");
 export const dim = wrap("2");
-export const selected = wrap("48;5;24;38;5;255"); // fundo azul profundo, texto claro
+export const italic = wrap("3");
+
+const SELECTED = "\x1b[48;5;24;38;5;255m"; // fundo azul profundo, texto claro
+/** Linha selecionada: cada reset interno (célula colorida) reabre o fundo, senão o azul morre na primeira cor. */
+export function selected(text: string): string {
+  return enabled ? `${SELECTED}${text.replaceAll("\x1b[0m", `\x1b[0m${SELECTED}`)}\x1b[0m` : text;
+}
 
 const EIGHTHS = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
 
@@ -83,8 +89,23 @@ export function usageBar(used: number, total: number, width = 12): string {
 }
 
 const ANSI = /\x1b\[[0-9;]*m/g;
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const ZERO_WIDTH = /^[\p{Mn}\p{Me}\p{Cf}\p{Cc}]+$/u;
+// Emoji (por padrão ou pedido com VS16) e os blocos East Asian Wide/Fullwidth.
+const WIDE =
+  /\p{Emoji_Presentation}|\uFE0F|[\u1100-\u115F\u2E80-\u303E\u3041-\uA4CF\uA960-\uA97F\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF01-\uFF60\uFFE0-\uFFE6\u{20000}-\u{3FFFD}]/u;
+
+/** Células que um grafema ocupa no terminal: 0 (combinante solto), 1 ou 2 (emoji, CJK). */
+function cellWidth(grapheme: string): number {
+  return ZERO_WIDTH.test(grapheme) ? 0 : WIDE.test(grapheme) ? 2 : 1;
+}
+
 export function visibleWidth(text: string): number {
-  return [...text.replace(ANSI, "")].length;
+  const plain = text.replace(ANSI, "");
+  if (/^[\x20-\x7e]*$/.test(plain)) return plain.length;
+  let width = 0;
+  for (const { segment } of graphemes.segment(plain)) width += cellWidth(segment);
+  return width;
 }
 
 /** Corta o texto na largura visível dada, preservando os códigos ANSI já abertos e fechando a cor no fim. */
@@ -92,17 +113,16 @@ export function truncateVisible(text: string, width: number): string {
   if (visibleWidth(text) <= width) return text;
   let out = "";
   let count = 0;
-  let i = 0;
-  while (i < text.length && count < width) {
-    const ansi = /^\x1b\[[0-9;]*m/.exec(text.slice(i));
-    if (ansi) {
-      out += ansi[0];
-      i += ansi[0].length;
+  for (const part of text.split(/(\x1b\[[0-9;]*m)/)) {
+    if (part.startsWith("\x1b[")) {
+      out += part;
       continue;
     }
-    out += text[i];
-    i++;
-    count++;
+    for (const { segment } of graphemes.segment(part)) {
+      count += cellWidth(segment);
+      if (count > width) return out + "\x1b[0m";
+      out += segment;
+    }
   }
   return out + "\x1b[0m";
 }

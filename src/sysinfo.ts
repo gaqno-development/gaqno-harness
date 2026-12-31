@@ -27,6 +27,11 @@ export function ramBar(usedGb: number, totalGb: number, width = 12): string {
   return usageBar(usedGb, totalGb, width);
 }
 
+/** A máquina em uma linha curta, para o canto do cabeçalho. */
+export function machineText(info: MachineInfo = machineInfo()): string {
+  return muted(`CPU ${info.load1.toFixed(1)}/${info.cores} · RAM ${info.usedGb.toFixed(1)}/${info.totalGb.toFixed(1)} GB`);
+}
+
 export function machineLine(info: MachineInfo = machineInfo()): string {
   return muted(`CPU ${info.load1.toFixed(2)}/${info.cores} núcleos · RAM `) + `${ramBar(info.usedGb, info.totalGb)} ${info.usedGb.toFixed(1)}/${info.totalGb.toFixed(1)} GB`;
 }

@@ -1,0 +1,404 @@
+import { SORT_KEYS, type SortKey } from "../board.js";
+import type { HarnessRun, TraceEvent } from "../contract.js";
+import type { EpicProgress } from "../epics.js";
+import type { TrackerIssue } from "../tracker.js";
+import type { RunRecord } from "../types.js";
+import { commitInput, editInput, PASTE_START, recallHistory, type InputEditor } from "./input.js";
+import { initialScroll, scrollKey, type ScrollState } from "./scroll.js";
+import type { WorkDiff } from "./detail-data.js";
+import type { DetailUi } from "./detail-state.js";
+import type { SessionsData } from "./session-data.js";
+import { applySessionKey, initialSessionState, type SessionKeyContext, type SessionUiState } from "./session-keys.js";
+
+export interface TuiData {
+  records: RunRecord[];
+  commits: string[];
+  epics?: EpicProgress[];
+  v2runs?: HarnessRun[];
+  budgets?: import("../usage.js").Budgets;
+  detail?: { children: TrackerIssue[]; v2runs: HarnessRun[]; diff?: WorkDiff; events?: TraceEvent[] };
+  /** Dados da view de sessão (lidos à parte, sem esperar o tracker). */
+  sessions?: SessionsData;
+  /** O que o autocompletar da conversa conhece. */
+  completion?: import("./complete.js").CompletionSource;
+}
+
+export interface ChatEntry {
+  role: "user" | "maestro";
+  text: string;
+}
+
+export interface TuiState {
+  /** Posição na lista ordenada; quem manda é `selectedKey`, e a posição só vale quando a chave não está na lista. */
+  selected: number;
+  selectedKey?: string;
+  view: "board" | "detail" | "console" | "thinking" | "attention" | "session";
+  detailKey?: string;
+  /** Aba, rolagem e aprovação do épico aberto (detail-state.ts). */
+  detailUi?: DetailUi;
+  mode: "nav" | "input" | "thinking" | "command" | "executing";
+  input: string;
+  /** O resto do editor de input (o texto fica em `input`): cursor, histórico em curso e colagem. */
+  edit: Omit<InputEditor, "text" | "history">;
+  /** Histórico de cada input: o `i` e o `:` não se misturam. */
+  history: { input: string[]; command: string[] };
+  /** Rolagem do painel aberto (ajuda, console, thinking). */
+  scroll: ScrollState;
+  /** Thinking congelado enquanto a rolagem está pausada. */
+  frozen?: { runId: string; text: string };
+  chat: ChatEntry[];
+  output?: { title: string; lines: string[] };
+  sortKey: SortKey;
+  sortDir: 1 | -1;
+  paused: boolean;
+  help: boolean;
+  quit: boolean;
+  frame: number;
+  /** A posição na fila de atenção e a tela pra onde o Esc volta. */
+  attentionSelected: number;
+  attentionFrom: Exclude<TuiState["view"], "attention">;
+  /** Pergunta aberta: só `s` confirma. O alvo é congelado aqui, então o que o usuário leu é o que será cancelado. */
+  confirm?: { kind: "quit"; count: number } | { kind: "cancel"; targets: CancelTarget[]; index: number };
+  /** Aviso de uma linha no rodapé; some na próxima tecla. */
+  notice?: string;
+  session: SessionUiState;
+  /** Perguntas ao Maestro ainda sem resposta. */
+  maestroPending: number;
+  /** A tela para onde o console volta. */
+  consoleFrom?: "session";
+}
+
+/** Um run que a tecla x pode cancelar, com o nome que o usuário vê na pergunta. */
+export interface CancelTarget {
+  id: string;
+  label: string;
+}
+
+/** O que o redutor precisa saber dos dados, calculado por quem chama. */
+export interface KeyContext {
+  attentionKeys?: (string | undefined)[];
+  /** Na mesma ordem: o runId quando o item é uma aprovação; o Enter abre direto na aba [2]. */
+  attentionApprovals?: (string | undefined)[];
+  cancelTargets?: CancelTarget[];
+  liveRuns?: number;
+  /** A lista e a transcrição, quando a view de sessão está na tela. */
+  session?: SessionKeyContext;
+}
+
+export interface KeyResult {
+  state: TuiState;
+  refresh: boolean;
+  submit?: string;
+  command?: string;
+  /** Id do run a cancelar, já confirmado. */
+  cancel?: string;
+  /** Próxima mensagem da conversa de um agente (view de sessão); `live` = o run em execução que a recebe. */
+  session?: { runId: string; message: string; live?: string };
+}
+
+export const initialTuiState = (): TuiState => ({
+  selected: 0,
+  view: "board",
+  mode: "nav",
+  input: "",
+  edit: {},
+  history: { input: [], command: [] },
+  scroll: initialScroll(),
+  chat: [],
+  sortKey: "activity",
+  sortDir: -1,
+  paused: false,
+  help: false,
+  quit: false,
+  frame: 0,
+  attentionSelected: 0,
+  attentionFrom: "board",
+  session: initialSessionState(),
+  maestroPending: 0,
+});
+
+/**
+ * Prende a seleção na CHAVE do épico: o board reordena a cada segundo, e o
+ * cursor tem que continuar no mesmo épico. Chave ausente não é esquecida (uma
+ * recarga pode vir vazia por um tick); até ela voltar, vale a posição.
+ */
+export function anchorSelection(state: TuiState, keys: string[]): TuiState {
+  const i = state.selectedKey === undefined ? -1 : keys.indexOf(state.selectedKey);
+  if (i >= 0) return { ...state, selected: i };
+  if (!keys.length) return state;
+  const selected = Math.max(0, Math.min(state.selected, keys.length - 1));
+  return { ...state, selected, selectedKey: state.selectedKey ?? keys[selected] };
+}
+/** O editor do input ativo, montado a partir do estado. */
+export const inputEditor = (state: TuiState): InputEditor => ({ ...state.edit, text: state.input, history: state.history[state.mode === "command" ? "command" : "input"] });
+
+const SS3_TO_CSI: Record<string, string> = {
+  "\u001bOA": "\u001b[A",
+  "\u001bOB": "\u001b[B",
+  "\u001bOC": "\u001b[C",
+  "\u001bOD": "\u001b[D",
+  "\u001bOH": "\u001b[H",
+  "\u001bOF": "\u001b[F",
+};
+const NAME_TO_SEQ: Record<string, string> = {
+  up: "\u001b[A",
+  down: "\u001b[B",
+  right: "\u001b[C",
+  left: "\u001b[D",
+  return: "\r",
+  enter: "\r",
+  escape: "\u001b",
+  backspace: "\u007f",
+  space: " ",
+  home: "\u001b[H",
+  end: "\u001b[F",
+  pageup: "\u001b[5~",
+  pagedown: "\u001b[6~",
+  delete: "\u001b[3~",
+};
+
+/**
+ * Normaliza a tecla pras sequências canônicas que o applyKey entende.
+ * Terminais mandam as setas de três jeitos: CSI (ESC[A), SS3 (ESC OA —
+ * modo aplicação, comum no Windows Terminal) ou só o `name` do evento
+ * keypress do Node. Sem isso, direcional "não funciona" em metade dos
+ * terminais.
+ */
+export function normalizeKey(sequence: string, key?: { name?: string; ctrl?: boolean }): string {
+  if (key?.ctrl && key.name === "c") return "\u0003";
+  if (sequence && SS3_TO_CSI[sequence]) return SS3_TO_CSI[sequence];
+  if (sequence && sequence.length > 0 && !sequence.startsWith("\u001b")) return sequence;
+  if (key?.name && NAME_TO_SEQ[key.name]) return NAME_TO_SEQ[key.name];
+  return sequence;
+}
+
+/** Redutor puro de teclas: testável sem TTY. `submit` = mensagem pro Maestro; `command` = comando pra executar sem sair da TUI. */
+export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ctx: KeyContext = {}): KeyResult {
+  const key = SS3_TO_CSI[rawKey] ?? rawKey;
+  const next: TuiState = { ...anchorSelection(state, epicKeys), chat: [...state.chat], notice: undefined };
+  let refresh = false;
+  let submit: string | undefined;
+  let command: string | undefined;
+
+  if (key === "\u0003") {
+    // Com agente trabalhando, o primeiro Ctrl+C pergunta e o segundo sai.
+    if (ctx.liveRuns && next.confirm?.kind !== "quit") next.confirm = { kind: "quit", count: ctx.liveRuns };
+    else next.quit = true;
+    return { state: next, refresh, submit, command };
+  }
+
+  if (next.confirm) {
+    const asked = next.confirm;
+    next.confirm = undefined;
+    if (key === "s" && asked.kind === "quit") next.quit = true;
+    else if (key === "s" && asked.kind === "cancel") return { state: next, refresh, cancel: asked.targets[asked.index].id };
+    else if (key === "x" && asked.kind === "cancel") next.confirm = { ...asked, index: (asked.index + 1) % asked.targets.length };
+    return { state: next, refresh };
+  }
+
+  if (next.view === "session" && next.mode === "nav" && !next.help) {
+    return applySessionKey(next, key, ctx.session ?? { items: [], total: 0, viewport: 1 }, (s, k) => applyKey(s, k, epicKeys, ctx));
+  }
+
+  const typing = next.mode === "input" || next.mode === "command" ? next.mode : undefined;
+  const setEditor = ({ text, history, ...edit }: InputEditor) => {
+    next.input = text;
+    next.edit = edit;
+    if (typing) next.history = { ...next.history, [typing]: history };
+  };
+
+  if (!typing && (key === PASTE_START || next.edit.paste !== undefined)) {
+    // Colagem fora do input é descartada: letra colada não vira atalho.
+    const { editor } = editInput(inputEditor(next), key);
+    next.edit = editor.paste === undefined ? {} : { paste: editor.paste };
+    return { state: next, refresh, submit, command };
+  }
+
+  if (typing) {
+    const edited = editInput(inputEditor(next), key);
+    if (edited.handled) {
+      setEditor(edited.editor);
+    } else if (key === "\u001b[A") {
+      setEditor(recallHistory(inputEditor(next), -1));
+    } else if (key === "\r") {
+      const { text, editor } = commitInput(inputEditor(next));
+      setEditor(editor);
+      if (typing === "input") {
+        submit = text || undefined;
+        if (submit) {
+          next.chat.push({ role: "user", text: submit });
+          next.mode = "thinking";
+        } else next.mode = "nav";
+      } else {
+        command = text || undefined;
+        next.mode = command ? "executing" : "nav";
+      }
+    } else if (key === "\u001b") {
+      next.mode = "nav";
+      next.input = "";
+      next.edit = {};
+    }
+    return { state: next, refresh, submit, command };
+  }
+  if (next.mode === "thinking" || next.mode === "executing") {
+    // Esc devolve a navegação: o trabalho continua em segundo plano e o
+    // resultado cai no chat/board quando termina — a TUI nunca é refém
+    // de um agente trabalhando.
+    if (key === "\u001b") next.mode = "nav";
+    return { state: next, refresh, submit, command };
+  }
+
+  if (next.help || next.view === "console" || next.view === "thinking") {
+    const scrollAlias: Record<string, string> = { j: "\u001b[B", k: "\u001b[A" };
+    const scrolled = scrollKey(next.scroll, scrollAlias[key] ?? key, !next.help && next.view === "thinking");
+    if (scrolled) {
+      next.scroll = scrolled;
+      return { state: next, refresh, submit, command };
+    }
+  }
+
+  if (next.help) {
+    if (key === "\u001b" || key === "\u001b[D" || key === "\r" || key === "q" || key === "?") {
+      next.help = false;
+      next.scroll = initialScroll();
+    }
+    return { state: next, refresh, submit, command };
+  }
+
+  if (key === "g" && next.view !== "attention") {
+    next.attentionFrom = next.view;
+    next.attentionSelected = 0;
+    next.view = "attention";
+    return { state: next, refresh: true };
+  }
+
+  if (next.view === "attention") {
+    const queue = ctx.attentionKeys ?? [];
+    const last = Math.max(0, queue.length - 1);
+    const at = Math.min(next.attentionSelected, last);
+    if (key === "\u001b" || key === "\u001b[D") {
+      next.view = next.attentionFrom;
+      return { state: next, refresh: true };
+    }
+    if (key === "j" || key === "\u001b[B") next.attentionSelected = Math.min(at + 1, last);
+    if (key === "k" || key === "\u001b[A") next.attentionSelected = Math.max(at - 1, 0);
+    if (key === "\r" || key === "\u001b[C") {
+      const epic = queue[at];
+      if (epic) {
+        next.view = "detail";
+        next.detailKey = epic;
+        const runId = ctx.attentionApprovals?.[at];
+        if (runId) next.detailUi = { key: epic, tab: 2, runId, scroll: 0 };
+        return { state: next, refresh: true };
+      }
+      if (queue.length) next.notice = "Este run não tem épico: não há tela pra abrir.";
+      return { state: next, refresh };
+    }
+  }
+
+  if (next.view === "console") {
+    if (key === "\u001b" || key === "\u001b[D" || key === "\r" || key === "q") {
+      next.view = next.consoleFrom ?? "board";
+      next.consoleFrom = undefined;
+      next.output = undefined;
+      next.scroll = initialScroll();
+    }
+    return { state: next, refresh, submit, command };
+  }
+
+  if (next.view === "thinking") {
+    if (key === "\u001b" || key === "\u001b[D") {
+      next.view = "detail";
+      next.scroll = initialScroll();
+      next.frozen = undefined;
+      refresh = true;
+    }
+    return { state: next, refresh, submit, command };
+  }
+
+  if (next.view === "detail" && key === "t") {
+    next.view = "thinking";
+    refresh = true;
+    return { state: next, refresh, submit, command };
+  }
+
+  if (next.view === "detail" && key === "x") {
+    const targets = ctx.cancelTargets ?? [];
+    if (targets.length) next.confirm = { kind: "cancel", targets, index: 0 };
+    else next.notice = `Nenhum run rodando em ${next.detailKey}: nada pra cancelar.`;
+    return { state: next, refresh };
+  }
+
+  switch (key) {
+    case "\t":
+      if (next.view === "board") {
+        next.view = "session";
+        next.input = next.session.draft;
+        next.edit = {};
+      }
+      break;
+    case "q":
+      // Sair encerra os agentes desta TUI: com trabalho em curso, pergunta antes.
+      if (ctx.liveRuns) next.confirm = { kind: "quit", count: ctx.liveRuns };
+      else next.quit = true;
+      break;
+    case "i":
+      next.mode = "input";
+      break;
+    case ":":
+      next.mode = "command";
+      break;
+    case "j":
+    case "\u001b[B":
+      if (next.view === "board") {
+        next.selected = Math.min(next.selected + 1, Math.max(0, epicKeys.length - 1));
+        next.selectedKey = epicKeys[next.selected] ?? next.selectedKey;
+      }
+      break;
+    case "k":
+    case "\u001b[A":
+      if (next.view === "board") {
+        next.selected = Math.max(next.selected - 1, 0);
+        next.selectedKey = epicKeys[next.selected] ?? next.selectedKey;
+      }
+      break;
+    case "\r":
+    case "\u001b[C": {
+      const epic = epicKeys[next.selected];
+      if (epic && next.view === "board") {
+        next.view = "detail";
+        next.selectedKey = epic;
+        next.detailKey = epic;
+        refresh = true;
+      }
+      break;
+    }
+    case "\u001b":
+    case "\u001b[D":
+      if (next.view === "detail") {
+        next.view = "board";
+        next.detailKey = undefined;
+        refresh = true;
+      }
+      break;
+    case "s": {
+      const i = SORT_KEYS.indexOf(next.sortKey);
+      next.sortKey = SORT_KEYS[(i + 1) % SORT_KEYS.length];
+      break;
+    }
+    case "S":
+      next.sortDir = next.sortDir === 1 ? -1 : 1;
+      break;
+    case "r":
+      refresh = true;
+      break;
+    case "p":
+      next.paused = !next.paused;
+      break;
+    case "?":
+      next.help = true;
+      next.scroll = initialScroll();
+      break;
+  }
+  return { state: next, refresh, submit, command };
+}

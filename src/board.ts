@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { renderEpics, type EpicProgress } from "./epics.js";
 import { machineLine, resourcesLabel } from "./sysinfo.js";
 import { accent, bold, dim, muted } from "./theme.js";
-import type { RunRecord } from "./types.js";
+import { runOutcome, type RunRecord } from "./types.js";
 
 /**
  * A segunda visão do CLI: o quadro de épicos. Sem daemon e sem banco:
@@ -52,8 +52,8 @@ export function boardRows(records: RunRecord[], epics?: EpicProgress[]): BoardRo
     const row = rows.get(key) ?? {
       key,
       name: key,
-      done: runs.filter((r) => r.status !== "running" && r.exitCode === 0).length,
-      total: runs.length,
+      done: runs.filter((r) => runOutcome(r) === "ok").length,
+      total: runs.filter((r) => runOutcome(r) !== "cancelled").length,
       agentsRunning: [],
       agentsUsed: [],
       costUsd: 0,
@@ -99,7 +99,7 @@ export function renderBoard(records: RunRecord[], commits: string[], epics?: Epi
   if (!records.length) lines.push("Nenhum run registrado ainda. Despache com --epic <KEY> pra ligar um run a um épico.");
   for (const [epic, runs] of groupRunsByEpic(records)) {
     const agents = [...new Set(runs.map((r) => r.agent))].join(", ");
-    const ok = runs.filter((r) => r.exitCode === 0).length;
+    const ok = runs.filter((r) => runOutcome(r) === "ok").length;
     const last = runs[runs.length - 1];
     lines.push(`${accent("▸")} ${bold(epic)} — ${runs.length} runs (${ok} ok) · agentes: ${agents} · ${resourcesLabel(runs)}`);
     lines.push(muted(`  último: ${last.startedAt} · ${last.agent} via ${last.provider} · ${last.task.slice(0, 70)}`));

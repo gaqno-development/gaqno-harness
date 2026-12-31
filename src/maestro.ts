@@ -3,7 +3,8 @@ import { dirname } from "node:path";
 import { fmtDay } from "./epics.js";
 import type { EpicProgress } from "./epics.js";
 import type { HarnessRun } from "./contract.js";
-import type { Provider, RunRecord } from "./types.js";
+import type { TranscriptEvent } from "./transcript.js";
+import { runOutcome, type Provider, type RunRecord } from "./types.js";
 
 /**
  * O Maestro: a camada de conversa ACIMA do board. Gere e acompanha
@@ -42,7 +43,7 @@ export function buildMaestroContext(data: {
   const recent = [...data.records].filter((r) => r.status !== "running").slice(-5).reverse();
   if (recent.length) {
     lines.push(``, `RUNS RECENTES:`);
-    for (const r of recent) lines.push(`- ${r.agent} via ${r.provider} · ${r.exitCode === 0 ? "ok" : `exit ${r.exitCode}`} · épico ${r.epic ?? "—"} · ${r.task.slice(0, 80)}`);
+    for (const r of recent) lines.push(`- ${r.agent} via ${r.provider} · ${{ ok: "ok", cancelled: "cancelado pelo usuário", failed: `exit ${r.exitCode}`, running: "rodando" }[runOutcome(r)]} · épico ${r.epic ?? "—"} · ${r.task.slice(0, 80)}`);
   }
   const v2active = (data.v2runs ?? []).filter((r) => !["done", "failed"].includes(r.state)).slice(0, 5);
   if (v2active.length) {
@@ -52,20 +53,77 @@ export function buildMaestroContext(data: {
   return lines.join("\n");
 }
 
-const ACTION_RE = /\[\[dispatch:\s*([^\]]+)\]\]/g;
+/** Quantos agentes uma resposta do Maestro põe pra trabalhar. */
+export const MAX_DISPATCHES = 2;
+
+/** Os nomes que o despacho aceita: sem a lista, o modelo cita agente de plugin que o harness não roda. */
+export function agentsContext(names: string[]): string {
+  return `\n\nAGENTES QUE VOCÊ PODE DESPACHAR (só estes nomes valem; no máximo ${MAX_DISPATCHES} despachos por resposta): ${names.join(", ") || "nenhum, então não emita despacho e diga isso ao usuário"}.`;
+}
+
+/**
+ * Executa os despachos da resposta e diz o que aconteceu com cada um.
+ * "Despachei" só sai depois que o agente nasceu (`start` resolveu);
+ * nome desconhecido, erro na partida e excesso aparecem com o motivo.
+ */
+export async function runDispatches(actions: MaestroAction[], names: string[], start: (action: MaestroAction) => Promise<void>): Promise<string[]> {
+  const known = actions.filter((a) => names.includes(a.agent));
+  const allowed = new Set(known.slice(0, MAX_DISPATCHES));
+  return Promise.all(
+    actions.map(async (action) => {
+      const who = `**${action.agent}**${action.epic ? ` no ${action.epic}` : ""}`;
+      if (!names.includes(action.agent)) return `- ⚠ não despachei ${who}: esse agente não existe neste harness. Disponíveis: ${names.join(", ") || "nenhum"}.`;
+      if (!allowed.has(action)) return `- ⚠ não despachei ${who}: o limite é de ${MAX_DISPATCHES} por resposta. Peça de novo quando um terminar.`;
+      try {
+        await start(action);
+        return `- ▶ despachei ${who}: ${action.task}`;
+      } catch (err) {
+        return `- ⚠ ${who} não começou: ${(err as Error).message}`;
+      }
+    }),
+  );
+}
+
+const DISPATCH_OPEN = /\[\[dispatch:\s*/g;
+
+/**
+ * Acha cada [[dispatch: …]] na resposta. A tarefa pode ter colchetes, então
+ * o fechamento é o primeiro "]]" da linha que deixa os colchetes de dentro
+ * equilibrados; sem nenhum assim, vale o primeiro.
+ */
+function findDispatches(reply: string): { start: number; end: number; body: string }[] {
+  const opens = [...reply.matchAll(DISPATCH_OPEN)];
+  return opens.flatMap((open, i) => {
+    const from = open.index + open[0].length;
+    const block = reply.slice(from, opens[i + 1]?.index);
+    const closes = [...block.matchAll(/\]\](?!\])/g)].map((m) => m.index);
+    if (!closes.length) return [];
+    const lineEnd = block.indexOf("\n", closes[0]);
+    const balanced = (body: string) => body.split("[").length === body.split("]").length;
+    const close = closes.find((at) => (lineEnd < 0 || at < lineEnd) && balanced(block.slice(0, at))) ?? closes[0];
+    return [{ start: open.index, end: from + close + 2, body: block.slice(0, close) }];
+  });
+}
+
+/** Separa os campos pelo nome, não pela vírgula: só um campo que ainda não apareceu encerra a tarefa. */
+function parseFields(body: string): Record<string, string> {
+  const marks: { name: string; at: number; from: number }[] = [];
+  for (const m of body.matchAll(/(?:^|,)\s*(agente|epico|tarefa)\s*=/g)) {
+    if (!marks.some((mark) => mark.name === m[1])) marks.push({ name: m[1], at: m.index, from: m.index + m[0].length });
+  }
+  return Object.fromEntries(
+    marks.map(({ name, from }, i) => {
+      const value = body.slice(from, marks[i + 1]?.at);
+      return [name, (name === "tarefa" ? value : value.split(",")[0]).trim()];
+    }),
+  );
+}
 
 export function parseMaestroActions(reply: string): MaestroAction[] {
-  const actions: MaestroAction[] = [];
-  for (const match of reply.matchAll(ACTION_RE)) {
-    const parts = Object.fromEntries(
-      match[1].split(",").map((kv) => {
-        const i = kv.indexOf("=");
-        return [kv.slice(0, i).trim(), kv.slice(i + 1).trim()];
-      }),
-    );
-    if (parts.agente && parts.tarefa) actions.push({ agent: parts.agente, epic: parts.epico || undefined, task: parts.tarefa });
-  }
-  return actions;
+  return findDispatches(reply).flatMap(({ body }) => {
+    const { agente, epico, tarefa } = parseFields(body);
+    return agente && tarefa ? [{ agent: agente, epic: epico || undefined, task: tarefa }] : [];
+  });
 }
 
 const IDEIA_RE = /\[\[ideia:\s*([^\]|]+)(?:\|\s*([^\]]+))?\]\]/g;
@@ -82,13 +140,17 @@ export function parseIdeiaActions(reply: string): IdeiaAction[] {
   return out;
 }
 
-export const stripActions = (reply: string): string => reply.replace(ACTION_RE, "").replace(IDEIA_RE, "").trim();
+export const stripActions = (reply: string): string =>
+  findDispatches(reply)
+    .reduceRight((text, { start, end }) => text.slice(0, start) + text.slice(end), reply)
+    .replace(IDEIA_RE, "")
+    .trim();
 
 export async function askMaestro(
   message: string,
   history: { role: "user" | "maestro"; text: string }[],
   context: string,
-  deps: { provider: Provider; agentPrompt: string; skills: string[] },
+  deps: { provider: Provider; agentPrompt: string; skills: string[]; onEvents?: (events: TranscriptEvent[]) => void },
 ): Promise<{ reply: string; actions: MaestroAction[]; ideias: IdeiaAction[] }> {
   const historyText = history
     .slice(-6)
@@ -106,7 +168,7 @@ export async function askMaestro(
     ``,
     `Responda como o Maestro: curto, direto, com os dados do retrato (nunca invente número que não está nele). Se a ação certa for despachar trabalho, emita ao final uma linha por despacho no formato EXATO: [[dispatch: agente=<nome>, epico=<KEY>, tarefa=<o que fazer>]] — o harness executa e registra. Sem despacho necessário, não emita a linha. Se surgir uma ideia que vale guardar (melhoria observada, não tarefa imediata), emita [[ideia: <título> | <observação com a evidência>]] — o harness registra no IDEIAS.md.`,
   ].join("\n");
-  const result = await deps.provider.run({ prompt, cwd: process.cwd() });
+  const result = await deps.provider.run({ prompt, cwd: process.cwd(), onEvents: deps.onEvents });
   if (result.exitCode !== 0) throw new Error(`o provedor do Maestro respondeu exit ${result.exitCode}: ${result.text.slice(0, 200)}`);
   return { reply: stripActions(result.text), actions: parseMaestroActions(result.text), ideias: parseIdeiaActions(result.text) };
 }

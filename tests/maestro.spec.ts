@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EpicProgress } from "../src/epics.js";
-import { askMaestro, buildMaestroContext, parseMaestroActions, stripActions } from "../src/maestro.js";
+import { askMaestro, buildMaestroContext, parseMaestroActions, stripActions, agentsContext, runDispatches } from "../src/maestro.js";
 import type { Provider } from "../src/types.js";
 
 const epics: EpicProgress[] = [
@@ -55,6 +55,27 @@ describe("parseMaestroActions / stripActions", () => {
     expect(parseMaestroActions(reply)).toEqual([{ agent: "dev", epic: "MTPLK-2464", task: "Montar a grade de campanhas" }]);
     expect(stripActions(reply)).toBe("Vou despachar.");
   });
+  it("tarefa com vírgula chega inteira", () => {
+    expect(parseMaestroActions("[[dispatch: agente=dev, epico=E-1, tarefa=Criar a grade, testar, e x=1, y=2]]")).toEqual([
+      { agent: "dev", epic: "E-1", task: "Criar a grade, testar, e x=1, y=2" },
+    ]);
+    expect(parseMaestroActions("[[dispatch: agente=dev, tarefa=Revisar, agente=outro]]")).toEqual([{ agent: "dev", epic: undefined, task: "Revisar, agente=outro" }]);
+  });
+  it("tarefa com colchete chega inteira e some do texto", () => {
+    for (const task of ["Corrigir itens[0] e [x]", "Corrigir itens[0]", "Tratar [[link]] do wiki", "Fechar o ] perdido", "Ler a[b[0]]"]) {
+      const reply = `Vou.\n[[dispatch: agente=dev, epico=E-1, tarefa=${task}]]\n[[dispatch: agente=qa, epico=E-2, tarefa=Testar]]`;
+      expect(parseMaestroActions(reply)).toEqual([
+        { agent: "dev", epic: "E-1", task },
+        { agent: "qa", epic: "E-2", task: "Testar" },
+      ]);
+      expect(stripActions(reply)).toBe("Vou.");
+    }
+  });
+  it("campos fora de ordem e texto na mesma linha continuam valendo", () => {
+    const reply = "A [[dispatch: tarefa=X, y, agente=dev]] B";
+    expect(parseMaestroActions(reply)).toEqual([{ agent: "dev", epic: undefined, task: "X, y" }]);
+    expect(stripActions(reply)).toBe("A  B");
+  });
   it("sem linha de dispatch, nenhuma ação", () => {
     expect(parseMaestroActions("tudo sob controle")).toEqual([]);
   });
@@ -86,5 +107,26 @@ describe("askMaestro", () => {
 
   it("provedor com exit != 0 vira erro claro", async () => {
     await expect(askMaestro("oi", [], "ctx", { provider: stub("falhou", 1), agentPrompt: "M", skills: [] })).rejects.toThrow(/exit 1/);
+  });
+});
+
+describe("runDispatches: só anuncia o que aconteceu", () => {
+  const act = (agent: string) => ({ agent, epic: "E-1", task: "tarefa" });
+  it("agente que não existe é recusado com os nomes disponíveis, sem gastar o limite", async () => {
+    const started: string[] = [];
+    const notes = await runDispatches([act("tester"), act("dev"), act("qa"), act("dev")], ["dev", "qa"], async (a) => void started.push(a.agent));
+    expect(started).toEqual(["dev", "qa"]);
+    expect(notes[0]).toMatch(/não despachei \*\*tester\*\*.*Disponíveis: dev, qa/);
+    expect(notes[1]).toContain("▶ despachei **dev** no E-1");
+    expect(notes[3]).toMatch(/não despachei \*\*dev\*\*.*limite/);
+  });
+  it("agente que falha na partida não vira despachado", async () => {
+    const [note] = await runDispatches([act("dev")], ["dev"], async () => { throw new Error("provider indisponível"); });
+    expect(note).toContain("não começou: provider indisponível");
+    expect(note).not.toContain("▶");
+  });
+  it("o Maestro recebe os nomes que valem", () => {
+    expect(agentsContext(["dev", "qa"])).toContain("dev, qa");
+    expect(agentsContext([])).toContain("não emita despacho");
   });
 });
