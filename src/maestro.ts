@@ -4,6 +4,7 @@ import { COORDINATOR } from "./coordinator.js";
 import { rememberLimits } from "./usage.js";
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
+import { CARD_FACTS_LEGEND, cardFactsLine, type CardFacts } from "./card-facts.js";
 import { fmtDay } from "./epics.js";
 import type { EpicProgress } from "./epics.js";
 import type { HarnessRun } from "./contract.js";
@@ -71,19 +72,29 @@ export function buildMaestroContext(data: {
   records: RunRecord[];
   v2runs?: HarnessRun[];
   now?: number;
+  /** Movimentação, PR e impedimento de cada card; sem isto, a linha não aparece. */
+  cards?: CardFacts;
+  /** Leituras do Jira que falharam, com o motivo. */
+  unread?: string[];
 }): string {
   const now = data.now ?? Date.now();
-  const lines: string[] = [`AGORA: ${new Date(now).toLocaleString("pt-BR")}`, ``, `ÉPICOS EM ANDAMENTO (embaixo de cada um, os cards ainda abertos):`];
+  const { cards } = data;
+  const lines: string[] = [`AGORA: ${new Date(now).toLocaleString("pt-BR")}`, ``, `ÉPICOS EM ANDAMENTO (embaixo de cada um, os cards ainda abertos):`, ...(cards ? [CARD_FACTS_LEGEND] : [])];
   if (data.epics?.length) {
     for (const { epic, childrenTotal, childrenDone, open, eta } of data.epics) {
       lines.push(
         `- ${epic.key} · ${epic.status} · ${childrenTotal ? `${childrenDone}/${childrenTotal} filhas` : `${epic.type} sem filhas: o trabalho é nele mesmo, despache com epico=${epic.key}`} · início ${fmtDay(epic.created)} · ETA ${fmtDay(eta)}${epic.duedate ? ` · prazo ${fmtDay(epic.duedate)}` : ""} · ${epic.summary}`,
       );
-      for (const child of open ?? []) lines.push(`    - ${child.key} · ${child.status} · ${child.summary.slice(0, 110)}`);
+      if (cards) lines.push(`    ${cardFactsLine(epic, data.records, cards, now)}`);
+      for (const child of open ?? []) {
+        lines.push(`    - ${child.key} · ${child.status} · ${child.summary.slice(0, 110)}`);
+        if (cards) lines.push(`        ${cardFactsLine(child, data.records, cards, now)}`);
+      }
     }
-  } else {
+  } else if (!data.unread?.length) {
     lines.push("- (tracker não conectado ou sem épicos)");
   }
+  for (const what of data.unread ?? []) lines.push(`- não consultado: ${what}`);
   const running = data.records.filter((r) => r.status === "running");
   lines.push(``, `AGENTES TRABALHANDO AGORA: ${running.length}`);
   for (const r of running) lines.push(`- ${r.agent} via ${r.provider} · épico ${r.epic ?? "—"}${r.card ? ` · card ${r.card}` : ""} · há ${Math.round((now - Date.parse(r.startedAt)) / 1000)}s · ${r.task}`);
