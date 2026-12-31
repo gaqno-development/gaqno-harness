@@ -12,6 +12,7 @@ import { detailScroll } from "./detail-view.js";
 import { attentionItems, cancelTargets } from "./attention.js";
 import type { CompletionSource } from "./complete.js";
 import { renderTui } from "./render.js";
+import { animateLines, clockFrame, STEP_MS } from "./animate.js";
 import type { AgentFiles } from "../filetree.js";
 import { selectedAgent } from "./detail-view.js";
 import { enqueueTurn } from "./state.js";
@@ -69,7 +70,7 @@ const LEAVE_SCREEN = "\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l";
 export type CommandResult = { output: string } | { interactive: true; run: () => Promise<string> };
 
 export async function runTui(
-  load: (view: { detailKey?: string }) => Promise<TuiData>,
+  load: (view: { detailKey?: string; background?: boolean }) => Promise<TuiData>,
   opts?: {
     /** `shown`: turno automático, com o texto curto que a conversa mostra no lugar da mensagem. */
     onMaestro?: (message: string, history: ChatEntry[], shown?: string) => Promise<string>;
@@ -126,7 +127,7 @@ export async function runTui(
   const stdin = process.stdin;
   process.stdout.write(ENTER_SCREEN);
   const { splashFrames } = await import("../ascii.js");
-  let data = await splashFrames("carregando épicos, agentes e tracker…", () => load({}));
+  let data = await splashFrames("carregando…", () => load({ background: true }), 150);
   stdin.setRawMode?.(true);
   stdin.resume();
   emitKeypressEvents(stdin);
@@ -149,9 +150,11 @@ export async function runTui(
     state = measurePanel(data, state, Date.now(), cols, rows);
     const view = fitRows(renderTui(data, state, Date.now(), cols, rows).split("\n"), rows).join("\n");
     const lines = frameLines(hub ? decorateScreen(view, liveUi, liveScreen(hub)) : view, cols).split("\n");
+    for (const [i, line] of animateLines(lines, clockFrame(Date.now()))) lines[i] = line;
     const viewKey = `${state.view}:${state.detailKey ?? ""}:${liveUi.permission.open}:${Boolean(hub?.pending().length)}`;
     if (forceFull || !lastFrame || viewKey !== lastViewKey) {
-      process.stdout.write("\x1b[2J\x1b[H" + lines.join("\n"));
+      // Trocar de aba escreve por cima e limpa a sobra: apagar tudo antes fazia a tela piscar.
+      process.stdout.write(`${forceFull ? "\x1b[2J" : ""}\x1b[H${lines.join("\n")}\x1b[J`);
       forceFull = false;
     } else {
       // Redraw por diferença: só as linhas que mudaram são reescritas —
@@ -169,7 +172,7 @@ export async function runTui(
     // Um tick ruim (spawn que falha, tracker que cai) nunca derruba a
     // TUI: mantém o último quadro bom e tenta de novo no próximo tick.
     try {
-      const loaded = await load({ detailKey: state.view === "detail" || state.view === "thinking" ? state.detailKey : undefined });
+      const loaded = await load({ detailKey: state.view === "detail" || state.view === "thinking" ? state.detailKey : undefined, background: true });
       data = { ...loaded, sessions: data.sessions, completion: data.completion, info: data.info, files: data.files, logs: data.logs, mcp: data.mcp, revisor: data.revisor, deps: data.deps, permissions: data.permissions };
     } catch {
       // quadro anterior preservado
@@ -178,6 +181,12 @@ export async function runTui(
   const refreshSessions = () => {
     if (opts?.loadSessions) data = { ...data, sessions: { ...opts.loadSessions(state.session.open), live: hub?.sessions().map((s) => s.runId) } };
   };
+  /** Muda quando alguma conversa ganhou linha ou algum run mudou de estado. */
+  const sessionStamp = (): string => {
+    const s = data.sessions;
+    return s ? [s.main.length, ...Object.entries(s.transcripts).map(([id, events]) => `${id}:${events.length}`), ...s.records.map((r) => `${r.status}${r.updatedAt ?? ""}`)].join("|") : "";
+  };
+  let drawnSessions = "";
   // Relido quando um @ ou / é digitado: arquivo novo entra sem reabrir a TUI, e a tecla não espera o disco.
   let completionAt = 0;
   const refreshCompletion = async () => {
@@ -273,10 +282,26 @@ export async function runTui(
     if (!state.paused && state.mode !== "input" && state.mode !== "command") await Promise.all([reload(), refreshInfo()]);
     draw();
   }, 1_000);
+  // Entre um redesenho e outro só as marcas em movimento andam.
+  const animationTimer =
+    process.env.HARNESS_ANIMATION === "0"
+      ? undefined
+      : setInterval(() => {
+          if (suspended || !lastFrame) return;
+          let out = "";
+          for (const [i, line] of animateLines(lastFrame, clockFrame(Date.now()))) {
+            lastFrame[i] = line;
+            out += `\x1b[${i + 1};1H${line}`;
+          }
+          if (out) process.stdout.write(out);
+        }, STEP_MS);
   const sessionTimer = setInterval(() => {
     if (state.view !== "session") return;
     refreshSessions();
-    draw();
+    const seen = sessionStamp();
+    // O relógio de 1 s já redesenha; aqui só o que chegou de novo vale um quadro.
+    if (seen !== drawnSessions) draw();
+    drawnSessions = seen;
   }, 500);
 
   const asked = new Map<string, string>();
@@ -500,6 +525,7 @@ export async function runTui(
         else state = { ...state, view: "console", output: { title: "⛔ cancelar run", lines: message.split("\n") } };
         await reload();
       } else if (result.refresh) {
+        draw(); // a tela muda na hora; os dados chegam em seguida
         await reload();
       }
       if (state.quit) resolve();
@@ -510,6 +536,7 @@ export async function runTui(
 
   suspended = true;
   clearInterval(timer);
+  clearInterval(animationTimer);
   offLive?.();
   clearInterval(sessionTimer);
   clearInterval(filesTimer);

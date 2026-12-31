@@ -42,7 +42,7 @@ export function renderRevisor(data: TuiData, state: TuiState, now: number, fullW
     const day = page.recent.filter((r) => now - r.review.at < 86_400_000);
     const count = (s: ReviewState) => day.filter((r) => r.review.state === s).length;
     lines.push(clip(muted(`últimas 24 h: ${day.length} reviews · ✅ ${count("APPROVED")} · 🔴 ${count("CHANGES_REQUESTED")} · 💬 ${count("COMMENTED")} · lido às ${new Date(page.at).toLocaleTimeString("pt-BR", { hour12: false })}${loading ? " · relendo…" : ""}`), width), ``);
-  } else if (!page) lines.push(muted("consultando o GitHub…"), ``);
+  } else if (!page) lines.push(`${accent(SPINNER[state.frame % SPINNER.length])} ${muted("consultando o GitHub…")}`, ``);
   if (auto) lines.splice(lines.length - 1, 0, clip(`${bold("Revisão automática:")} ${oneLine(auto)} ${muted("· a liga e pausa")}`, width));
   const hints = wrapItems("↑/↓: escolher · v: o agente revisa · m: mandar ao Maestro · Enter: abrir no navegador · r: reler · Tab: próxima aba".split(" · "), width);
   const dock = dockLines(state, SPINNER[state.frame % SPINNER.length], width, hints, Math.max(2, height - lines.length - 3), 4, workingLine(data, now));

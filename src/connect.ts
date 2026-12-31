@@ -1,3 +1,4 @@
+import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { createBoardProvider, parseBoardChoice } from "./boardprovider.js";
@@ -119,46 +120,52 @@ export interface ConnectionItem {
  */
 export async function connectionStatus(existing?: HarnessConfig): Promise<ConnectionItem[]> {
   const cfg = existing ?? (await loadConfig());
-  const items: ConnectionItem[] = [];
-  for (const id of ["claude-code", "codex"]) {
+  const cli = async (id: string, label: string): Promise<ConnectionItem> => {
     const a = await PROVIDERS[id].available();
-    items.push({ id, label: id === "claude-code" ? "Claude Code" : "Codex", ok: a.ok, detail: a.detail, missing: a.ok ? undefined : "install" });
-  }
-  const orKey = process.env.OPENROUTER_API_KEY ?? cfg.openrouterApiKey;
-  if (!orKey) {
-    items.push({ id: "openrouter", label: "OpenRouter", ok: false, detail: "sem chave de API", missing: "key" });
-  } else {
-    const v = await validateOpenRouterKey(orKey);
-    items.push({ id: "openrouter", label: "OpenRouter", ok: v.ok, detail: v.detail, missing: v.ok ? undefined : "key" });
-  }
-  const ollamaHost = process.env.OLLAMA_HOST ?? cfg.ollama?.host ?? "http://localhost:11434";
-  const ollama = await validateOllama(ollamaHost);
-  items.push({
-    id: "ollama",
-    label: "Ollama",
-    ok: ollama.ok && ollama.models.length > 0,
-    detail: ollama.ok ? `${ollama.detail}${cfg.ollama?.model ? ` · padrão: ${cfg.ollama.model}` : ""}` : ollama.detail,
-    missing: !ollama.ok ? "server" : ollama.models.length === 0 ? "model" : undefined,
-  });
+    return { id, label, ok: a.ok, detail: a.detail, missing: a.ok ? undefined : "install" };
+  };
+  const openrouter = async (): Promise<ConnectionItem> => {
+    const key = process.env.OPENROUTER_API_KEY ?? cfg.openrouterApiKey;
+    if (!key) return { id: "openrouter", label: "OpenRouter", ok: false, detail: "sem chave de API", missing: "key" };
+    const v = await validateOpenRouterKey(key);
+    return { id: "openrouter", label: "OpenRouter", ok: v.ok, detail: v.detail, missing: v.ok ? undefined : "key" };
+  };
+  const ollama = async (): Promise<ConnectionItem> => {
+    const v = await validateOllama(process.env.OLLAMA_HOST ?? cfg.ollama?.host ?? "http://localhost:11434");
+    return {
+      id: "ollama",
+      label: "Ollama",
+      ok: v.ok && v.models.length > 0,
+      detail: v.ok ? `${v.detail}${cfg.ollama?.model ? ` · padrão: ${cfg.ollama.model}` : ""}` : v.detail,
+      missing: !v.ok ? "server" : v.models.length === 0 ? "model" : undefined,
+    };
+  };
   // O BRAIN (ai-memory) é opcional por desenho: aparece no status, mas
   // nunca vira pendência — sem ele o harness usa a memória local.
-  try {
-    const { AiMemoryClient } = await import("./aimemory.js");
-    const brainUp = await new AiMemoryClient().available();
-    items.push({ id: "ai-memory", label: "BRAIN", ok: brainUp, detail: brainUp ? "ai-memory acessível" : "ai-memory não detectado (opcional)" });
-  } catch {
-    items.push({ id: "ai-memory", label: "BRAIN", ok: false, detail: "ai-memory não detectado (opcional)" });
-  }
+  const brain = async (): Promise<ConnectionItem> => {
+    const up = await import("./aimemory.js").then(({ AiMemoryClient }) => new AiMemoryClient().available()).catch(() => false);
+    return { id: "ai-memory", label: "BRAIN", ok: up, detail: up ? "ai-memory acessível" : "ai-memory não detectado (opcional)" };
+  };
   // O board é uma escolha: Jira, GitHub Projects, etc. O item mostra o
   // provedor ATIVO e o estado real da autenticação dele.
-  const board = createBoardProvider(cfg);
-  if (!board) {
-    items.push({ id: "board", label: "Board", ok: false, detail: "nenhum board escolhido (Jira, GitHub Projects, …)", missing: "config" });
-  } else {
-    const v = await board.authStatus();
-    items.push({ id: "board", label: `Board (${board.label})`, ok: v.ok, detail: v.detail, missing: v.ok ? undefined : "config" });
-  }
-  return items;
+  const board = async (): Promise<ConnectionItem> => {
+    const provider = createBoardProvider(cfg);
+    if (!provider) return { id: "board", label: "Board", ok: false, detail: "nenhum board escolhido (Jira, GitHub Projects, …)", missing: "config" };
+    const v = await provider.authStatus();
+    return { id: "board", label: `Board (${provider.label})`, ok: v.ok, detail: v.detail, missing: v.ok ? undefined : "config" };
+  };
+  // Nenhuma depende da outra: juntas, a espera é a da mais lenta, e não a soma.
+  return Promise.all([cli("claude-code", "Claude Code"), cli("codex", "Codex"), openrouter(), ollama(), brain(), board()]);
+}
+
+/**
+ * O essencial está configurado nesta máquina? Só olha o que é local (CLI
+ * instalado e Jira preenchido), para a tela abrir sem esperar a rede. Jira que
+ * recusa o acesso aparece na própria aba de épicos.
+ */
+export async function readyLocally(): Promise<boolean> {
+  if (!new JiraRestTracker(jiraConfigFromEnv()).configured().ok) return false;
+  return (await Promise.all(["claude-code", "codex"].map((id) => PROVIDERS[id].available()))).some((a) => a.ok);
 }
 
 const AI_ITEM_IDS = ["claude-code", "codex", "openrouter", "ollama"];

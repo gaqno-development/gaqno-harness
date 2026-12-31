@@ -1,8 +1,8 @@
 import { loadLessons, memoryNews } from "../rolememory.js";
-import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { LiveHub } from "../live.js";
-import { ownerState, runAndRecord } from "../run.js";
+import { runAndRecord } from "../run.js";
+import { RunFiles } from "../run-files.js";
 import { TranscriptReader, type TranscriptEvent, type TranscriptLog } from "../transcript.js";
 import type { Provider, RunRecord } from "../types.js";
 import { blockedReason, buildChains, visibleChains } from "./session-model.js";
@@ -22,41 +22,16 @@ export interface SessionsData {
  * mtime e tamanho, transcrição pelo que cresceu.
  */
 export class SessionStore {
-  private readonly records = new Map<string, { stamp: string; record: RunRecord }>();
+  private readonly files: RunFiles;
   private readonly readers = new Map<string, TranscriptReader>();
   private readonly main?: TranscriptReader;
   constructor(private readonly runsDir: string, mainPath?: string) {
+    this.files = new RunFiles(runsDir);
     if (mainPath) this.main = new TranscriptReader(mainPath);
   }
 
-  private readRecords(): RunRecord[] {
-    let files: string[] = [];
-    try {
-      files = readdirSync(this.runsDir).filter((f) => f.endsWith(".json"));
-    } catch {
-      return [];
-    }
-    for (const known of this.records.keys()) if (!files.includes(known)) this.records.delete(known);
-    for (const file of files) {
-      const path = join(this.runsDir, file);
-      try {
-        const { mtimeMs, size } = statSync(path);
-        const stamp = `${mtimeMs}:${size}`;
-        if (this.records.get(file)?.stamp === stamp) continue;
-        const record = JSON.parse(readFileSync(path, "utf8")) as RunRecord;
-        // .json alheio na pasta não é run: fica fora em vez de quebrar a tela.
-        if (typeof record?.id !== "string" || typeof record.agent !== "string" || typeof record.startedAt !== "string") continue;
-        this.records.set(file, { stamp, record });
-      } catch {
-        // lido no meio da escrita: vale o último bom até o próximo tick
-      }
-    }
-    // O dono pode morrer sem regravar o record: isso se vê na hora, não no arquivo.
-    return [...this.records.values()].map(({ record }) => (record.status === "running" && ownerState(record) === "dead" ? { ...record, orphan: true } : record));
-  }
-
   load(open: string): SessionsData {
-    const records = this.readRecords();
+    const records = this.files.read();
     const transcripts: Record<string, TranscriptEvent[]> = {};
     for (const run of visibleChains(records, open).flatMap((c) => c.runs)) {
       const reader = this.readers.get(run.id) ?? new TranscriptReader(join(this.runsDir, `${run.id}.jsonl`));

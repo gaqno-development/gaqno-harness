@@ -9,6 +9,7 @@ import { latestLimits, providerUsage, renderProviderSparks, renderProviderUsage 
 import { attentionItems } from "./attention.js";
 import { fmtActivity, PULSE, SPINNER } from "./format.js";
 import { dockLines, workingLine } from "./dock.js";
+import { epicPreview } from "./epic-preview.js";
 import { header, roomyHeader } from "./header.js";
 import { clip, oneLine, spread } from "./text.js";
 import { anchorSelection, type TuiData, type TuiState } from "./state.js";
@@ -29,12 +30,20 @@ function shownRows(data: TuiData, state: TuiState): BoardRow[] {
   return sortRows(state.board ? rows.filter((row) => boardOf(row.key) === state.board) : rows, state.sortKey, state.sortDir).sort((a, b) => rank(b) - rank(a));
 }
 
+/** De quando são os épicos, só quando isso importa: relendo depois de um tempo parado, ou sem resposta. */
+function trackerNote({ tracker }: TuiData): string {
+  if (!tracker) return "";
+  const from = tracker.at ? `dados das ${new Date(tracker.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : "";
+  if (tracker.error) return warn(` · o Jira não respondeu${from ? `, ${from}` : ""}: ${oneLine(tracker.error)}${/respondeu 40[13]/.test(tracker.error) ? " · acesso recusado: rode gaqno-harness connect" : ""}`);
+  return tracker.loading && Date.now() - tracker.at > 60_000 ? ` · ${accent(SPINNER[0])} ${muted(`lendo o Jira…${from ? ` ${from}` : ""}`)}` : "";
+}
+
 /** Os quadros com a contagem de abertos, e o motivo de quem não pôde ser lido. */
 function boardsLine(data: TuiData, state: TuiState): string | undefined {
   const hidden = data.hidden ?? [];
   const away = hidden.length ? (state.showHidden ? accent(bold(`[Ocultos ${hidden.length}]`)) + muted(" h devolve à lista · H volta") : muted(` · Ocultos ${hidden.length} (H mostra)`)) : "";
   if (state.showHidden) return away || muted("Nenhum épico oculto · H volta");
-  if (!data.boards?.length) return away || undefined;
+  if (!data.boards?.length) return (away + trackerNote(data)).replace(/^((?:\x1b\[[0-9;]*m)*) · /, "$1") || undefined;
   const epics = (data.epics ?? []).filter((e) => !hidden.includes(e.epic.key));
   const tab = (id: string | undefined, text: string) => (state.board === id ? accent(bold(`[${text}]`)) : muted(` ${text} `));
   const broken = data.boards.find((b) => b.error);
@@ -42,6 +51,7 @@ function boardsLine(data: TuiData, state: TuiState): string | undefined {
     tab(undefined, `Todos ${epics.length}`) +
     data.boards.filter((b) => b.projeto).map((b) => tab(b.projeto, `${oneLine(b.nome)} ${b.error ? "⚠" : epics.filter((e) => boardOf(e.epic.key) === b.projeto).length}`)).join("") +
     away +
+    trackerNote(data) +
     (broken ? warn(` · não li ${oneLine(broken.nome)}: ${oneLine(broken.error!)}`) : "")
   );
 }
@@ -80,8 +90,12 @@ const COLUMNS: Column[] = [
     id: "agents",
     label: "AGENTES",
     width: 24,
-    cell: (row, { pulse }) =>
-      [...row.agentsRunning.map((a) => `${a} ${accent(pulse)}`), ...row.agentsUsed.filter((a) => !row.agentsRunning.includes(a))].join(", ") || muted("—"),
+    cell: (row, { pulse }) => {
+      const rest = row.agentsUsed.filter((a) => !row.agentsRunning.includes(a));
+      if (!row.agentsRunning.length) return muted(rest.join(", ") || "—");
+      // Quem trabalha aparece pelo nome; quem já terminou vira um número.
+      return `${row.agentsRunning.map((a) => `${accent(pulse)} ${a}`).join(" ")}${rest.length ? muted(` +${rest.length}`) : ""}`;
+    },
   },
   {
     id: "cost",
@@ -176,6 +190,7 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   if (!rows.length) {
     if (state.showHidden) tableLines.push("Nenhum épico oculto. H volta para a lista.");
     else if (state.board) tableLines.push("Nada aberto com você neste quadro. b mostra o próximo.");
+    else if (data.tracker?.loading) tableLines.push(`${accent(spin)} ${muted("lendo os épicos no Jira…")}`);
     else tableLines.push("Nenhum épico ou run ainda. Despache com --epic <KEY> ou fale com o Maestro (i).");
   } else {
     const tableHeight = budget - panelsHeight;
@@ -194,6 +209,11 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
       tableLines.push(isSelected ? selectedStyle(text) : text);
     });
     if (showIndicator) tableLines.push(muted(`  ↑ ${first} acima · ↓ ${rows.length - first - visible} abaixo`));
+    // Sobrou tela embaixo da lista: o épico escolhido se explica sem precisar abrir.
+    if (!scrolls && Number.isFinite(tableHeight)) {
+      const preview = epicPreview(data, rows[selected].key, now, tableWidth, Math.min(12, tableHeight - tableLines.length - 1));
+      if (preview.length) tableLines.push(``, ...preview);
+    }
   }
 
   const body: string[] = [];

@@ -24,11 +24,13 @@ export interface TuiData {
   epics?: EpicProgress[];
   /** Os quadros acompanhados, quando há boards.json. */
   boards?: import("../boards.js").BoardStatus[];
+  /** A leitura dos épicos: de quando é, se outra está em curso e por que a última falhou. */
+  tracker?: { at: number; loading: boolean; error?: string };
   /** O que não deu para ler do tracker agora, com o motivo. */
   unread?: string[];
   v2runs?: HarnessRun[];
   budgets?: import("../usage.js").Budgets;
-  detail?: { children: TrackerIssue[]; v2runs: HarnessRun[]; diff?: WorkDiff; events?: TraceEvent[] };
+  detail?: { loading?: boolean; children: TrackerIssue[]; v2runs: HarnessRun[]; diff?: WorkDiff; events?: TraceEvent[] };
   /** Dados da view de sessão (lidos à parte, sem esperar o tracker). */
   sessions?: SessionsData;
   /** O texto das abas Ideias, Memória e Agentes. */

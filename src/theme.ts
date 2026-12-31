@@ -72,10 +72,10 @@ export function sparkline(values: number[]): string {
 
 const GRADIENT_STOPS = [27, 33, 39, 45, 51, 45, 39, 33];
 
-/** Texto com gradiente da marca (azul → ciano); sem cor, devolve o texto puro. */
-export function gradientText(text: string): string {
+/** Texto com gradiente da marca (azul → ciano), deslocado por `shift` para andar; sem cor, devolve o texto puro. */
+export function gradientText(text: string, shift = 0): string {
   if (!enabled) return text;
-  return [...text].map((ch, i) => (ch === " " ? ch : `\x1b[38;5;${GRADIENT_STOPS[i % GRADIENT_STOPS.length]}m${ch}`)).join("") + "\x1b[0m";
+  return [...text].map((ch, i) => (ch === " " ? ch : `\x1b[38;5;${GRADIENT_STOPS[(i + shift) % GRADIENT_STOPS.length]}m${ch}`)).join("") + "\x1b[0m";
 }
 
 /** Barra de uso (RAM): verde < 70%, âmbar < 90%, vermelho acima. */
@@ -100,9 +100,16 @@ function cellWidth(grapheme: string): number {
   return ZERO_WIDTH.test(grapheme) ? 0 : WIDE.test(grapheme) ? 2 : 1;
 }
 
+/**
+ * Texto em que cada caractere ocupa uma célula: latim com acento já composto,
+ * pontuação, setas, molduras, blocos e o spinner. É quase tudo que a tela
+ * mostra, e segmentar grafemas dela a cada quadro era o maior gasto do redesenho.
+ */
+const SINGLE = /^[\x20-\x7e\xa1-\xac\xae-\u02ff\u2010-\u2027\u2030-\u205e\u2190-\u22ff\u2500-\u25fc\u25ff\u2800-\u28ff]*$/;
+
 export function visibleWidth(text: string): number {
-  const plain = text.replace(ANSI, "");
-  if (/^[\x20-\x7e]*$/.test(plain)) return plain.length;
+  const plain = text.includes("\x1b") ? text.replace(ANSI, "") : text;
+  if (SINGLE.test(plain)) return plain.length;
   let width = 0;
   for (const { segment } of graphemes.segment(plain)) width += cellWidth(segment);
   return width;
@@ -116,6 +123,12 @@ export function truncateVisible(text: string, width: number): string {
   for (const part of text.split(/(\x1b\[[0-9;]*m)/)) {
     if (part.startsWith("\x1b[")) {
       out += part;
+      continue;
+    }
+    if (SINGLE.test(part)) {
+      if (count + part.length > width) return `${out}${part.slice(0, width - count)}\x1b[0m`;
+      out += part;
+      count += part.length;
       continue;
     }
     for (const { segment } of graphemes.segment(part)) {
