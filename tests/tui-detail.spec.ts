@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessRun, TraceEvent } from "../src/contract.js";
+import { visibleWidth } from "../src/theme.js";
 import { TraceStore } from "../src/trace.js";
 import { decideRun, epicEvents, lastRejection, readWorkDiff } from "../src/tui/detail-data.js";
 import { applyDetailKey, detailUi } from "../src/tui/detail-state.js";
@@ -78,6 +79,21 @@ describe("abas do detalhe", () => {
     expect(approval).not.toContain("AGENTES NO ÉPICO");
     expect(render(data, press(open(), data, ["3"]).state)).toContain("plano com 1 tarefa");
     expect(render(data, press(open(), data, ["3", "1"]).state)).toContain("AGENTES NO ÉPICO");
+  });
+
+  it("a árvore agrupa as filhas por andamento, não repete aviso de vazio e cabe na largura e na altura", () => {
+    const child = (key: string, category: "done" | "indeterminate" | "new") => ({ key, summary: "título longo ".repeat(20), status: "Situação", type: "Task", category });
+    const data = dataWith([], { children: [child("E-1", "done"), child("E-2", "new"), child("E-3", "indeterminate")] });
+    for (const [w, h] of [[80, 24], [237, 43]] as const) {
+      const out = renderTui(data, open(), Date.now(), w, h);
+      expect(out.split("\n")).toHaveLength(h);
+      for (const l of out.split("\n")) expect(visibleWidth(l)).toBeLessThan(w);
+      expect(out).not.toContain("sem agentes");
+    }
+    const all = render(data, open());
+    const order = ["EM ANDAMENTO 1", "E-3", "A FAZER 1", "E-2", "CONCLUÍDAS 1", "E-1"].map((t) => all.indexOf(t));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order[0]).toBeGreaterThan(-1);
   });
 
   it("no board as teclas do detalhe não são interceptadas", () => {

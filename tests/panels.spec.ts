@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { applyKey, chatLines, initialTuiState, measurePanel, normalizeKey, renderTui, type TuiData, type TuiState } from "../src/tui.js";
+import type { RunRecord } from "../src/types.js";
+import { visibleWidth } from "../src/theme.js";
+import { chatTail, dockLines } from "../src/tui/dock.js";
+import { applyKey, initialTuiState, measurePanel, normalizeKey, renderTui, type TuiData, type TuiState } from "../src/tui.js";
 import type { RunRecord } from "../src/types.js";
 
 const UP = "\u001b[A";
@@ -125,23 +128,40 @@ describe("input nos modos i e :", () => {
 });
 
 describe("resumo da conversa e fronteira : × i", () => {
-  it("cada fala ocupa uma linha na largura, com reticências quando corta", () => {
-    const state = { ...initialTuiState(), chat: [{ role: "maestro" as const, text: "palavra ".repeat(80) }] };
-    const lines = chatLines(state, "", 60).filter(Boolean);
-    expect(lines).toHaveLength(1);
-    expect(lines[0].endsWith("…")).toBe(true);
-    expect([...lines[0]].length).toBeLessThanOrEqual(60);
+  const plainState = (patch: Partial<TuiState>): TuiState => ({ ...initialTuiState(), ...patch });
+
+  it("a resposta sai com o markdown desenhado, no limite de linhas, e diz quanto falta", () => {
+    const text = `Despacho **3 frentes**:\n\n${Array.from({ length: 20 }, (_, i) => `${i + 1}. **E-${i}**: item`).join("\n")}`;
+    const lines = chatTail(plainState({ chat: [{ role: "user", text: "continue" }, { role: "maestro", text }] }), 60, 8);
+    expect(lines).toHaveLength(8);
+    expect(lines[0]).toBe("❯ continue");
+    expect(lines[1]).toBe("⏺ Despacho 3 frentes:");
+    expect(lines.join("\n")).not.toContain("**");
+    expect(lines.at(-1)).toMatch(/\+\d+ linhas · Tab abre a conversa/);
+    for (const l of lines) expect(visibleWidth(l)).toBeLessThanOrEqual(60);
   });
 
   it("o input diz com quem você está falando", () => {
-    expect(chatLines({ ...initialTuiState(), mode: "command" }, "", 80).join("\n")).toMatch(/comando exato/);
-    expect(chatLines({ ...initialTuiState(), mode: "input" }, "", 80).join("\n")).toMatch(/conversa com a IA/);
+    expect(dockLines(plainState({ mode: "command" }), "", 80, ["q: sair"]).at(-1)).toMatch(/comando exato/);
+    expect(dockLines(plainState({ mode: "input" }), "", 80, ["q: sair"]).at(-1)).toMatch(/conversa com a IA/);
   });
 
-  it("o input é a última linha não vazia: é o contrato com o corte de altura do board", () => {
-    for (const mode of ["input", "command"] as const) {
-      const lines = chatLines({ ...initialTuiState(), mode, input: "a\nb" }, "", 80).filter(Boolean);
-      expect(lines.at(-1)).toMatch(/b▌$/);
+  it("faltando altura saem a conversa e as réguas, nunca o texto digitado nem os atalhos", () => {
+    const chat = [{ role: "maestro" as const, text: "resposta" }];
+    for (const room of [2, 3, 4, 6, 20]) {
+      const lines = dockLines(plainState({ chat, mode: "input", input: "oi" }), "", 80, ["a", "q: sair"], room);
+      expect(lines.length).toBeLessThanOrEqual(room);
+      expect(lines.join("\n")).toContain("oi▌");
+    }
+    expect(dockLines(plainState({ chat }), "", 80, ["a", "q: sair"], 1)).toEqual(["q: sair"]);
+  });
+
+  it("agente trabalhando aparece no pé de qualquer tela, com o que ele está fazendo", () => {
+    const now = Date.parse("2026-12-30T12:00:00.000Z");
+    const run = { id: "a", agent: "dev", provider: "fake", mode: "dispatch", task: "t", epic: "E-1", startedAt: "2026-12-30T11:59:00.000Z", durationMs: 0, exitCode: 0, output: "", status: "running", activity: "Bash: npm test" } as RunRecord;
+    const data: TuiData = { records: [run], commits: [] };
+    for (const view of [{}, { view: "detail" as const, detailKey: "E-2" }, { view: "attention" as const }]) {
+      expect(renderTui(data, plainState(view), now, 100, 30)).toContain("dev no E-1 há 1m00s · Bash: npm test");
     }
   });
 

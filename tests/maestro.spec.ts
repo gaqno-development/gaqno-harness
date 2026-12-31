@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EpicProgress } from "../src/epics.js";
-import { askMaestro, buildMaestroContext, parseMaestroActions, stripActions } from "../src/maestro.js";
+import { askMaestro, buildMaestroContext, parseMaestroActions, stripActions, agentsContext, runDispatches } from "../src/maestro.js";
 import type { Provider } from "../src/types.js";
 
 const epics: EpicProgress[] = [
@@ -107,5 +107,26 @@ describe("askMaestro", () => {
 
   it("provedor com exit != 0 vira erro claro", async () => {
     await expect(askMaestro("oi", [], "ctx", { provider: stub("falhou", 1), agentPrompt: "M", skills: [] })).rejects.toThrow(/exit 1/);
+  });
+});
+
+describe("runDispatches: só anuncia o que aconteceu", () => {
+  const act = (agent: string) => ({ agent, epic: "E-1", task: "tarefa" });
+  it("agente que não existe é recusado com os nomes disponíveis, sem gastar o limite", async () => {
+    const started: string[] = [];
+    const notes = await runDispatches([act("tester"), act("dev"), act("qa"), act("dev")], ["dev", "qa"], async (a) => void started.push(a.agent));
+    expect(started).toEqual(["dev", "qa"]);
+    expect(notes[0]).toMatch(/não despachei \*\*tester\*\*.*Disponíveis: dev, qa/);
+    expect(notes[1]).toContain("▶ despachei **dev** no E-1");
+    expect(notes[3]).toMatch(/não despachei \*\*dev\*\*.*limite/);
+  });
+  it("agente que falha na partida não vira despachado", async () => {
+    const [note] = await runDispatches([act("dev")], ["dev"], async () => { throw new Error("provider indisponível"); });
+    expect(note).toContain("não começou: provider indisponível");
+    expect(note).not.toContain("▶");
+  });
+  it("o Maestro recebe os nomes que valem", () => {
+    expect(agentsContext(["dev", "qa"])).toContain("dev, qa");
+    expect(agentsContext([])).toContain("não emita despacho");
   });
 });

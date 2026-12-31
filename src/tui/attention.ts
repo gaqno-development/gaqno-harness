@@ -1,9 +1,10 @@
 import type { HarnessRun } from "../contract.js";
-import { accent, bold, danger, dim, muted, padEndVisible, selected as selectedStyle, warn } from "../theme.js";
+import { accent, bold, danger, muted, padEndVisible, selected as selectedStyle, warn } from "../theme.js";
 import { lastMessage } from "../tree.js";
 import { runOutcome, STEP_TIMEOUT_MS, type RunRecord } from "../types.js";
 import { fmtDuration, heartbeat, heartbeatLabel, SPINNER } from "./format.js";
-import { chatLines } from "./panels.js";
+import { dockLines, workingLine } from "./dock.js";
+import { clip, fit, oneLine } from "./text.js";
 import type { CancelTarget, TuiData, TuiState } from "./state.js";
 
 const FAILURE_WINDOW_MS = 24 * 60 * 60_000;
@@ -80,10 +81,11 @@ const GROUPS: { kind: AttentionItem["kind"]; title: string }[] = [
 const VISIBLE = 10;
 
 /** A fila de atenção (tecla g): o que precisa do usuário, de qualquer épico. */
-export function renderAttention(data: TuiData, state: TuiState, now: number): string {
+export function renderAttention(data: TuiData, state: TuiState, now: number, fullWidth = 100, height = Infinity): string {
+  const width = Math.max(20, fullWidth - 1);
   const items = attentionItems(data, now);
   const at = Math.min(state.attentionSelected, Math.max(0, items.length - 1));
-  const lines = [`${accent("◆")} ${bold("GAQNO HARNESS")} ${muted(`· ATENÇÃO (${items.length})`)}`, ``, ...chatLines(state, SPINNER[state.frame % SPINNER.length])];
+  const lines = [`${accent("◆")} ${bold("GAQNO HARNESS")} ${muted(`· ATENÇÃO (${items.length})`)}`, ``];
   if (!items.length) lines.push(muted("Nada precisa de você agora."), ``);
   // Janela em volta da seleção: fila longa não empurra o item escolhido pra fora da tela.
   const from = Math.max(0, Math.min(at - VISIBLE + 1, items.length - VISIBLE));
@@ -94,14 +96,15 @@ export function renderAttention(data: TuiData, state: TuiState, now: number): st
     lines.push(`${kind === "approval" ? accent(title) : kind === "stuck" ? warn(title) : danger(title)} ${muted(`(${group.length})`)}`);
     for (const item of shown) {
       const isSelected = items.indexOf(item) === at;
-      const row = `${isSelected ? "❯" : " "} ${padEndVisible(item.epicKey ?? "(sem épico)", 13)} ${item.title.split("\n")[0].slice(0, 60)} ${muted(`· há ${fmtAge(now - Date.parse(item.since))}`)}`;
-      lines.push(isSelected ? selectedStyle(row) : row, `    ${item.detail} ${muted(`· ${item.id}`)}`);
+      const row = `${isSelected ? "❯" : " "} ${padEndVisible(item.epicKey ?? "(sem épico)", 13)} ${fit(oneLine(item.title), Math.max(20, Math.min(100, width - 32)))} ${muted(`· há ${fmtAge(now - Date.parse(item.since))}`)}`;
+      lines.push(isSelected ? selectedStyle(row) : row, clip(`  ${muted("⎿")}  ${item.detail} ${muted(`· ${item.id}`)}`, width));
     }
     lines.push(``);
   }
   if (items.length > VISIBLE) lines.push(muted(`mostrando ${from + 1} a ${from + VISIBLE} de ${items.length}`), ``);
-  lines.push(dim("↑/↓: navegar · Enter: abrir o épico · ←/Esc: voltar · i: Maestro · :: comando (approve <id>, stop <id>) · q: sair"));
-  return lines.join("\n");
+  const dock = dockLines(state, SPINNER[state.frame % SPINNER.length], width, ["↑/↓: navegar · Enter: abrir o épico · Esc: voltar · : approve <id>, stop <id> · q: sair"], Math.max(2, height - lines.length), undefined, workingLine(data, now));
+  if (Number.isFinite(height)) while (lines.length + dock.length < height) lines.push(``);
+  return [...lines, ...dock].join("\n");
 }
 
 function fmtAge(ms: number): string {

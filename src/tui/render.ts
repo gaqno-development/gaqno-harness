@@ -16,7 +16,7 @@ function renderView(data: TuiData, state: TuiState, now: number, width: number, 
   const panel = renderPanel(data, state, now, width, height);
   if (panel !== undefined) return panel;
   if (state.view === "session") return renderSession(data, state, now, width, Number.isFinite(height) ? height : 40);
-  if (state.view === "attention") return renderAttention(data, state, now);
+  if (state.view === "attention") return renderAttention(data, state, now, width, height);
   if (state.view === "detail" && state.detailKey) return renderEpicDetail(data, state, now, width, height);
   return renderBoardView(data, state, now, width, height);
 }

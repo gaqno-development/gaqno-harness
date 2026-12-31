@@ -194,7 +194,7 @@ describe("renderTui (board)", () => {
     expect(out).toContain("$1.25");
   });
 
-  it("a conversa e o input aparecem acima do board", () => {
+  it("a conversa e o input aparecem no board", () => {
     const state = {
       ...initialTuiState(),
       mode: "input" as const,
@@ -282,10 +282,10 @@ describe("renderEpicDetail", () => {
     expect(claraIdx).toBeLessThan(outraFilhaIdx);
     expect(out).toContain("grade montada, faltam os testes");
     expect(out).toContain("rodando há 1m05s");
-    expect(out).toContain("└─");
+    expect(out).toContain("⎿");
   });
 
-  it("o thinking aparece como 💭 na árvore, e a tecla t abre a tela do thinking", () => {
+  it("o thinking aparece como ✻ na árvore, e a tecla t abre a tela do thinking", () => {
     const data: TuiData = {
       records: [
         record({ epic: "MTPLK-1", agent: "clara", thinking: "vou mapear a grade antes de codar", output: "grade pronta" }),
@@ -296,7 +296,7 @@ describe("renderEpicDetail", () => {
     };
     const detail = { ...initialTuiState(), view: "detail" as const, detailKey: "MTPLK-1" };
     const out = renderEpicDetail(data, detail, Date.now());
-    expect(out).toContain("💭");
+    expect(out).toContain("✻");
     expect(out).toContain("vou mapear a grade antes de codar");
     const thinkingState = applyKey(detail, "t", ["MTPLK-1"]).state;
     expect(thinkingState.view).toBe("thinking");
@@ -343,6 +343,6 @@ describe("renderEpicDetail", () => {
     expect(view).toContain("Bash: git status --short");
     expect(view).not.toContain("este provider não expôs thinking neste run");
     const tree = renderEpicDetail(data, { ...initialTuiState(), view: "detail", detailKey: "MTPLK-1" }, Date.now());
-    expect(tree).toContain("🔧");
+    expect(tree).toContain("⎿ Bash: git status --short");
   });
 });

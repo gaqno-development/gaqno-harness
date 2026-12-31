@@ -66,7 +66,7 @@ function usage(): string {
   ].join("\n");
 }
 
-async function execute(mode: "run" | "dispatch", agentName: string, task: string, opts: { dryRun: boolean; provider?: string; model?: string; epic?: string; quiet?: boolean; live?: LiveHub }) {
+async function execute(mode: "run" | "dispatch", agentName: string, task: string, opts: { dryRun: boolean; provider?: string; model?: string; epic?: string; quiet?: boolean; live?: LiveHub; onStart?: () => void }) {
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), agentName);
   const skillTexts: string[] = [];
   for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
@@ -108,6 +108,7 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     cwd: process.cwd(),
     pluginDirs,
     live: opts.live,
+    onStart: opts.onStart,
   });
   stopSpinner();
   // Entrega verificada de um épico vira página no BRAIN (ai-memory),
@@ -216,7 +217,7 @@ async function maestroAnswer(
   history: import("./tui.js").ChatEntry[],
   opts?: { background?: boolean; live?: LiveHub; onEvents?: (events: import("./transcript.js").TranscriptEvent[]) => void },
 ): Promise<string> {
-  const { askMaestro, buildMaestroContext, logMaestro } = await import("./maestro.js");
+  const { agentsContext, askMaestro, buildMaestroContext, logMaestro, runDispatches } = await import("./maestro.js");
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), "maestro");
   const skillTexts: string[] = [];
   for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
@@ -225,6 +226,8 @@ async function maestroAnswer(
   if (!availability.ok) throw new Error(`Maestro indisponível: provedor ${provider.id} — ${availability.detail}`);
   const data = await loadBoardData();
   let context = buildMaestroContext({ epics: data.epics, records: data.records, v2runs: data.v2runs });
+  const names = (await loadAgents(join(HARNESS_DIR, "agents"))).map((a) => a.name).filter((name) => name !== agent.name);
+  context += agentsContext(names);
   try {
     const { loadTeams, teamsContext } = await import("./teams.js");
     const { loadPreset } = await import("./preset.js");
@@ -266,29 +269,22 @@ async function maestroAnswer(
       let md = await readFile(path, "utf8").catch(() => "");
       for (const ideia of ideias.slice(0, 3)) {
         md = appendIdeia(md, ideia);
-        notes.push(`💡 ideia registrada: ${ideia.titulo}`);
+        notes.push(`- 💡 ideia registrada: ${ideia.titulo}`);
       }
       await writeFile(path, md);
     } catch {
       // registrar ideia nunca quebra a conversa
     }
   }
-  for (const action of actions.slice(0, 2)) {
-    if (opts?.background) {
-      // Na TUI o despacho NÃO segura a conversa: o run nasce em segundo
-      // plano, o record streama pro board e o usuário segue navegando.
-      void execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, quiet: true, live: opts.live }).catch(() => {});
-      notes.push(`▶ despachei ${action.agent}${action.epic ? ` no ${action.epic}` : ""} em segundo plano — acompanhe no épico: ${action.task}`);
-      continue;
-    }
-    try {
-      await execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, quiet: true });
-      notes.push(`▶ despachei ${action.agent}${action.epic ? ` no ${action.epic}` : ""}: ${action.task}`);
-    } catch (err) {
-      notes.push(`⚠ despacho pro ${action.agent} falhou: ${(err as Error).message}`);
-    }
-  }
-  const full = notes.length ? `${reply}\n${notes.join("\n")}` : reply;
+  notes.push(
+    ...(await runDispatches(actions, names, (action) => {
+      const run = (onStart?: () => void) => execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, quiet: true, live: opts?.live, onStart });
+      // Na TUI o despacho não segura a conversa: basta o agente nascer, e o
+      // record mostra o resto. Fora dela, a resposta espera o fim do trabalho.
+      return opts?.background ? new Promise<void>((resolve, reject) => void run(resolve).then(resolve, reject)) : run();
+    })),
+  );
+  const full = notes.length ? `${reply}\n\n${notes.join("\n")}`.trim() : reply;
   await logMaestro(logPath, { role: "maestro", text: full });
   return full;
 }

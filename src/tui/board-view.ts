@@ -1,12 +1,13 @@
 import { boardRows, groupRunsByEpic, sortRows, type BoardRow, type SortKey } from "../board.js";
 import type { EpicProgress } from "../epics.js";
-import { machineLine } from "../sysinfo.js";
+import { machineText } from "../sysinfo.js";
 import { accent, bold, dim, gradientText, muted, padEndVisible, progressBarColored, selected as selectedStyle, truncateVisible, visibleWidth, warn } from "../theme.js";
 import type { RunRecord } from "../types.js";
 import { providerUsage, renderProviderSparks, renderProviderUsage } from "../usage.js";
 import { attentionItems } from "./attention.js";
 import { fmtActivity, PULSE, SPINNER } from "./format.js";
-import { chatLines } from "./panels.js";
+import { dockLines, workingLine } from "./dock.js";
+import { clip, spread } from "./text.js";
 import { anchorSelection, type TuiData, type TuiState } from "./state.js";
 
 /** A lista navegável: épicos do tracker primeiro, depois os grupos locais que o tracker não tem. */
@@ -74,7 +75,7 @@ function fitColumns(width: number): { columns: Column[]; nameWidth: number } {
 }
 
 /** Uma célula: corta com um espaço de folga e completa até a largura da coluna. */
-const cell = (text: string, width: number): string => padEndVisible(truncateVisible(text, Math.max(0, width - 1)), width);
+const cell = (text: string, width: number): string => padEndVisible(clip(text, Math.max(0, width - 1)), width);
 
 /** Quebra o rodapé entre atalhos, nunca no meio de um. */
 function wrapItems(items: string[], width: number): string[] {
@@ -114,7 +115,7 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   let providerLines: string[] = usage.size
     ? [muted(`PROVIDERS · JANELA DE 5H`), ...renderProviderUsage(usage, data.budgets, twoColumns ? SIDE_WIDTH : inner).split("\n")]
     : [];
-  let commitLines: string[] = commits.length ? [muted(`COMMITS RECENTES`), ...commits.slice(0, 5).map((c) => `  ${dim(c)}`)] : [];
+  let commitLines: string[] = commits.length ? [muted(`COMMITS RECENTES`), ...commits.slice(0, 5).map((c) => `  ${dim(clip(c, (twoColumns ? SIDE_WIDTH : inner) - 2))}`)] : [];
 
   const arrow = state.sortDir === -1 ? "▼" : "▲";
   const marker = (id: SortKey, label: string) => muted(state.sortKey === id ? `${label}${arrow}` : label);
@@ -126,16 +127,14 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
     `${attention ? ` ${warn(`⚑ ${attention} (g)`)}` : ""}` +
     `${hiddenSort ? muted(` · por ${hiddenSort.label}${arrow}`) : ""}` +
     `${state.paused ? ` ${muted("· ⏸ pausado (p retoma)")}` : ""}`;
-  const withMachine = `${brand} ${muted("·")} ${machineLine()}`;
-  const masthead = [visibleWidth(withMachine) <= inner ? withMachine : brand, renderProviderSparks(records, now, data.budgets, inner)];
+  const masthead = [spread(brand, machineText(), inner), renderProviderSparks(records, now, data.budgets, inner)];
 
-  let footer = wrapItems(SHORT_HELP, inner);
-  const allChat = chatLines(state, spin, inner).filter(Boolean);
-  if (masthead.length + footer.length + MIN_TABLE + Math.min(1, allChat.length) > height) footer = footer.slice(-1);
-  const room = height - masthead.length - footer.length;
-  const chat = allChat.slice(-Math.max(1, Math.min(allChat.length, room - MIN_TABLE)));
-  const gap = room - chat.length - 3 >= MIN_TABLE * 2 ? [``] : [];
-  const budget = Math.max(1, room - chat.length - gap.length * 3);
+  // A tabela tem um mínimo garantido; o pé (conversa, campo e atalhos) usa o que passar disso.
+  const reserved = Math.max(MIN_TABLE, Math.min(rows.length + 1, Math.floor(Math.min(height, 200) / 3)));
+  const dock = dockLines(state, spin, inner, wrapItems(SHORT_HELP, inner), Math.max(1, height - masthead.length - reserved), Math.max(3, Math.min(10, Math.floor(height / 3))), workingLine(data, now));
+  const room = height - masthead.length - dock.length;
+  const gap = room - 1 >= MIN_TABLE * 2 ? [``] : [];
+  const budget = Math.max(1, room - gap.length);
 
   if (!twoColumns) {
     // Faltou altura: saem os commits, depois o painel de providers (o masthead já resume o consumo).
@@ -183,5 +182,5 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   }
   if (Number.isFinite(budget)) while (body.length < budget) body.push(``);
 
-  return [...masthead, ...gap, ...chat, ...gap, ...body, ...gap, ...footer.map(dim)].map((line) => truncateVisible(line, inner)).join("\n");
+  return [...masthead, ...gap, ...body, ...dock].map((line) => truncateVisible(line, inner)).join("\n");
 }

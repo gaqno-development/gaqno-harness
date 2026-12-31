@@ -53,6 +53,37 @@ export function buildMaestroContext(data: {
   return lines.join("\n");
 }
 
+/** Quantos agentes uma resposta do Maestro põe pra trabalhar. */
+export const MAX_DISPATCHES = 2;
+
+/** Os nomes que o despacho aceita: sem a lista, o modelo cita agente de plugin que o harness não roda. */
+export function agentsContext(names: string[]): string {
+  return `\n\nAGENTES QUE VOCÊ PODE DESPACHAR (só estes nomes valem; no máximo ${MAX_DISPATCHES} despachos por resposta): ${names.join(", ") || "nenhum, então não emita despacho e diga isso ao usuário"}.`;
+}
+
+/**
+ * Executa os despachos da resposta e diz o que aconteceu com cada um.
+ * "Despachei" só sai depois que o agente nasceu (`start` resolveu);
+ * nome desconhecido, erro na partida e excesso aparecem com o motivo.
+ */
+export async function runDispatches(actions: MaestroAction[], names: string[], start: (action: MaestroAction) => Promise<void>): Promise<string[]> {
+  const known = actions.filter((a) => names.includes(a.agent));
+  const allowed = new Set(known.slice(0, MAX_DISPATCHES));
+  return Promise.all(
+    actions.map(async (action) => {
+      const who = `**${action.agent}**${action.epic ? ` no ${action.epic}` : ""}`;
+      if (!names.includes(action.agent)) return `- ⚠ não despachei ${who}: esse agente não existe neste harness. Disponíveis: ${names.join(", ") || "nenhum"}.`;
+      if (!allowed.has(action)) return `- ⚠ não despachei ${who}: o limite é de ${MAX_DISPATCHES} por resposta. Peça de novo quando um terminar.`;
+      try {
+        await start(action);
+        return `- ▶ despachei ${who}: ${action.task}`;
+      } catch (err) {
+        return `- ⚠ ${who} não começou: ${(err as Error).message}`;
+      }
+    }),
+  );
+}
+
 const DISPATCH_OPEN = /\[\[dispatch:\s*/g;
 
 /**

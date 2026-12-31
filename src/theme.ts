@@ -25,6 +25,7 @@ export const muted = wrap("38;5;245");
 export const faint = wrap("38;5;240");
 export const bold = wrap("1");
 export const dim = wrap("2");
+export const italic = wrap("3");
 
 const SELECTED = "\x1b[48;5;24;38;5;255m"; // fundo azul profundo, texto claro
 /** Linha selecionada: cada reset interno (célula colorida) reabre o fundo, senão o azul morre na primeira cor. */

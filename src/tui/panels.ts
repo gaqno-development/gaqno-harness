@@ -9,28 +9,6 @@ import { inputEditor, type TuiData, type TuiState } from "./state.js";
 /** Linhas de thinking que a tela guarda (V12). */
 const THINKING_WINDOW = 500;
 
-/** O resumo da conversa (uma linha por fala) e o input, que ficam no topo do board e do detalhe. O input é sempre a última linha não vazia: o corte de altura do board conta com isso. */
-export function chatLines(state: TuiState, spin: string, width = 100): string[] {
-  const lines: string[] = [];
-  for (const entry of state.chat.slice(-4)) {
-    const user = entry.role === "user";
-    const room = Math.max(10, width - (user ? 7 : 13)); // "Você · " e "🎼 Maestro · ", mais o "…"
-    const [first, ...rest] = wrapText(entry.text.replace(/\s+/g, " ").trim(), room - 1);
-    lines.push(`${user ? bold("Você") : `${accent("🎼")} ${bold("Maestro")}`} ${muted("·")} ${first}${rest.length ? "…" : ""}`);
-  }
-  if (state.mode === "input") {
-    lines.push(dim("conversa com a IA · Enter envia · ↑ histórico · Esc cancela"));
-    lines.push(...inputLines(`${accent("🎼")} ${bold("Maestro")} ${muted(">")} `, inputEditor(state), width - 1));
-  } else if (state.mode === "thinking") lines.push(`${accent(spin)} ${muted("Maestro pensando… (Esc devolve a navegação)")}`);
-  else if (state.mode === "command") {
-    lines.push(dim("comando exato, nenhuma IA interpreta · Enter roda · ↑ histórico · Esc cancela"));
-    lines.push(...inputLines(`${accent(":")} `, inputEditor(state), width));
-  } else if (state.mode === "executing") lines.push(`${accent(spin)} ${muted("executando comando… (Esc devolve a navegação)")}`);
-  else if (!state.chat.length) lines.push(dim("🎼 Maestro · aperte i e converse: ele gere e acompanha todos os épicos"));
-  if (lines.length) lines.push(``);
-  return lines;
-}
-
 /** A ajuda, por assunto. Tecla nova entra aqui. */
 export const HELP_SECTIONS: { title: string; items: [keys: string, text: string][] }[] = [
   {
