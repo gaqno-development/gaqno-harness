@@ -1,10 +1,12 @@
 import { SORT_KEYS, type SortKey } from "../board.js";
-import type { HarnessRun } from "../contract.js";
+import type { HarnessRun, TraceEvent } from "../contract.js";
 import type { EpicProgress } from "../epics.js";
 import type { TrackerIssue } from "../tracker.js";
 import type { RunRecord } from "../types.js";
 import { commitInput, editInput, PASTE_START, recallHistory, type InputEditor } from "./input.js";
 import { initialScroll, scrollKey, type ScrollState } from "./scroll.js";
+import type { WorkDiff } from "./detail-data.js";
+import type { DetailUi } from "./detail-state.js";
 
 export interface TuiData {
   records: RunRecord[];
@@ -12,7 +14,7 @@ export interface TuiData {
   epics?: EpicProgress[];
   v2runs?: HarnessRun[];
   budgets?: import("../usage.js").Budgets;
-  detail?: { children: TrackerIssue[]; v2runs: HarnessRun[] };
+  detail?: { children: TrackerIssue[]; v2runs: HarnessRun[]; diff?: WorkDiff; events?: TraceEvent[] };
 }
 
 export interface ChatEntry {
@@ -26,6 +28,8 @@ export interface TuiState {
   selectedKey?: string;
   view: "board" | "detail" | "console" | "thinking";
   detailKey?: string;
+  /** Aba, rolagem e aprovação do épico aberto (detail-state.ts). */
+  detailUi?: DetailUi;
   mode: "nav" | "input" | "thinking" | "command" | "executing";
   input: string;
   /** O resto do editor de input (o texto fica em `input`): cursor, histórico em curso e colagem. */

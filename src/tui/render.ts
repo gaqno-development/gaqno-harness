@@ -7,6 +7,6 @@ import type { TuiData, TuiState } from "./state.js";
 export function renderTui(data: TuiData, state: TuiState, now: number, width = 100, height?: number): string {
   const panel = renderPanel(data, state, now, width, height);
   if (panel !== undefined) return panel;
-  if (state.view === "detail" && state.detailKey) return renderEpicDetail(data, state, now, width);
+  if (state.view === "detail" && state.detailKey) return renderEpicDetail(data, state, now, width, height);
   return renderBoardView(data, state, now, width, height ?? Infinity);
 }

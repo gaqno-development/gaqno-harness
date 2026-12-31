@@ -2,6 +2,8 @@ import { emitKeypressEvents } from "node:readline";
 import { truncateVisible } from "../theme.js";
 import { boardKeys } from "./board-view.js";
 import { measurePanel } from "./panels.js";
+import { applyDetailKey, detailUi, type RunDecision } from "./detail-state.js";
+import { detailScroll } from "./detail-view.js";
 import { renderTui } from "./render.js";
 import { anchorSelection, applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData } from "./state.js";
 
@@ -53,6 +55,8 @@ export async function runTui(
     onMaestro?: (message: string, history: ChatEntry[]) => Promise<string>;
     onCommand?: (line: string) => Promise<CommandResult>;
     onCancel?: (epicKey: string) => Promise<string>;
+    /** Aprova ou rejeita o run confirmado na aba [2] do detalhe. */
+    onDecide?: (decision: RunDecision) => Promise<string>;
   },
 ): Promise<void> {
   let state = initialTuiState();
@@ -108,9 +112,31 @@ export async function runTui(
     draw();
   }, 1_000);
 
+  const decide = async (decision: RunDecision) => {
+    const epicKey = state.detailKey;
+    const notice = opts?.onDecide
+      ? await opts.onDecide(decision).catch((err) => `⚠ ${(err as Error).message}`)
+      : "Aprovação não está ligada neste contexto.";
+    await reload();
+    // Quem saiu do épico durante o commit recebe o resultado na conversa.
+    if (state.detailKey === epicKey) state = { ...state, detailUi: { ...detailUi(state), busy: undefined, notice } };
+    else state = { ...state, detailUi: state.detailUi?.key === epicKey ? undefined : state.detailUi, chat: [...state.chat, { role: "maestro", text: notice }] };
+  };
+
   await new Promise<void>((resolve) => {
     stdin.on("keypress", async (_str, key: { sequence?: string; name?: string; ctrl?: boolean }) => {
       const seq = normalizeKey(key.sequence ?? "", key);
+      const size = { cols: process.stdout.columns || 120, rows: process.stdout.rows || 24 };
+      const detail = applyDetailKey(state, seq, data, state.view === "detail" ? detailScroll(data, state, Date.now(), size.cols, size.rows) : { max: 0, page: 1 });
+      if (detail) {
+        state = detail.state;
+        draw();
+        if (detail.decide) {
+          await decide(detail.decide);
+          draw();
+        }
+        return;
+      }
       const result = applyKey(state, seq, boardKeys(data, state));
       state = result.state;
       if (state.edit.paste !== undefined && !state.quit) return; // redesenha uma vez, no fim da colagem
