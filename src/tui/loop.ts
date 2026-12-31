@@ -2,6 +2,8 @@ import { emitKeypressEvents } from "node:readline";
 import { boardRows, sortRows } from "../board.js";
 import { truncateVisible } from "../theme.js";
 import { renderTui } from "./render.js";
+import type { SessionsData } from "./session-data.js";
+import { sessionKeyContext } from "./session-view.js";
 import { applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData } from "./state.js";
 
 /** Os índices das linhas que mudaram entre dois frames — o redraw escreve só elas. */
@@ -36,6 +38,10 @@ export async function runTui(
     onMaestro?: (message: string, history: ChatEntry[]) => Promise<string>;
     onCommand?: (line: string) => Promise<CommandResult>;
     onCancel?: (epicKey: string) => Promise<string>;
+    /** Leitura local da view de sessão, chamada a cada meio segundo com ela na tela. */
+    loadSessions?: (open: string) => SessionsData;
+    /** Continua a conversa de um run terminado; resolve quando o run nasceu. */
+    onSessionMessage?: (runId: string, message: string) => Promise<void>;
   },
 ): Promise<void> {
   let state = initialTuiState();
@@ -53,7 +59,7 @@ export async function runTui(
   const draw = () => {
     state = { ...state, frame: state.frame + 1 };
     const cols = process.stdout.columns || 120; // 0 (PTY sem tamanho) também cai no padrão — senão toda linha trunca pra ""
-    const content = frameLines(renderTui(data, state, Date.now(), cols), cols);
+    const content = frameLines(renderTui(data, state, Date.now(), cols, process.stdout.rows || 40), cols);
     const lines = content.split("\n");
     const viewKey = `${state.view}:${state.detailKey ?? ""}`;
     if (forceFull || !lastFrame || viewKey !== lastViewKey) {
@@ -75,10 +81,14 @@ export async function runTui(
     // Um tick ruim (spawn que falha, tracker que cai) nunca derruba a
     // TUI: mantém o último quadro bom e tenta de novo no próximo tick.
     try {
-      data = await load({ detailKey: state.view === "detail" || state.view === "thinking" ? state.detailKey : undefined });
+      const loaded = await load({ detailKey: state.view === "detail" || state.view === "thinking" ? state.detailKey : undefined });
+      data = { ...loaded, sessions: data.sessions };
     } catch {
       // quadro anterior preservado
     }
+  };
+  const refreshSessions = () => {
+    if (opts?.loadSessions) data = { ...data, sessions: opts.loadSessions(state.session.open) };
   };
   const onResize = () => {
     forceFull = true;
@@ -89,21 +99,44 @@ export async function runTui(
     if (!state.paused && state.mode !== "input" && state.mode !== "command") await reload();
     draw();
   }, 1_000);
+  const sessionTimer = setInterval(() => {
+    if (state.view !== "session") return;
+    refreshSessions();
+    draw();
+  }, 500);
 
   await new Promise<void>((resolve) => {
     stdin.on("keypress", async (_str, key: { sequence?: string; name?: string; ctrl?: boolean }) => {
       const seq = normalizeKey(key.sequence ?? "", key);
       const sortedKeys = sortRows(boardRows(data.records, data.epics), state.sortKey, state.sortDir).map((r) => r.key);
-      const result = applyKey(state, seq, sortedKeys);
+      const inSession = state.view === "session";
+      const result = applyKey(state, seq, sortedKeys, inSession ? sessionKeyContext(data, state, Date.now(), process.stdout.columns || 120, process.stdout.rows || 40) : undefined);
+      const opened = result.state.view === "session" && (!inSession || result.state.session.open !== state.session.open);
       state = result.state;
+      if (opened) refreshSessions();
       if (result.submit) {
         const message = result.submit;
-        draw();
-        const reply = opts?.onMaestro
-          ? await opts.onMaestro(message, state.chat).catch((err) => `⚠ ${(err as Error).message}`)
+        state = { ...state, maestroPending: state.maestroPending + 1 };
+        const answer = opts?.onMaestro
+          ? opts.onMaestro(message, state.chat).catch((err) => `⚠ ${(err as Error).message}`)
           : "O Maestro não está ligado neste contexto.";
-        state = { ...state, mode: "nav", chat: [...state.chat, { role: "maestro", text: reply }] };
+        refreshSessions();
+        draw();
+        const reply = await answer;
+        refreshSessions();
+        // Só sai da espera do board; quem já está digitando em outro lugar não perde o modo.
+        state = { ...state, maestroPending: state.maestroPending - 1, mode: state.mode === "thinking" ? "nav" : state.mode, chat: [...state.chat, { role: "maestro", text: reply }] };
         await reload();
+      } else if (result.session) {
+        const { runId, message } = result.session;
+        draw();
+        const failure = opts?.onSessionMessage
+          ? await opts.onSessionMessage(runId, message).then(() => undefined, (err) => (err as Error).message)
+          : "a continuação não está ligada neste contexto";
+        refreshSessions();
+        // Falhou: o texto volta pro input (se a pessoa não começou outro) e o motivo aparece.
+        const restore = failure && !state.input && state.view === "session" && state.session.open === runId;
+        state = { ...state, input: restore ? message : state.input, session: { ...state.session, sending: undefined, notice: failure ? `não enviado · ${failure}` : undefined } };
       } else if (result.command) {
         const line = result.command;
         draw();
@@ -146,6 +179,7 @@ export async function runTui(
   });
 
   clearInterval(timer);
+  clearInterval(sessionTimer);
   process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
   process.stdout.write("\x1b[?25h\x1b[?1049l");

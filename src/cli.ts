@@ -162,7 +162,7 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
 async function maestroAnswer(
   message: string,
   history: import("./tui.js").ChatEntry[],
-  opts?: { background?: boolean },
+  opts?: { background?: boolean; onEvents?: (events: import("./transcript.js").TranscriptEvent[]) => void },
 ): Promise<string> {
   const { askMaestro, buildMaestroContext, logMaestro } = await import("./maestro.js");
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), "maestro");
@@ -190,7 +190,7 @@ async function maestroAnswer(
   }
   const logPath = join(RUNS_DIR, "..", "maestro.jsonl");
   await logMaestro(logPath, { role: "user", text: message });
-  const { reply, actions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts });
+  const { reply, actions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts, onEvents: opts?.onEvents });
   const notes: string[] = [];
   for (const action of actions.slice(0, 2)) {
     if (opts?.background) {
@@ -250,11 +250,31 @@ async function cancelEpicRun(epicKey: string): Promise<string> {
   return `O run já estava encerrado (${result}).`;
 }
 
+/** Os plugins que o agente do run declara, para a continuação carregar os mesmos. */
+async function agentPluginDirs(record: RunRecord): Promise<string[] | undefined> {
+  const agent = await loadAgent(join(HARNESS_DIR, "agents"), record.agent).catch(() => undefined);
+  if (!agent?.plugins?.length) return undefined;
+  const { discoverPlugins, resolvePluginDirs } = await import("./plugins.js");
+  return resolvePluginDirs(await discoverPlugins(), agent.plugins).dirs;
+}
+
 /** O destino de quem abre o harness: o dashboard TUI (ou o board estático sem TTY). */
 async function openDashboard(): Promise<void> {
   if (process.stdout.isTTY) {
     const { runTui } = await import("./tui.js");
-    await runTui(loadBoardData, { onMaestro: (message, history) => maestroAnswer(message, history, { background: true }), onCommand: tuiCommand, onCancel: cancelEpicRun });
+    const { SessionStore, continueRun, withMaestroTranscript } = await import("./tui/session-data.js");
+    const { openTranscript } = await import("./transcript.js");
+    // Uma transcrição do main por abertura da TUI: é o que o Maestro também lembra da conversa.
+    const mainPath = join(RUNS_DIR, "..", "maestro", `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}.jsonl`);
+    const mainLog = openTranscript(mainPath);
+    const store = new SessionStore(RUNS_DIR, mainPath);
+    await runTui(loadBoardData, {
+      onMaestro: (message, history) => withMaestroTranscript(mainLog, message, (onEvents) => maestroAnswer(message, history, { background: true, onEvents })),
+      onCommand: tuiCommand,
+      onCancel: cancelEpicRun,
+      loadSessions: (open) => store.load(open),
+      onSessionMessage: (id, message) => continueRun(RUNS_DIR, id, message, { getProvider, pluginDirs: agentPluginDirs }),
+    });
   } else {
     const data = await loadBoardData();
     console.log(renderBoard(data.records, data.commits, data.epics));

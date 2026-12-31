@@ -4,6 +4,8 @@
  * camada de conversa com o Maestro por cima de tudo (tecla i).
  * Atalhos: ↑/↓ ou j/k navegam · Enter/→ abre o épico · ←/Esc volta ·
  * i fala com o Maestro · r atualiza · p pausa · ? ajuda · q sai.
+ * Tab alterna com a view de sessão: a transcrição do main (Maestro) ou
+ * de um agente em cima, input e lista de agentes embaixo.
  * O loop redesenha a cada 1s a partir dos records em disco e do
  * tracker: run que nasce "running" aparece com spinner e relógio.
  */
@@ -12,5 +14,8 @@ export * from "./tui/format.js";
 export * from "./tui/panels.js";
 export * from "./tui/board-view.js";
 export * from "./tui/detail-view.js";
+export * from "./tui/session-model.js";
+export * from "./tui/session-keys.js";
+export * from "./tui/session-view.js";
 export * from "./tui/render.js";
 export * from "./tui/loop.js";
