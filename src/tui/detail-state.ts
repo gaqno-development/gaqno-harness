@@ -56,8 +56,8 @@ export function applyDetailKey(
   scroll: { max: number; page: number },
 ): { state: TuiState; decide?: RunDecision } | null {
   if (state.view !== "detail" || !state.detailKey || state.mode !== "nav" || key === "\u0003") return null;
-  // Ajuda por cima ou texto colado: um "as" colado não pode aprovar um commit.
-  if (state.help || key === PASTE_START || state.edit.paste !== undefined) return null;
+  // Ajuda ou pergunta por cima, ou texto colado: um "as" colado não pode aprovar um commit.
+  if (state.help || state.confirm || key === PASTE_START || state.edit.paste !== undefined) return null;
   const ui = detailUi(state);
   const set = (patch: Partial<DetailUi>) => ({ state: { ...state, detailUi: { ...ui, ...patch } } });
 

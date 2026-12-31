@@ -4,6 +4,7 @@ import { boardKeys } from "./board-view.js";
 import { measurePanel } from "./panels.js";
 import { applyDetailKey, detailUi, type RunDecision } from "./detail-state.js";
 import { detailScroll } from "./detail-view.js";
+import { attentionItems, cancelTargets } from "./attention.js";
 import { renderTui } from "./render.js";
 import { anchorSelection, applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData } from "./state.js";
 
@@ -54,9 +55,11 @@ export async function runTui(
   opts?: {
     onMaestro?: (message: string, history: ChatEntry[]) => Promise<string>;
     onCommand?: (line: string) => Promise<CommandResult>;
-    onCancel?: (epicKey: string) => Promise<string>;
+    onCancel?: (runId: string) => Promise<string>;
     /** Aprova ou rejeita o run confirmado na aba [2] do detalhe. */
     onDecide?: (decision: RunDecision) => Promise<string>;
+    /** Quantos agentes morrem se a TUI sair agora. */
+    liveRuns?: () => number;
   },
 ): Promise<void> {
   let state = initialTuiState();
@@ -137,7 +140,13 @@ export async function runTui(
         }
         return;
       }
-      const result = applyKey(state, seq, boardKeys(data, state));
+      const queue = attentionItems(data, Date.now());
+      const result = applyKey(state, seq, boardKeys(data, state), {
+        attentionKeys: queue.map((item) => item.epicKey),
+        attentionApprovals: queue.map((item) => (item.kind === "approval" ? item.id : undefined)),
+        cancelTargets: cancelTargets(data.records, state.detailKey, Date.now()),
+        liveRuns: opts?.liveRuns?.(),
+      });
       state = result.state;
       if (state.edit.paste !== undefined && !state.quit) return; // redesenha uma vez, no fim da colagem
       if (result.submit) {
@@ -177,7 +186,7 @@ export async function runTui(
         await reload();
       } else if (result.cancel) {
         const message = opts?.onCancel
-          ? await opts.onCancel(state.detailKey ?? "").catch((err) => `⚠ ${(err as Error).message}`)
+          ? await opts.onCancel(result.cancel).catch((err) => `⚠ ${(err as Error).message}`)
           : "Cancelamento não está ligado neste contexto.";
         state = { ...state, view: "console", output: { title: "⛔ cancelar run", lines: message.split("\n") } };
         await reload();

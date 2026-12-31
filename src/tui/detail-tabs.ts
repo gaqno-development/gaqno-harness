@@ -90,7 +90,7 @@ export function detailFooter(data: TuiData, ui: DetailUi, width: number): string
         : `encerra o run como failed. Motivo: ${prompt.reason.trim()}`;
     return [warn(`${prompt.action === "approve" ? "Aprovar" : "Rejeitar"} ${who}`), effect, bold("s: confirmar · qualquer outra tecla: desistir")];
   }
-  const common = "i: Maestro · :: comando · q: sair";
+  const common = "g: atenção · i: Maestro · :: comando · q: sair";
   if (ui.tab === 1) return [dim(`1/2/3: abas · ↑/↓: rolar · ←/Esc: voltar · t: thinking do agente · x: cancelar o run · r: atualizar · ${common}`)];
   if (ui.tab === 3) return [dim(`↑/↓ PgUp/PgDn: rolar · 1/2/3: abas · ←/Esc: voltar · r: atualizar · ${common}`)];
   const waiting = waitingRuns(data).length;

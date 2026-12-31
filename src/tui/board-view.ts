@@ -1,9 +1,10 @@
 import { boardRows, groupRunsByEpic, sortRows, type BoardRow, type SortKey } from "../board.js";
 import type { EpicProgress } from "../epics.js";
 import { machineLine } from "../sysinfo.js";
-import { accent, bold, dim, gradientText, muted, padEndVisible, progressBarColored, selected as selectedStyle, truncateVisible, visibleWidth } from "../theme.js";
+import { accent, bold, dim, gradientText, muted, padEndVisible, progressBarColored, selected as selectedStyle, truncateVisible, visibleWidth, warn } from "../theme.js";
 import type { RunRecord } from "../types.js";
 import { providerUsage, renderProviderSparks, renderProviderUsage } from "../usage.js";
+import { attentionItems } from "./attention.js";
 import { fmtActivity, PULSE, SPINNER } from "./format.js";
 import { chatLines } from "./panels.js";
 import { anchorSelection, type TuiData, type TuiState } from "./state.js";
@@ -86,7 +87,7 @@ function wrapItems(items: string[], width: number): string[] {
   return lines;
 }
 
-const SHORT_HELP = ["Enter: abrir", ": comando exato", "i: conversa com o Maestro", "s: ordenar", "?: ajuda", "q: sair"];
+const SHORT_HELP = ["Enter: abrir", ": comando exato", "i: conversa com o Maestro", "g: atenção", "s: ordenar", "?: ajuda", "q: sair"];
 
 /** Cabeçalho da tabela + 1 épico + indicador de rolagem: o mínimo que ainda é um board. */
 const MIN_TABLE = 3;
@@ -119,8 +120,10 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   const marker = (id: SortKey, label: string) => muted(state.sortKey === id ? `${label}${arrow}` : label);
   const hiddenSort = COLUMNS.find((c) => c.id === state.sortKey && !columns.includes(c));
 
+  const attention = attentionItems(data, now).length;
   const brand =
     `${gradientText("◆ GAQNO HARNESS")} ${muted("· ÉPICOS")}` +
+    `${attention ? ` ${warn(`⚑ ${attention} (g)`)}` : ""}` +
     `${hiddenSort ? muted(` · por ${hiddenSort.label}${arrow}`) : ""}` +
     `${state.paused ? ` ${muted("· ⏸ pausado (p retoma)")}` : ""}`;
   const withMachine = `${brand} ${muted("·")} ${machineLine()}`;

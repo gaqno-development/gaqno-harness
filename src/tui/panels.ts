@@ -1,7 +1,7 @@
 import { machineLine } from "../sysinfo.js";
-import { accent, bold, dim, muted, warn } from "../theme.js";
-import type { RunRecord } from "../types.js";
-import { elapsed, fmtDuration, heartbeat } from "./format.js";
+import { accent, bold, dim, muted } from "../theme.js";
+import { runOutcome, type RunRecord } from "../types.js";
+import { elapsed, heartbeatLabel } from "./format.js";
 import { inputLines } from "./input.js";
 import { scrollWindow, wrapText } from "./scroll.js";
 import { inputEditor, type TuiData, type TuiState } from "./state.js";
@@ -45,6 +45,7 @@ export const HELP_SECTIONS: { title: string; items: [keys: string, text: string]
     items: [
       ["↑/↓ j/k", "navegar entre os épicos"],
       ["Enter →", "abrir o épico, com os agentes ao vivo"],
+      ["g", "o que precisa de você: aprovação, empacado, falha (de qualquer tela)"],
       ["s / S", "ordenar por outra coluna / inverter a ordem"],
       ["r / p", "atualizar agora / pausar a atualização"],
       ["q", "sair (Ctrl+C sai de qualquer tela)"],
@@ -54,7 +55,9 @@ export const HELP_SECTIONS: { title: string; items: [keys: string, text: string]
     title: "ÉPICO",
     items: [
       ["t", "thinking do agente, ao vivo"],
-      ["x", "cancelar o run rodando"],
+      ["1/2/3", "abas: árvore, aprovação e diff, log"],
+      ["a / r", "na aba 2: aprovar / rejeitar com motivo (pede confirmação)"],
+      ["x", "cancelar um run rodando (pergunta qual e confirma)"],
       ["← Esc", "voltar"],
     ],
   },
@@ -120,12 +123,9 @@ function thinkingPanel(data: TuiData, state: TuiState, now: number, width: numbe
   const foot = "↑/↓ PgUp/PgDn rolam · End segue o fim · Esc volta pro épico";
   if (!run) return { head, body: [muted("nenhum run neste épico ainda, sem thinking pra mostrar")], foot, follow: true };
   const running = run.status === "running";
-  const status = running ? accent(`rodando há ${elapsed(run, now)}`) : run.exitCode === 0 ? "concluído" : `exit ${run.exitCode}`;
+  const status = running ? accent(`rodando há ${elapsed(run, now)}`) : runOutcome(run) === "cancelled" ? "⛔ cancelado" : run.exitCode === 0 ? "concluído" : `exit ${run.exitCode}`;
   head.push(`${bold(run.agent)} ${muted(`via ${run.provider} · ${status}`)}`);
-  if (running) {
-    const hb = heartbeat(run, now);
-    head.push(hb.stale ? warn(`⚠ sem sinal há ${fmtDuration(hb.ageMs)} — pode estar empacado (uma ferramenta longa também fica quieta; confira o processo)`) : muted(`último sinal há ${fmtDuration(hb.ageMs)}`));
-  }
+  if (running) head.push(heartbeatLabel(run, now));
   head.push(muted(wrapText(run.task.replace(/\s+/g, " "), width)[0]), ``);
   if (run.activity) head.push(`🔧 ${muted("agora:")} ${wrapText(run.activity.replace(/\s+/g, " "), width - 10)[0]}`, ``);
   if (!run.thinking) {

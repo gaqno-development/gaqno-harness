@@ -1,12 +1,12 @@
 import type { HarnessRun } from "../contract.js";
 import { fmtDayFull } from "../epics.js";
 import { machineLine } from "../sysinfo.js";
-import { accent, bold, muted, progressBarColored, statusDot, warn } from "../theme.js";
+import { accent, bold, muted, progressBarColored, statusDot } from "../theme.js";
 import { epicTree, lastMessage } from "../tree.js";
-import type { RunRecord } from "../types.js";
+import { runOutcome, type RunRecord } from "../types.js";
 import { detailUi, waitingRuns } from "./detail-state.js";
 import { approvalBody, detailFooter, logBody, tabsLine } from "./detail-tabs.js";
-import { elapsed, fmtDuration, heartbeat, SPINNER } from "./format.js";
+import { elapsed, heartbeatLabel, SPINNER } from "./format.js";
 import { chatLines } from "./panels.js";
 import type { TuiData, TuiState } from "./state.js";
 
@@ -78,11 +78,10 @@ function treeBody(data: TuiData, state: TuiState, now: number): string[] {
   const runLine = (r: RunRecord): string[] => {
     const out: string[] = [];
     if (r.status === "running") {
-      const hb = heartbeat(r, now);
-      const beat = hb.stale ? warn(`⚠ sem sinal há ${fmtDuration(hb.ageMs)} — pode estar empacado`) : muted(`sinal há ${fmtDuration(hb.ageMs)}`);
-      out.push(`${accent(spin)} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${beat} ${muted("·")} ${r.task.slice(0, 44)}`);
+      out.push(`${accent(spin)} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${heartbeatLabel(r, now)} ${muted("·")} ${r.task.slice(0, 44)}`);
     } else {
-      const mark = r.cancelled ? "⛔" : r.exitCode === 0 ? "✓" : "✗";
+      const outcome = runOutcome(r);
+      const mark = outcome === "cancelled" ? "⛔" : outcome === "ok" ? "✓" : "✗";
       const message = lastMessage(r.output);
       out.push(`${mark} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${elapsed(r, now)}${message ? ` ${muted("·")} "${message}"` : ` ${muted("·")} ${r.task.slice(0, 56)}`}`);
     }

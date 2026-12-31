@@ -314,27 +314,21 @@ describe("renderEpicDetail", () => {
     expect(applyKey(executing, "\u001b", []).state.mode).toBe("nav");
   });
 
-  it("a tecla x no detalhe pede o cancelamento do run do épico", () => {
-    const detail = { ...initialTuiState(), view: "detail" as const, detailKey: "MTPLK-1" };
-    expect(applyKey(detail, "x", ["MTPLK-1"]).cancel).toBe(true);
-    expect(applyKey(initialTuiState(), "x", ["MTPLK-1"]).cancel).toBeUndefined();
-  });
-
-  it("o sinal de vida: run rodando mostra há quanto tempo chegou o último sinal — e o alerta de empacado", () => {
+  it("o sinal de vida: run rodando mostra há quanto tempo chegou o último sinal, e o silêncio não vira empacado antes do tempo da etapa", () => {
     const fresh = renderEpicDetail(
       { records: [record({ epic: "MTPLK-1", status: "running", startedAt: new Date(Date.now() - 600_000).toISOString(), updatedAt: new Date(Date.now() - 30_000).toISOString() })], commits: [], epics: [epicProgress({})], detail: { children: [], v2runs: [] } },
       { ...initialTuiState(), view: "detail", detailKey: "MTPLK-1" },
       Date.now(),
     );
     expect(fresh).toContain("sinal há 30s");
-    expect(fresh).not.toContain("sem sinal");
+    expect(fresh).not.toContain("em silêncio");
     const stale = renderEpicDetail(
       { records: [record({ epic: "MTPLK-1", status: "running", startedAt: new Date(Date.now() - 600_000).toISOString(), updatedAt: new Date(Date.now() - 300_000).toISOString() })], commits: [], epics: [epicProgress({})], detail: { children: [], v2runs: [] } },
       { ...initialTuiState(), view: "detail", detailKey: "MTPLK-1" },
       Date.now(),
     );
-    expect(stale).toContain("sem sinal há 5m00s");
-    expect(stale).toContain("empacado");
+    expect(stale).toContain("em silêncio há 5m00s");
+    expect(stale).not.toContain("empacado");
   });
 
   it("sem thinking ainda, a tela mostra a atividade (a ferramenta atual) em vez de um vazio", () => {

@@ -1,12 +1,20 @@
+import { promptLine, renderAttention } from "./attention.js";
 import { renderBoardView } from "./board-view.js";
 import { renderEpicDetail } from "./detail-view.js";
 import { renderPanel } from "./panels.js";
 import type { TuiData, TuiState } from "./state.js";
 
-/** Escolhe a tela pela view do estado. */
+/** A tela da view atual; pergunta ou aviso aberto ocupa a última linha, no lugar dos atalhos. */
 export function renderTui(data: TuiData, state: TuiState, now: number, width = 100, height = Infinity): string {
+  const view = renderView(data, state, now, width, height);
+  const prompt = promptLine(state);
+  return prompt ? [...view.split("\n").slice(0, -1), prompt].join("\n") : view;
+}
+
+function renderView(data: TuiData, state: TuiState, now: number, width: number, height: number): string {
   const panel = renderPanel(data, state, now, width, height);
   if (panel !== undefined) return panel;
+  if (state.view === "attention") return renderAttention(data, state, now);
   if (state.view === "detail" && state.detailKey) return renderEpicDetail(data, state, now, width, height);
-  return renderBoardView(data, state, now, width, height ?? Infinity);
+  return renderBoardView(data, state, now, width, height);
 }

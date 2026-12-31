@@ -309,3 +309,17 @@ describe("nada aprova por acidente", () => {
     expect(feed(open({ help: true }), ["a", "s"]).decided).toBe(false);
   });
 });
+
+describe("junção com a fila de atenção", () => {
+  it("Enter numa aprovação abre o épico na aba [2], no run certo", () => {
+    let s = applyKey(initialTuiState(), "g", []).state;
+    s = applyKey(s, "\r", [], { attentionKeys: ["MTPLK-1"], attentionApprovals: ["r2"] }).state;
+    expect(s.detailKey).toBe("MTPLK-1");
+    expect(detailUi(s)).toMatchObject({ tab: 2, runId: "r2" });
+  });
+  it("com a pergunta de cancelar aberta, as teclas das abas não passam na frente", () => {
+    const asked = applyKey(open(), "x", [], { cancelTargets: [{ id: "z", label: "dev" }] }).state;
+    expect(asked.confirm?.kind).toBe("cancel");
+    expect(applyDetailKey(asked, "2", dataWith([v2({})]), { max: 0, page: 1 })).toBeNull();
+  });
+});

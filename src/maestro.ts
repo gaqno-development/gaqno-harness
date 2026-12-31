@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { fmtDay } from "./epics.js";
 import type { EpicProgress } from "./epics.js";
 import type { HarnessRun } from "./contract.js";
-import type { Provider, RunRecord } from "./types.js";
+import { runOutcome, type Provider, type RunRecord } from "./types.js";
 
 /**
  * O Maestro: a camada de conversa ACIMA do board. Gere e acompanha
@@ -42,7 +42,7 @@ export function buildMaestroContext(data: {
   const recent = [...data.records].filter((r) => r.status !== "running").slice(-5).reverse();
   if (recent.length) {
     lines.push(``, `RUNS RECENTES:`);
-    for (const r of recent) lines.push(`- ${r.agent} via ${r.provider} · ${r.exitCode === 0 ? "ok" : `exit ${r.exitCode}`} · épico ${r.epic ?? "—"} · ${r.task.slice(0, 80)}`);
+    for (const r of recent) lines.push(`- ${r.agent} via ${r.provider} · ${{ ok: "ok", cancelled: "cancelado pelo usuário", failed: `exit ${r.exitCode}`, running: "rodando" }[runOutcome(r)]} · épico ${r.epic ?? "—"} · ${r.task.slice(0, 80)}`);
   }
   const v2active = (data.v2runs ?? []).filter((r) => !["done", "failed"].includes(r.state)).slice(0, 5);
   if (v2active.length) {
