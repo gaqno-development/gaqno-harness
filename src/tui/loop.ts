@@ -1,6 +1,7 @@
 import { emitKeypressEvents } from "node:readline";
 import { boardRows, sortRows } from "../board.js";
 import { truncateVisible } from "../theme.js";
+import { measurePanel } from "./panels.js";
 import { renderTui } from "./render.js";
 import { applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData } from "./state.js";
 
@@ -27,6 +28,10 @@ export function frameLines(content: string, cols: number): string {
     .join("\n");
 }
 
+/** Bracketed paste: o terminal marca começo e fim da colagem, e um Enter colado não envia. */
+const PASTE_ON = "\x1b[?2004h";
+const PASTE_OFF = "\x1b[?2004l";
+
 /** Loop da TUI: só roda com TTY de verdade; quem chama decide o fallback. */
 export type CommandResult = { output: string } | { interactive: true; run: () => Promise<string> };
 
@@ -46,6 +51,7 @@ export async function runTui(
   stdin.setRawMode?.(true);
   stdin.resume();
   emitKeypressEvents(stdin);
+  process.stdout.write(PASTE_ON);
 
   let lastFrame: string[] | null = null;
   let forceFull = true;
@@ -53,7 +59,9 @@ export async function runTui(
   const draw = () => {
     state = { ...state, frame: state.frame + 1 };
     const cols = process.stdout.columns || 120; // 0 (PTY sem tamanho) também cai no padrão — senão toda linha trunca pra ""
-    const content = frameLines(renderTui(data, state, Date.now(), cols), cols);
+    const rows = process.stdout.rows || 40;
+    state = measurePanel(data, state, Date.now(), cols, rows);
+    const content = frameLines(renderTui(data, state, Date.now(), cols, rows), cols);
     const lines = content.split("\n");
     const viewKey = `${state.view}:${state.detailKey ?? ""}`;
     if (forceFull || !lastFrame || viewKey !== lastViewKey) {
@@ -96,13 +104,15 @@ export async function runTui(
       const sortedKeys = sortRows(boardRows(data.records, data.epics), state.sortKey, state.sortDir).map((r) => r.key);
       const result = applyKey(state, seq, sortedKeys);
       state = result.state;
+      if (state.edit.paste !== undefined && !state.quit) return; // redesenha uma vez, no fim da colagem
       if (result.submit) {
         const message = result.submit;
         draw();
         const reply = opts?.onMaestro
           ? await opts.onMaestro(message, state.chat).catch((err) => `⚠ ${(err as Error).message}`)
           : "O Maestro não está ligado neste contexto.";
-        state = { ...state, mode: "nav", chat: [...state.chat, { role: "maestro", text: reply }] };
+        // Quem escapou e já está digitando outra coisa não perde o input.
+        state = { ...state, mode: state.mode === "thinking" ? "nav" : state.mode, chat: [...state.chat, { role: "maestro", text: reply }] };
         await reload();
       } else if (result.command) {
         const line = result.command;
@@ -112,10 +122,10 @@ export async function runTui(
           const res = await opts.onCommand(line).catch((err) => ({ output: `⚠ ${(err as Error).message}` }) as CommandResult);
           if ("interactive" in res) {
             // O comando precisa do terminal de verdade: suspende a TUI, roda, retoma.
-            process.stdout.write("\x1b[?25h\x1b[?1049l");
+            process.stdout.write(PASTE_OFF + "\x1b[?25h\x1b[?1049l");
             stdin.setRawMode?.(false);
             output = await res.run().catch((err) => `⚠ ${(err as Error).message}`);
-            process.stdout.write("\x1b[?1049h\x1b[?25l");
+            process.stdout.write("\x1b[?1049h\x1b[?25l" + PASTE_ON);
             stdin.setRawMode?.(true);
             forceFull = true;
           } else {
@@ -148,5 +158,6 @@ export async function runTui(
   clearInterval(timer);
   process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
-  process.stdout.write("\x1b[?25h\x1b[?1049l");
+  stdin.pause(); // stdin aberto segura o processo: sem isto o q devolvia a tela e não o shell
+  process.stdout.write(PASTE_OFF + "\x1b[?25h\x1b[?1049l");
 }

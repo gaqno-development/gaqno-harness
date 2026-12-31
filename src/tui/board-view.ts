@@ -24,7 +24,7 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
     `${gradientText("◆ GAQNO HARNESS")} ${muted("· ÉPICOS")}${state.paused ? ` ${muted("· ⏸ pausado (p retoma)")}` : ""}`,
     machineLine(),
     ``,
-    ...chatLines(state, spin),
+    ...chatLines(state, spin, width),
   ];
   const usage = providerUsage(records, now);
   const providerLines: string[] = usage.size ? [muted(`PROVIDERS · JANELA DE 5H`), renderProviderUsage(usage, data.budgets)] : [];
@@ -79,11 +79,7 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   }
   lines.push(
     ``,
-    dim(
-      state.help
-        ? "↑/↓ ou j/k: navegar · Enter/→: abrir o épico (agentes ao vivo) · s: ordenar por outra coluna · S: inverter a ordem · i: falar com o Maestro · :: rodar um comando sem sair (roster, preset install, dispatch…) · r: atualizar · p: pausar · q: sair"
-        : "Enter: abrir épico · s: ordenar · i: Maestro · :: comando · ?: ajuda · q: sair",
-    ),
+    dim(": comando exato · i conversa com o Maestro · Enter abre · ? ajuda · q sai"),
   );
   return lines.join("\n");
 }

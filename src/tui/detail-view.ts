@@ -9,7 +9,7 @@ import { chatLines } from "./panels.js";
 import type { TuiData, TuiState } from "./state.js";
 
 /** A tela do épico: metadados, filhas e os agentes trabalhando AO VIVO (runs v1 + passos dos runs v2). */
-export function renderEpicDetail(data: TuiData, state: TuiState, now: number): string {
+export function renderEpicDetail(data: TuiData, state: TuiState, now: number, width = 100): string {
   const key = state.detailKey!;
   const spin = SPINNER[state.frame % SPINNER.length];
   const epicProgress = data.epics?.find((e) => e.epic.key === key);
@@ -18,7 +18,7 @@ export function renderEpicDetail(data: TuiData, state: TuiState, now: number): s
     `${accent("◆")} ${bold("GAQNO HARNESS")} ${muted("· ÉPICO")}`,
     machineLine(),
     ``,
-    ...chatLines(state, spin),
+    ...chatLines(state, spin, width),
   ];
   if (epicProgress) {
     const { epic, childrenTotal, childrenDone, eta } = epicProgress;
@@ -89,6 +89,6 @@ export function renderEpicDetail(data: TuiData, state: TuiState, now: number): s
     lines.push(`  ${first}`, ...rest.map((l) => `  ${l}`));
   }
   for (const v2 of tree.unassignedV2.slice(0, 3)) lines.push(...v2Lines(v2, "  "));
-  lines.push(``, dim("←/Esc: voltar · t: thinking do agente · x: cancelar o run · i: falar com o Maestro · :: comando · q: sair"));
+  lines.push(``, dim(": comando exato · i Maestro · t thinking · x cancela o run · ? ajuda · Esc volta"));
   return lines.join("\n");
 }

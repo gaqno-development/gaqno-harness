@@ -7,6 +7,8 @@
  * O loop redesenha a cada 1s a partir dos records em disco e do
  * tracker: run que nasce "running" aparece com spinner e relógio.
  */
+export * from "./tui/scroll.js";
+export * from "./tui/input.js";
 export * from "./tui/state.js";
 export * from "./tui/format.js";
 export * from "./tui/panels.js";
