@@ -84,7 +84,7 @@ function treeBody(data: TuiData, state: TuiState, now: number, width: number): s
     const mark = running ? pulse : outcome === "cancelled" ? muted("⊘") : outcome === "ok" ? ok("✓") : danger("✗");
     const who = `${mark} ${bold(oneLine(r.agent))} ${muted(`via ${r.provider}`)}`;
     const time = running ? `${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${heartbeatLabel(r, now)}` : muted(elapsed(r, now));
-    const lines = [clip(`${who} ${muted("·")} ${time} ${muted("·")} ${oneLine((!running && lastMessage(r.output, 400)) || r.task)}`, room)];
+    const lines = [clip(`${who} ${muted("·")} ${time} ${muted("·")} ${oneLine((!running && lastMessage(r.output, 400)) || r.task).replace(/\*\*|`/g, "")}`, room)];
     if (r.thinking) lines.push(`  ${muted(fit(`✻ ${oneLine(lastMessage(r.thinking, 400))}`, room - 2))}`);
     if (r.activity && (running || !r.thinking)) lines.push(`  ${muted(fit(`⎿ ${oneLine(r.activity)}`, room - 2))}`);
     return lines;

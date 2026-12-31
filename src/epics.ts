@@ -11,6 +11,8 @@ export interface EpicProgress {
   epic: TrackerIssue;
   childrenTotal: number;
   childrenDone: number;
+  /** As filhas que ainda não acabaram: é o que o Maestro tem para despachar. */
+  open?: TrackerIssue[];
   /** ETA estimada (ISO) pelo ritmo das filhas desde o início; undefined sem base de cálculo. */
   eta?: string;
 }
@@ -43,6 +45,7 @@ export async function fetchEpicsProgress(tracker: Tracker): Promise<EpicProgress
       epic,
       childrenTotal: children.length,
       childrenDone,
+      open: children.filter((c) => c.category !== "done"),
       eta: estimateEta(epic.created, childrenDone, children.length),
     });
   }

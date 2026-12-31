@@ -7,6 +7,7 @@ import { providerUsage, renderProviderSparks, renderProviderUsage } from "../usa
 import { attentionItems } from "./attention.js";
 import { fmtActivity, PULSE, SPINNER } from "./format.js";
 import { dockLines, workingLine } from "./dock.js";
+import { tabBar } from "./tabs.js";
 import { clip, spread } from "./text.js";
 import { anchorSelection, type TuiData, type TuiState } from "./state.js";
 
@@ -88,7 +89,7 @@ function wrapItems(items: string[], width: number): string[] {
   return lines;
 }
 
-const SHORT_HELP = ["Tab: agentes", "Enter: abrir", ": comando exato", "i: conversa com o Maestro", "g: atenção", "s: ordenar", "?: ajuda", "q: sair"];
+const SHORT_HELP = ["Tab: próxima aba", "Enter: abrir", "c: cobrar", "i: conversa com o Maestro", "/: menu", ": comando exato", "g: atenção", "s: ordenar", "?: ajuda", "q: sair"];
 
 /** Cabeçalho da tabela + 1 épico + indicador de rolagem: o mínimo que ainda é um board. */
 const MIN_TABLE = 3;
@@ -122,11 +123,10 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   const hiddenSort = COLUMNS.find((c) => c.id === state.sortKey && !columns.includes(c));
 
   const attention = attentionItems(data, now).length;
-  const brand =
-    `${gradientText("◆ GAQNO HARNESS")} ${muted("· ÉPICOS")}` +
-    `${attention ? ` ${warn(`⚑ ${attention} (g)`)}` : ""}` +
+  const notes =
     `${hiddenSort ? muted(` · por ${hiddenSort.label}${arrow}`) : ""}` +
     `${state.paused ? ` ${muted("· ⏸ pausado (p retoma)")}` : ""}`;
+  const brand = `${tabBar("board", inner - visibleWidth(notes), attention)}${notes}`;
   const masthead = [spread(brand, machineText(), inner), renderProviderSparks(records, now, data.budgets, inner)];
 
   // A tabela tem um mínimo garantido; o pé (conversa, campo e atalhos) usa o que passar disso.

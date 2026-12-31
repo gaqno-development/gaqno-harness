@@ -91,7 +91,7 @@ export function detailFooter(data: TuiData, ui: DetailUi, width: number): string
     return [warn(`${prompt.action === "approve" ? "Aprovar" : "Rejeitar"} ${who}`), effect, bold("s: confirmar · qualquer outra tecla: desistir")];
   }
   const common = "g: atenção · q: sair";
-  if (ui.tab === 1) return [dim(`1/2/3: abas · ↑/↓: rolar · Esc: voltar · t: thinking · x: cancelar run · r: atualizar · ${common}`)];
+  if (ui.tab === 1) return [dim(`1/2/3: abas · ↑/↓: rolar · Esc: voltar · c: cobrar · t: thinking · x: cancelar run · r: atualizar · ${common}`)];
   if (ui.tab === 3) return [dim(`↑/↓ PgUp/PgDn: rolar · 1/2/3: abas · ←/Esc: voltar · r: atualizar · ${common}`)];
   const waiting = waitingRuns(data).length;
   if (!waiting) return [dim(`1/2/3: abas · ←/Esc: voltar · r: atualizar · ${common}`)];

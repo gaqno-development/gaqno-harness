@@ -26,7 +26,8 @@ const rec = (id: string, p: Partial<RunRecord> = {}): RunRecord => ({
   durationMs: 2_000, exitCode: 0, output: "saída", status: "done", sessionId: `s-${id}`, ...p,
 });
 const data = (records: RunRecord[], transcripts: Record<string, TranscriptEvent[]> = {}, main: TranscriptEvent[] = []): TuiData => ({ records: [], commits: [], sessions: { records, transcripts, main } });
-const session = (): TuiState => applyKey(initialTuiState(), "\t", []).state;
+const SHIFT_TAB = "\u001b[Z";
+const session = (): TuiState => applyKey(initialTuiState(), SHIFT_TAB, []).state;
 const press = (d: TuiData, s: TuiState, keys: string[], w = 100, h = 30) => {
   let result = { state: s } as ReturnType<typeof applyKey>;
   for (const k of keys) result = applyKey(result.state, k, [], { session: sessionKeyContext(d, result.state, NOW, w, h) });
@@ -77,7 +78,7 @@ describe("teclas da view de sessão", () => {
     expect(s.input).toBe("oi");
     const board = press(d, s, ["\t"]).state;
     expect(board).toMatchObject({ view: "board", input: "" });
-    expect(applyKey(board, "\t", []).state).toMatchObject({ view: "session", input: "oi" });
+    expect(applyKey(board, SHIFT_TAB, []).state).toMatchObject({ view: "session", input: "oi" });
   });
 
   it("↓ vazio desce pra lista, ↑/↓ escolhe, Enter abre, Esc volta ao main", () => {
@@ -148,6 +149,10 @@ describe("teclas da view de sessão", () => {
 });
 
 describe("a tela da sessão", () => {
+  it("a última coluna fica livre: o ESC[K do redraw comeria a letra dela", () => {
+    const d = data([rec("dev")], {}, [{ t: "user", text: "palavra ".repeat(60) }, { t: "text", text: "x".repeat(300) }]);
+    for (const w of [130, 80, 40]) for (const l of draw(d, session(), w).split("\n")) expect(visibleWidth(l)).toBeLessThan(w);
+  });
   it("transcrição em cima (ferramenta numa linha, resultado embaixo), input e lista embaixo", () => {
     const s = { ...session(), session: { ...session().session, open: "dev::toolu_agent1" } };
     const out = draw(data([rec("dev")], { dev: withSub }), s);

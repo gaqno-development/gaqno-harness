@@ -1,6 +1,8 @@
 import { emitKeypressEvents } from "node:readline";
 import { truncateVisible } from "../theme.js";
 import type { LiveHub } from "../live.js";
+import { agentDoneMessage, DEFAULT_AUTO_STEPS } from "../maestro.js";
+import { runOutcome, type RunRecord } from "../types.js";
 import { bannerLines, decorateScreen, initialLiveUi, liveKey, type LiveScreen } from "./live-ui.js";
 import { boardKeys } from "./board-view.js";
 import { measurePanel } from "./panels.js";
@@ -9,6 +11,7 @@ import { detailScroll } from "./detail-view.js";
 import { attentionItems, cancelTargets } from "./attention.js";
 import type { CompletionSource } from "./complete.js";
 import { renderTui } from "./render.js";
+import { isInfoView, type InfoView } from "./tabs.js";
 import type { SessionsData } from "./session-data.js";
 import { sessionKeyContext } from "./session-view.js";
 import { anchorSelection, applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData, type TuiState } from "./state.js";
@@ -59,7 +62,14 @@ export type CommandResult = { output: string } | { interactive: true; run: () =>
 export async function runTui(
   load: (view: { detailKey?: string }) => Promise<TuiData>,
   opts?: {
-    onMaestro?: (message: string, history: ChatEntry[]) => Promise<string>;
+    /** `shown`: turno automático, com o texto curto que a conversa mostra no lugar da mensagem. */
+    onMaestro?: (message: string, history: ChatEntry[], shown?: string) => Promise<string>;
+    /** Avisa quando termina um agente que o Maestro despachou. */
+    onAgentDone?: (listener: (record: RunRecord) => void) => void;
+    /** O texto das abas Ideias, Memória e Agentes. */
+    loadInfo?: (view: InfoView) => Promise<string>;
+    /** Passos que o Maestro dá sozinho por mensagem do usuário; 0 desliga. */
+    autoSteps?: number;
     onCommand?: (line: string) => Promise<CommandResult>;
     onCancel?: (runId: string) => Promise<string>;
     /** Aprova ou rejeita o run confirmado na aba [2] do detalhe. */
@@ -124,7 +134,7 @@ export async function runTui(
     // TUI: mantém o último quadro bom e tenta de novo no próximo tick.
     try {
       const loaded = await load({ detailKey: state.view === "detail" || state.view === "thinking" ? state.detailKey : undefined });
-      data = { ...loaded, sessions: data.sessions, completion: data.completion };
+      data = { ...loaded, sessions: data.sessions, completion: data.completion, info: data.info };
     } catch {
       // quadro anterior preservado
     }
@@ -141,13 +151,19 @@ export async function runTui(
     if (completion) data = { ...data, completion };
     draw();
   };
+  const refreshInfo = async () => {
+    const view = state.view;
+    if (!opts?.loadInfo || !isInfoView(view)) return;
+    const text = await opts.loadInfo(view).catch((err) => `⚠ ${(err as Error).message}`);
+    data = { ...data, info: { ...data.info, [view]: text } };
+  };
   const onResize = () => {
     forceFull = true;
     draw();
   };
   process.stdout.on("resize", onResize);
   const timer = setInterval(async () => {
-    if (!state.paused && state.mode !== "input" && state.mode !== "command") await reload();
+    if (!state.paused && state.mode !== "input" && state.mode !== "command") await Promise.all([reload(), refreshInfo()]);
     draw();
   }, 1_000);
   const sessionTimer = setInterval(() => {
@@ -169,6 +185,42 @@ export async function runTui(
     if (state.detailKey === epicKey) state = { ...state, detailUi: { ...detailUi(state), busy: undefined, notice } };
     else state = { ...state, detailUi: state.detailUi?.key === epicKey ? undefined : state.detailUi, chat: [...state.chat, { role: "maestro", text: notice }] };
   };
+
+  /** Um turno com o Maestro. Com `shown`, quem fala é o harness: a conversa mostra o texto curto. */
+  const talk = async (message: string, shown?: string) => {
+    if (shown) state = { ...state, chat: [...state.chat, { role: "user", text: shown }] };
+    state = { ...state, maestroPending: state.maestroPending + 1 };
+    // A fala nova vai à parte: na conversa também, o Maestro a leria duas vezes.
+    const answer = opts?.onMaestro
+      ? opts.onMaestro(message, state.chat.slice(0, -1), shown).catch((err) => `⚠ ${(err as Error).message}`)
+      : "O Maestro não está ligado neste contexto.";
+    refreshSessions();
+    draw();
+    const reply = await answer;
+    refreshSessions();
+    // Só sai da espera do board; quem já está digitando em outro lugar não perde o modo.
+    state = { ...state, maestroPending: state.maestroPending - 1, mode: state.mode === "thinking" ? "nav" : state.mode, chat: [...state.chat, { role: "maestro", text: reply }] };
+    await reload();
+  };
+  // Agente terminou: o Maestro recebe o resultado e dá o próximo passo, um de
+  // cada vez e com limite, para a entrega andar sem gastar sem dono.
+  const autoSteps = Number.isFinite(opts?.autoSteps) ? Math.max(0, opts!.autoSteps!) : DEFAULT_AUTO_STEPS;
+  let autoLeft = autoSteps;
+  let turns = Promise.resolve();
+  opts?.onAgentDone?.((record) => {
+    if (runOutcome(record) === "cancelled" || autoSteps === 0) return;
+    turns = turns.then(async () => {
+      if (state.quit) return;
+      const what = `${record.agent} ${runOutcome(record) === "ok" ? "terminou" : "falhou"} no ${record.card ?? record.epic ?? "trabalho sem épico"}`;
+      if (autoLeft <= 0) {
+        state = { ...state, chat: [...state.chat, { role: "maestro", text: `${what}. Parei depois de ${autoSteps} passos automáticos: responda "continue" para eu seguir.` }] };
+      } else {
+        autoLeft--;
+        await talk(agentDoneMessage(record), `↻ ${what}`);
+      }
+      draw();
+    }).catch(() => {});
+  });
 
   await new Promise<void>((resolve) => {
     stdin.on("keypress", async (_str, key: { sequence?: string; name?: string; ctrl?: boolean }) => {
@@ -202,23 +254,13 @@ export async function runTui(
         session: inSession ? sessionKeyContext(data, state, Date.now(), size.cols, size.rows) : undefined,
       });
       state = result.state;
-      if (inSession && (seq === "@" || seq === "/")) void refreshCompletion();
+      if (state.view === "session" && (seq === "@" || seq === "/")) void refreshCompletion();
+      if (isInfoView(state.view) && !data.info?.[state.view]) void refreshInfo().then(draw);
       if (state.view === "session" && (!inSession || state.session.open !== before)) refreshSessions();
       if (state.edit.paste !== undefined && !state.quit) return; // redesenha uma vez, no fim da colagem
       if (result.submit) {
-        const message = result.submit;
-        state = { ...state, maestroPending: state.maestroPending + 1 };
-        const answer = opts?.onMaestro
-          // A fala nova vai à parte: na conversa também, o Maestro a leria duas vezes.
-          ? opts.onMaestro(message, state.chat.slice(0, -1)).catch((err) => `⚠ ${(err as Error).message}`)
-          : "O Maestro não está ligado neste contexto.";
-        refreshSessions();
-        draw();
-        const reply = await answer;
-        refreshSessions();
-        // Só sai da espera do board; quem já está digitando em outro lugar não perde o modo.
-        state = { ...state, maestroPending: state.maestroPending - 1, mode: state.mode === "thinking" ? "nav" : state.mode, chat: [...state.chat, { role: "maestro", text: reply }] };
-        await reload();
+        autoLeft = autoSteps;
+        await talk(result.submit);
       } else if (result.session) {
         const { runId, message, live } = result.session;
         draw();

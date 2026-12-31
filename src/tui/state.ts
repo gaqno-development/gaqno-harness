@@ -1,3 +1,5 @@
+import { slashCommand } from "./complete.js";
+import { goTab, isInfoView, openTab, type InfoView } from "./tabs.js";
 import { SORT_KEYS, type SortKey } from "../board.js";
 import type { HarnessRun, TraceEvent } from "../contract.js";
 import type { EpicProgress } from "../epics.js";
@@ -19,6 +21,8 @@ export interface TuiData {
   detail?: { children: TrackerIssue[]; v2runs: HarnessRun[]; diff?: WorkDiff; events?: TraceEvent[] };
   /** Dados da view de sessão (lidos à parte, sem esperar o tracker). */
   sessions?: SessionsData;
+  /** O texto das abas Ideias, Memória e Agentes. */
+  info?: Partial<Record<InfoView, string>>;
   /** O que o autocompletar da conversa conhece. */
   completion?: import("./complete.js").CompletionSource;
 }
@@ -32,7 +36,7 @@ export interface TuiState {
   /** Posição na lista ordenada; quem manda é `selectedKey`, e a posição só vale quando a chave não está na lista. */
   selected: number;
   selectedKey?: string;
-  view: "board" | "detail" | "console" | "thinking" | "attention" | "session";
+  view: "board" | "detail" | "console" | "thinking" | "attention" | "session" | InfoView;
   detailKey?: string;
   /** Aba, rolagem e aprovação do épico aberto (detail-state.ts). */
   detailUi?: DetailUi;
@@ -65,7 +69,7 @@ export interface TuiState {
   /** Perguntas ao Maestro ainda sem resposta. */
   maestroPending: number;
   /** A tela para onde o console volta. */
-  consoleFrom?: "session";
+  consoleFrom?: TuiState["view"];
 }
 
 /** Um run que a tecla x pode cancelar, com o nome que o usuário vê na pergunta. */
@@ -172,6 +176,12 @@ export function normalizeKey(sequence: string, key?: { name?: string; ctrl?: boo
   return sequence;
 }
 
+export const SHIFT_TAB = "\u001b[Z";
+
+/** A cobrança de um épico (tecla c), na voz do usuário. */
+export const chargeMessage = (epic: string): string =>
+  `Cobrança do ${epic}: em que pé está cada card aberto, o que está parado e por quê? Se der para avançar, despache o próximo passo agora.`;
+
 /** Redutor puro de teclas: testável sem TTY. `submit` = mensagem pro Maestro; `command` = comando pra executar sem sair da TUI. */
 export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ctx: KeyContext = {}): KeyResult {
   const key = SS3_TO_CSI[rawKey] ?? rawKey;
@@ -194,6 +204,17 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     else if (key === "s" && asked.kind === "cancel") return { state: next, refresh, cancel: asked.targets[asked.index].id };
     else if (key === "x" && asked.kind === "cancel") next.confirm = { ...asked, index: (asked.index + 1) % asked.targets.length };
     return { state: next, refresh };
+  }
+
+  // O Maestro pensando ou um comando rodando não prendem a tela: a tecla
+  // devolve a navegação e já vale. O resultado chega à conversa sozinho.
+  if (next.mode === "thinking" || next.mode === "executing") {
+    next.mode = "nav";
+    if (key === "\u001b" && next.view === "board") return { state: next, refresh };
+    if (key === "q") {
+      next.notice = "Ainda há resposta a caminho. q de novo sai sem ela.";
+      return { state: next, refresh };
+    }
   }
 
   if (next.view === "session" && next.mode === "nav" && !next.help) {
@@ -224,8 +245,12 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
       const { text, editor } = commitInput(inputEditor(next));
       setEditor(editor);
       if (typing === "input") {
-        submit = text || undefined;
-        if (submit) {
+        command = slashCommand(text);
+        submit = command ? undefined : text || undefined;
+        if (command) {
+          next.mode = "executing";
+          next.consoleFrom = next.view;
+        } else if (submit) {
           next.chat.push({ role: "user", text: submit });
           next.mode = "thinking";
         } else next.mode = "nav";
@@ -240,15 +265,7 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     }
     return { state: next, refresh, submit, command };
   }
-  if (next.mode === "thinking" || next.mode === "executing") {
-    // Esc devolve a navegação: o trabalho continua em segundo plano e o
-    // resultado cai no chat/board quando termina — a TUI nunca é refém
-    // de um agente trabalhando.
-    if (key === "\u001b") next.mode = "nav";
-    return { state: next, refresh, submit, command };
-  }
-
-  if (next.help || next.view === "console" || next.view === "thinking") {
+  if (next.help || next.view === "console" || next.view === "thinking" || isInfoView(next.view)) {
     const scrollAlias: Record<string, string> = { j: "\u001b[B", k: "\u001b[A" };
     const scrolled = scrollKey(next.scroll, scrollAlias[key] ?? key, !next.help && next.view === "thinking");
     if (scrolled) {
@@ -331,11 +348,9 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
 
   switch (key) {
     case "\t":
-      if (next.view === "board") {
-        next.view = "session";
-        next.input = next.session.draft;
-        next.edit = {};
-      }
+    case SHIFT_TAB:
+      Object.assign(next, goTab(next, key === "\t" ? 1 : -1));
+      refresh = true;
       break;
     case "q":
       // Sair encerra os agentes desta TUI: com trabalho em curso, pergunta antes.
@@ -348,6 +363,23 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     case ":":
       next.mode = "command";
       break;
+    case "/":
+      // O menu de comandos (ideias, memória, plugins…) é o autocompletar da conversa.
+      Object.assign(next, openTab(next, "session"));
+      next.input ||= "/";
+      break;
+    case "c": {
+      const epic = next.view === "detail" ? next.detailKey : next.view === "board" ? epicKeys[next.selected] : undefined;
+      if (!epic) break;
+      if (next.maestroPending) {
+        next.notice = "O Maestro ainda está respondendo: cobre de novo quando ele terminar.";
+        break;
+      }
+      submit = chargeMessage(epic);
+      next.chat.push({ role: "user", text: submit });
+      next.mode = "thinking";
+      break;
+    }
     case "j":
     case "\u001b[B":
       if (next.view === "board") {
@@ -379,7 +411,7 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
         next.view = "board";
         next.detailKey = undefined;
         refresh = true;
-      }
+      } else if (isInfoView(next.view)) next.view = "board";
       break;
     case "s": {
       const i = SORT_KEYS.indexOf(next.sortKey);

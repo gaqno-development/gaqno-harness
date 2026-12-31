@@ -48,9 +48,11 @@ export const fit = (line: string, width: number): string => {
   return `${wrapCells(line, Math.max(1, width - 1))[0]}…`;
 };
 
-/** O mesmo corte com reticências para linha já colorida. */
-export const clip = (line: string, width: number): string =>
-  visibleWidth(line) <= width ? line : `${truncateVisible(line, Math.max(0, width - 1))}…`;
+/** O mesmo corte com reticências para linha já colorida; sem cor na entrada, nenhuma na saída. */
+export function clip(line: string, width: number): string {
+  if (visibleWidth(line) <= width) return line;
+  return line.includes("\x1b") ? `${truncateVisible(line, Math.max(0, width - 1))}…` : fit(line, width);
+}
 
 /** Texto à esquerda e à direita na mesma linha; faltando espaço, a direita sai. */
 export function spread(left: string, right: string, width: number): string {

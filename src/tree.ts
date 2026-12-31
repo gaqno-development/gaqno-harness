@@ -24,9 +24,9 @@ export function epicTree(children: TrackerIssue[], records: RunRecord[], v2runs:
   const nodes = new Map<string, ChildNode>(children.map((issue) => [issue.key, { issue, runs: [], v2runs: [] }]));
   const unassigned: RunRecord[] = [];
   for (const record of records) {
-    const direct = record.epic ? nodes.get(record.epic) : undefined;
-    const mentioned = !direct ? children.find((c) => record.task.includes(c.key)) : undefined;
-    const node = direct ?? (mentioned ? nodes.get(mentioned.key) : undefined);
+    // O card declarado no despacho manda; sem ele, vale a filha citada primeiro na tarefa.
+    const mentioned = () => record.task.match(/[A-Z][A-Z0-9]*-\d+/g)?.find((key) => nodes.has(key));
+    const node = nodes.get(record.card ?? "") ?? nodes.get(record.epic ?? "") ?? nodes.get(mentioned() ?? "");
     if (node) node.runs.push(record);
     else if (record.epic === epicKey || record.epic === undefined) unassigned.push(record);
   }

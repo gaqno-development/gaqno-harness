@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EpicProgress } from "../src/epics.js";
-import { askMaestro, buildMaestroContext, parseMaestroActions, stripActions, agentsContext, runDispatches } from "../src/maestro.js";
+import { askMaestro, buildMaestroContext, parseMaestroActions, stripActions, agentsContext, runDispatches, agentDoneMessage, excerpt, resolveTarget, workdirFor } from "../src/maestro.js";
 import type { Provider } from "../src/types.js";
 
 const epics: EpicProgress[] = [
@@ -128,5 +128,38 @@ describe("runDispatches: só anuncia o que aconteceu", () => {
   it("o Maestro recebe os nomes que valem", () => {
     expect(agentsContext(["dev", "qa"])).toContain("dev, qa");
     expect(agentsContext([])).toContain("não emita despacho");
+  });
+});
+
+describe("o Maestro liga agente a card e vê o resultado", () => {
+  const issue = (key: string) => ({ key, summary: `resumo ${key}`, status: "A fazer", type: "Task", category: "new" as const });
+  const epics = [{ epic: issue("E-1"), childrenTotal: 3, childrenDone: 1, open: [issue("E-11"), issue("E-12")] }];
+  const done = { id: "r", agent: "revisor", provider: "fake", mode: "dispatch" as const, epic: "E-1", card: "E-11", task: "revisar", startedAt: "2026-12-30T00:00:00.000Z", durationMs: 88_000, exitCode: 0, output: "APROVADO sem ressalva", status: "done" as const };
+
+  it("o retrato traz os cards abertos e o que o último agente respondeu", () => {
+    const ctx = buildMaestroContext({ epics, records: [done] });
+    expect(ctx).toContain("E-12 · A fazer · resumo E-12");
+    expect(ctx).toContain("APROVADO sem ressalva");
+    expect(ctx).toContain("card E-11");
+  });
+  it("o despacho leva o card, e chave de filha no lugar do épico é corrigida", () => {
+    const [action] = parseMaestroActions("ok [[dispatch: agente=dev, epico=E-1, card=E-12, tarefa=fazer, com vírgula]]");
+    expect(action).toEqual({ agent: "dev", epic: "E-1", card: "E-12", task: "fazer, com vírgula" });
+    expect(resolveTarget({ agent: "dev", epic: "E-11", task: "t" }, epics)).toMatchObject({ epic: "E-1", card: "E-11" });
+    expect(resolveTarget({ agent: "dev", card: "E-11", task: "t" }, epics)).toMatchObject({ epic: "E-1", card: "E-11" });
+    expect(resolveTarget({ agent: "dev", epic: "X-9", task: "t" }, epics)).toEqual({ agent: "dev", epic: "X-9", task: "t" });
+  });
+  it("a pasta do card vale mais que a do épico", () => {
+    expect(workdirFor({ agent: "dev", epic: "E-1", card: "E-11", task: "t" }, { "E-1": "/a", "E-11": "/b" })).toBe("/b");
+    expect(workdirFor({ agent: "dev", epic: "E-1", card: "E-12", task: "t" }, { "E-1": "/a" })).toBe("/a");
+    expect(workdirFor({ agent: "dev", task: "t" }, { "E-1": "/a" })).toBeUndefined();
+  });
+  it("o aviso de término leva o resultado, e resposta longa mantém começo e fim", () => {
+    expect(agentDoneMessage(done)).toMatch(/revisor terminou no E-11, em 88s[\s\S]*APROVADO/);
+    expect(agentDoneMessage({ ...done, exitCode: 2 })).toContain("falhou (exit 2)");
+    const long = excerpt(`VEREDITO ${"x".repeat(5_000)} PRÓXIMO`, 1_000);
+    expect(long.startsWith("VEREDITO")).toBe(true);
+    expect(long.endsWith("PRÓXIMO")).toBe(true);
+    expect(long.length).toBeLessThan(1_100);
   });
 });

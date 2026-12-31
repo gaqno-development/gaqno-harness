@@ -137,7 +137,7 @@ describe("resumo da conversa e fronteira : × i", () => {
     expect(lines[0]).toBe("❯ continue");
     expect(lines[1]).toBe("⏺ Despacho 3 frentes:");
     expect(lines.join("\n")).not.toContain("**");
-    expect(lines.at(-1)).toMatch(/\+\d+ linhas · Tab abre a conversa/);
+    expect(lines.at(-1)).toMatch(/\+\d+ linhas · leia na aba Conversa/);
     for (const l of lines) expect(visibleWidth(l)).toBeLessThanOrEqual(60);
   });
 

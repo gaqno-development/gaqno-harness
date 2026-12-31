@@ -109,15 +109,59 @@ describe("applyKey — a conversa com o Maestro (tecla i)", () => {
     expect(sent.state.chat).toEqual([{ role: "user", text: "oi maestr" }]);
   });
 
-  it("Esc cancela o input sem enviar; em thinking, só Ctrl+C sai", () => {
+  it("Esc cancela o input sem enviar; em thinking, o primeiro q avisa e o segundo sai", () => {
     let s = applyKey(initialTuiState(), ":", keys).state;
     s = applyKey(s, "x", keys).state;
     const cancelled = applyKey(s, "\u001b", keys);
     expect(cancelled.state.mode).toBe("nav");
     expect(cancelled.submit).toBeUndefined();
     const thinking = { ...initialTuiState(), mode: "thinking" as const };
-    expect(applyKey(thinking, "q", keys).state.quit).toBe(false);
+    const warned = applyKey(thinking, "q", keys).state;
+    expect(warned.quit).toBe(false);
+    expect(warned.notice).toContain("q de novo");
+    expect(applyKey(warned, "q", keys).state.quit).toBe(true);
     expect(applyKey(thinking, "\u0003", keys).state.quit).toBe(true);
+  });
+});
+
+describe("o Maestro pensando não prende a tela", () => {
+  const waiting = (view: TuiState["view"]): TuiState => ({ ...initialTuiState(), view, detailKey: "A", mode: "thinking", maestroPending: 1 });
+  it("um Esc só volta do épico para a lista, e as setas e o Enter já valem", () => {
+    expect(applyKey(waiting("detail"), "\u001b", keys).state).toMatchObject({ view: "board", mode: "nav" });
+    expect(applyKey(waiting("board"), "j", keys).state.selected).toBe(1);
+    expect(applyKey(waiting("board"), "\r", keys).state.view).toBe("detail");
+    expect(applyKey(waiting("detail"), "\u001b[Z", keys).state.view).toBe("session");
+  });
+  it("o aviso continua na tela depois de navegar, até a resposta chegar", () => {
+    const state = applyKey(waiting("detail"), "\u001b", keys).state;
+    const data: TuiData = { records: [], commits: [] };
+    expect(renderTui(data, state, Date.now(), 100, 30)).toContain("Maestro pensando");
+    expect(renderTui(data, { ...state, maestroPending: 0 }, Date.now(), 100, 30)).not.toContain("Maestro pensando");
+  });
+  it("/comando digitado na conversa do board roda como comando, em vez de ir para o Maestro", () => {
+    let s = applyKey(initialTuiState(), "i", keys).state;
+    for (const ch of "/roster") s = applyKey(s, ch, keys).state;
+    const sent = applyKey(s, "\r", keys);
+    expect(sent.command).toBe("roster");
+    expect(sent.submit).toBeUndefined();
+  });
+});
+
+describe("cobrar e menu", () => {
+  it("c cobra o épico marcado na lista ou aberto, e não empilha cobrança", () => {
+    const board = applyKey({ ...initialTuiState(), selected: 1 }, "c", ["A", "B"]);
+    expect(board.submit).toContain("Cobrança do B");
+    expect(board.state.mode).toBe("thinking");
+    expect(applyKey({ ...initialTuiState(), view: "detail", detailKey: "A" }, "c", ["A", "B"]).submit).toContain("Cobrança do A");
+    const busy = applyKey({ ...initialTuiState(), maestroPending: 1 }, "c", ["A"]);
+    expect(busy.submit).toBeUndefined();
+    expect(busy.state.notice).toContain("ainda está respondendo");
+    expect(applyKey(initialTuiState(), "c", []).submit).toBeUndefined();
+  });
+  it("/ abre o menu de comandos na conversa, sem apagar um rascunho", () => {
+    expect(applyKey(initialTuiState(), "/", ["A"]).state).toMatchObject({ view: "session", input: "/" });
+    const base = initialTuiState();
+    expect(applyKey({ ...base, session: { ...base.session, draft: "oi" } }, "/", ["A"]).state.input).toBe("oi");
   });
 });
 
