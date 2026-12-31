@@ -305,6 +305,16 @@ function stopAgentsOnSignals(): void {
   }
 }
 
+/** O que a conversa sugere: agentes do harness e arquivos do projeto (os ignorados pelo git ficam fora). */
+async function loadCompletion(): Promise<import("./tui/complete.js").CompletionSource> {
+  const { execFile } = await import("node:child_process");
+  const files = await new Promise<string[]>((done) =>
+    execFile("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { maxBuffer: 32_000_000, timeout: 5_000 }, (err, out) => done(err ? [] : out.split("\0").filter((f) => f && !f.startsWith(".harness/")))),
+  );
+  const agents = await loadAgents(join(HARNESS_DIR, "agents")).then((list) => list.map((a) => a.name), () => []);
+  return { files, agents };
+}
+
 /** Os plugins que o agente do run declara, para a continuação carregar os mesmos. */
 async function agentPluginDirs(record: RunRecord): Promise<string[] | undefined> {
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), record.agent).catch(() => undefined);
@@ -332,6 +342,7 @@ async function openDashboard(): Promise<void> {
       onDecide: decide,
       liveRuns: () => liveRunCount() + capturedCount(),
       live,
+      loadCompletion,
       loadSessions: (open) => store.load(open),
       onSessionMessage: (id, message) => continueRun(RUNS_DIR, id, message, { getProvider, pluginDirs: agentPluginDirs, live }),
     });

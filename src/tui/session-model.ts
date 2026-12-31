@@ -1,5 +1,5 @@
 import { PROVIDERS } from "../providers.js";
-import type { SubagentStatus, TranscriptEvent } from "../transcript.js";
+import type { SubagentStatus, TaskStatus, TranscriptEvent } from "../transcript.js";
 import type { RunRecord } from "../types.js";
 import type { TuiData } from "./state.js";
 
@@ -114,6 +114,23 @@ export function subagentsOf(events: TranscriptEvent[]): Map<string, Subagent> {
     out.set(e.id, s);
   }
   return out;
+}
+
+export interface AgentTask {
+  id: string;
+  title: string;
+  status: TaskStatus;
+}
+
+/** A lista de tarefas de um escopo, na ordem de criação, com o estado mais recente de cada uma. */
+export function tasksOf(events: TranscriptEvent[], scope?: string): AgentTask[] {
+  const out = new Map<string, AgentTask>();
+  for (const e of events) {
+    if (e.t !== "task" || e.scope !== scope) continue;
+    const known = out.get(e.id);
+    out.set(e.id, { id: e.id, title: e.title ?? known?.title ?? `tarefa ${e.id}`, status: e.status ?? known?.status ?? "pending" });
+  }
+  return [...out.values()].filter((t) => t.status !== "deleted");
 }
 
 function subagentItems(owner: string, events: TranscriptEvent[], live: boolean, now: number): SessionItem[] {

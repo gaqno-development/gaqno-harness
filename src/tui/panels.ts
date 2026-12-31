@@ -47,6 +47,8 @@ export const HELP_SECTIONS: { title: string; items: [keys: string, text: string]
       ["↓ / ↑", "ir para a lista de agentes e subagentes / voltar"],
       ["Enter", "abrir o agente da lista; no texto, enviar"],
       ["x", "na lista: cancelar o agente (pede confirmação)"],
+      ["/", "comando do harness, sem IA (Tab completa)"],
+      ["@", "citar um arquivo do projeto"],
       ["Esc", "voltar para o main"],
     ],
   },

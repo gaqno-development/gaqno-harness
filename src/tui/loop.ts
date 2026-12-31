@@ -7,6 +7,7 @@ import { measurePanel } from "./panels.js";
 import { applyDetailKey, detailUi, type RunDecision } from "./detail-state.js";
 import { detailScroll } from "./detail-view.js";
 import { attentionItems, cancelTargets } from "./attention.js";
+import type { CompletionSource } from "./complete.js";
 import { renderTui } from "./render.js";
 import type { SessionsData } from "./session-data.js";
 import { sessionKeyContext } from "./session-view.js";
@@ -69,6 +70,8 @@ export async function runTui(
     live?: LiveHub;
     /** Leitura local da view de sessão, chamada a cada meio segundo com ela na tela. */
     loadSessions?: (open: string) => SessionsData;
+    /** Arquivos e agentes que o autocompletar sugere. */
+    loadCompletion?: () => Promise<CompletionSource>;
     /** Continua a conversa de um run terminado; resolve quando o run nasceu. */
     onSessionMessage?: (runId: string, message: string) => Promise<void>;
   },
@@ -121,13 +124,22 @@ export async function runTui(
     // TUI: mantém o último quadro bom e tenta de novo no próximo tick.
     try {
       const loaded = await load({ detailKey: state.view === "detail" || state.view === "thinking" ? state.detailKey : undefined });
-      data = { ...loaded, sessions: data.sessions };
+      data = { ...loaded, sessions: data.sessions, completion: data.completion };
     } catch {
       // quadro anterior preservado
     }
   };
   const refreshSessions = () => {
     if (opts?.loadSessions) data = { ...data, sessions: { ...opts.loadSessions(state.session.open), live: hub?.sessions().map((s) => s.runId) } };
+  };
+  // Relido quando um @ ou / é digitado: arquivo novo entra sem reabrir a TUI, e a tecla não espera o disco.
+  let completionAt = 0;
+  const refreshCompletion = async () => {
+    if (!opts?.loadCompletion || Date.now() - completionAt < 3_000) return;
+    completionAt = Date.now();
+    const completion = await opts.loadCompletion().catch(() => undefined);
+    if (completion) data = { ...data, completion };
+    draw();
   };
   const onResize = () => {
     forceFull = true;
@@ -190,6 +202,7 @@ export async function runTui(
         session: inSession ? sessionKeyContext(data, state, Date.now(), size.cols, size.rows) : undefined,
       });
       state = result.state;
+      if (inSession && (seq === "@" || seq === "/")) void refreshCompletion();
       if (state.view === "session" && (!inSession || state.session.open !== before)) refreshSessions();
       if (state.edit.paste !== undefined && !state.quit) return; // redesenha uma vez, no fim da colagem
       if (result.submit) {

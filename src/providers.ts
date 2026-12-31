@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { LIVE_ARGS, LiveSession } from "./live.js";
 import { isStopping, processStart, supervise } from "./children.js";
 import { parseCpuTicks, parseVmHwmKb } from "./sysinfo.js";
-import { claudeParser, codexParser, parseAll, streamFeed, type StreamSnapshot } from "./transcript.js";
+import { claudeParser, codexParser, parseAll, streamFeed, TASK_TOOLS, type StreamSnapshot } from "./transcript.js";
 import { STEP_TIMEOUT_MS, type Provider, type ProviderRunInput, type ProviderRunResult } from "./types.js";
 
 interface CaptureResult {
@@ -111,7 +111,8 @@ export const claudeCodeProvider: Provider = {
     const live = input.live && new LiveSession(input.live);
     // Mensagem começando com "-" seria lida como opção pelo CLI: o espaço na frente evita.
     const prompt = input.prompt.startsWith("-") ? ` ${input.prompt}` : input.prompt;
-    const args = [...(live ? LIVE_ARGS : ["-p", prompt, "--output-format", "stream-json", "--verbose"]), "--forward-subagent-text"];
+    // No modo -p o CLI só oferece a lista de tarefas quando ela é pedida pelo nome; ela não toca em nada fora da sessão.
+    const args = [...(live ? LIVE_ARGS : ["-p", prompt, "--output-format", "stream-json", "--verbose"]), "--forward-subagent-text", "--allowedTools", TASK_TOOLS.join(",")];
     if (input.resume) args.unshift("--resume", input.resume);
     if (input.model) args.push("--model", input.model);
     for (const dir of input.pluginDirs ?? []) args.push("--plugin-dir", dir);

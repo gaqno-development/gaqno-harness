@@ -1,3 +1,4 @@
+import { acceptSuggestion, completionAt, slashCommand, type Completion, type CompletionSource } from "./complete.js";
 import type { SessionItem } from "./session-model.js";
 import { openItem } from "./session-model.js";
 import { commitInput, PASTE_START } from "./input.js";
@@ -16,6 +17,8 @@ export interface SessionUiState {
   notice?: string;
   /** Conversa com envio em curso. */
   sending?: string;
+  /** Sugestão escolhida no autocompletar, e o trecho em que o Esc o fechou. */
+  menu?: { index: number; hidden?: number };
   /** Texto guardado enquanto o board está na tela. */
   draft: string;
 }
@@ -27,6 +30,14 @@ export interface SessionKeyContext {
   items: SessionItem[];
   total: number;
   viewport: number;
+  completion?: CompletionSource;
+}
+
+/** O autocompletar aberto neste instante, se houver. */
+export function openCompletion(state: TuiState, source: CompletionSource | undefined): Completion | undefined {
+  if (!source || state.session.focus !== "input" || !state.input || state.edit.paste !== undefined) return undefined;
+  const found = completionAt(state.input, state.edit.cursor, source);
+  return found && state.session.menu?.hidden !== found.from ? found : undefined;
 }
 
 const UP = "\u001b[A";
@@ -65,6 +76,35 @@ export function applySessionKey(state: TuiState, key: string, ctx: SessionKeyCon
     ui.focus = "input";
     const pasted = edit({ ...next, mode: "input" }, key);
     return { ...pasted, state: { ...pasted.state, mode: "nav" } };
+  }
+  const menu = openCompletion(next, ctx.completion);
+  if (menu) {
+    const count = menu.items.length;
+    const index = Math.min(ui.menu?.index ?? 0, count - 1);
+    // Enter num trecho já completo envia; Tab sempre completa.
+    const typed = [...next.input].slice(menu.from, next.edit.cursor).join("");
+    if (key === "\t" || (key === "\r" && typed !== menu.items[index].value.trim())) {
+      const accepted = acceptSuggestion(next.input, next.edit.cursor, menu, index);
+      next.input = accepted.text;
+      next.edit = { cursor: accepted.cursor };
+      ui.menu = undefined;
+      return done();
+    }
+    if (key === UP || key === DOWN) {
+      ui.menu = { index: (index + (key === UP ? count - 1 : 1)) % count };
+      return done();
+    }
+    if (key === ESC) {
+      ui.menu = { index: 0, hidden: menu.from };
+      return done();
+    }
+  }
+  if (!next.input) ui.menu = undefined;
+  else if (ui.menu?.index) ui.menu = { ...ui.menu, index: 0 };
+  const command = key === "\r" ? slashCommand(next.input) : undefined;
+  if (command) {
+    const { text, history, ...rest } = commitInput(inputEditor(next)).editor;
+    return { state: { ...next, input: text, edit: rest, history: { ...next.history, input: history }, mode: "executing", consoleFrom: "session" }, refresh: false, command };
   }
   if (key === "\t") {
     ui.draft = next.input;

@@ -22,6 +22,7 @@ export * from "./tui/detail-state.js";
 export * from "./tui/detail-view.js";
 export * from "./tui/permission-view.js";
 export * from "./tui/live-ui.js";
+export * from "./tui/complete.js";
 export * from "./tui/session-model.js";
 export * from "./tui/session-keys.js";
 export * from "./tui/session-view.js";

@@ -2,8 +2,9 @@ import { accent, bold, danger, dim, faint, muted, ok, padEndVisible, selected as
 import type { TranscriptEvent } from "../transcript.js";
 import { attentionItems } from "./attention.js";
 import { fmtDuration, heartbeat, PULSE, SPINNER } from "./format.js";
-import type { SessionKeyContext } from "./session-keys.js";
-import { isRunning, openItem, ownerEvents, sessionItems, subagentsOf, type ItemStatus, type SessionItem } from "./session-model.js";
+import { completionLines } from "./complete.js";
+import { openCompletion, type SessionKeyContext } from "./session-keys.js";
+import { isRunning, openItem, ownerEvents, sessionItems, subagentsOf, tasksOf, type ItemStatus, type SessionItem } from "./session-model.js";
 import { inputLines } from "./input.js";
 import { inputEditor, type TuiData, type TuiState } from "./state.js";
 
@@ -84,7 +85,7 @@ export function transcriptLines(events: TranscriptEvent[], scope: string | undef
   };
 
   for (const e of events) {
-    if (e.t === "subagent" || e.scope !== scope) continue;
+    if (e.t === "subagent" || e.t === "task" || e.scope !== scope) continue;
     if (e.t === "result") {
       if (!e.id) drawResult(e); // comando sem id: o resultado vem logo depois dele
       continue;
@@ -128,6 +129,21 @@ function cachedLines(events: TranscriptEvent[], scope: string | undefined, width
   return memo.lines;
 }
 
+const MAX_TASK_LINES = 6;
+
+/** As tarefas do agente aberto. Terminado o trabalho, só ficam na tela se alguma não foi concluída. */
+function taskLines(open: SessionItem, events: TranscriptEvent[], width: number, room: number): string[] {
+  const tasks = tasksOf(events, open.scope);
+  const done = tasks.filter((t) => t.status === "completed").length;
+  if (room < 3 || !tasks.length || (open.status !== "running" && done === tasks.length)) return [];
+  const rows = Math.min(MAX_TASK_LINES, room) - 1;
+  // Lista maior que o espaço: a janela acompanha a primeira tarefa em aberto.
+  const next = tasks.findIndex((t) => t.status !== "completed");
+  const from = Math.max(0, Math.min(next < 0 ? tasks.length : next - 1, tasks.length - rows));
+  const draw = { pending: (t: string) => `${muted("☐")} ${t}`, in_progress: (t: string) => `${accent("◐")} ${bold(t)}`, completed: (t: string) => `${ok("☑")} ${muted(t)}`, deleted: (t: string) => t };
+  return [muted(fit(`tarefas ${done}/${tasks.length}`, width)), ...tasks.slice(from, from + rows).map((t) => `  ${draw[t.status](fit(oneLine(t.title), width - 5))}`)];
+}
+
 /** Cabeçalho, aviso, duas réguas e dica; o input entra à parte porque cresce com o texto. */
 const CHROME = 5;
 const MAX_INPUT_LINES = 4;
@@ -137,7 +153,7 @@ function sessionInput(open: SessionItem, state: TuiState, width: number): string
   const typing = state.session.focus === "input";
   if (state.input) return typing ? inputLines(mark, inputEditor(state), width, MAX_INPUT_LINES) : [`${mark}${fit(oneLine(state.input), width - 3)}`];
   const name = oneLine(open.name);
-  const placeholder = open.blocked ?? (open.kind === "main" ? "fale com o Maestro" : open.live ? `fale com ${name} enquanto ele trabalha` : `continue a conversa com ${name}`);
+  const placeholder = open.blocked ?? (open.kind === "main" ? "fale com o Maestro · / comandos · @ arquivos" : open.live ? `fale com ${name} enquanto ele trabalha` : `continue a conversa com ${name}`);
   return [`${mark}${typing ? "▌" : ""}${dim(fit(placeholder, width - 3))}`];
 }
 
@@ -147,13 +163,17 @@ function layout(data: TuiData, state: TuiState, now: number, width: number, heig
   const lines = cachedLines(ownerEvents(data, open.owner), open.scope, width);
   const input = sessionInput(open, state, width);
   const free = height - CHROME - input.length;
-  const listRows = Math.min(items.length, Math.max(1, Math.min(12, Math.floor(free / 2.5))));
-  return { items, open, lines, input, listRows, viewport: Math.max(1, free - listRows) };
+  const maxRows = Math.max(1, Math.min(12, Math.floor(free / 2.5)));
+  // O autocompletar ocupa o lugar da lista enquanto está aberto.
+  const menu = openCompletion(state, data.completion);
+  const listRows = Math.min(menu?.items.length ?? items.length, maxRows);
+  const tasks = taskLines(open, ownerEvents(data, open.owner), width, Math.floor((free - listRows) / 2));
+  return { items, open, lines, input, listRows, menu, tasks, viewport: Math.max(1, free - listRows - tasks.length) };
 }
 
 export function sessionKeyContext(data: TuiData, state: TuiState, now: number, width: number, height: number): SessionKeyContext {
   const { items, lines, viewport } = layout(data, state, now, width, height);
-  return { items, total: lines.length, viewport };
+  return { items, total: lines.length, viewport, completion: data.completion };
 }
 
 function itemLine(item: SessionItem, state: TuiState, now: number, width: number): string {
@@ -177,7 +197,7 @@ function itemLine(item: SessionItem, state: TuiState, now: number, width: number
 
 /** A view de sessão: a transcrição aberta em cima; input e lista de agentes embaixo. */
 export function renderSession(data: TuiData, state: TuiState, now: number, width: number, height: number): string {
-  const { items, open, lines, input, listRows, viewport } = layout(data, state, now, width, height);
+  const { items, open, lines, input, listRows, menu, tasks, viewport } = layout(data, state, now, width, height);
   const { top, focus, cursor, notice, sending } = state.session;
   const spin = accent(SPINNER[state.frame % SPINNER.length]);
 
@@ -191,6 +211,7 @@ export function renderSession(data: TuiData, state: TuiState, now: number, width
   let status = "";
   if (notice) status = warn(fit(sanitizeTerminal(notice.replace(/\n/g, " ")), width));
   else if (top !== undefined && below > 0) status = warn(fit(`acompanhamento pausado · ${below} linhas abaixo · End volta ao fim`, width));
+  else if (state.mode === "executing") status = `${spin} ${muted("executando comando… (Esc devolve a navegação)")}`;
   else if (sending && open.owner === sending) status = `${spin} ${muted("entregando a mensagem…")}`;
   else if (open.status === "running") {
     const doing = open.kind === "main" ? "Maestro pensando…" : `trabalhando há ${fmtDuration(open.ms ?? 0)}${open.kind === "run" && open.last?.activity ? ` · ${oneLine(open.last.activity)}` : ""}`;
@@ -209,12 +230,13 @@ export function renderSession(data: TuiData, state: TuiState, now: number, width
   return [
     width > 30 ? `${accent("◆")} ${bold("GAQNO HARNESS")} ${muted(fit(`· ${oneLine(title)}`, width - brand.length - 1 - visibleWidth(flag)))}${warn(flag)}` : bold(fit(oneLine(title), width)),
     ...visible,
+    ...tasks,
     status,
     rule,
     ...input,
     rule,
-    ...items.slice(firstItem, firstItem + listRows).map((i) => itemLine(i, state, now, width)),
-    dim(fit(hint, width)),
+    ...(menu ? completionLines(menu, Math.min(state.session.menu?.index ?? 0, menu.items.length - 1), width, listRows) : items.slice(firstItem, firstItem + listRows).map((i) => itemLine(i, state, now, width))),
+    dim(fit(menu ? "↑/↓ escolhe · Tab completa · Esc fecha" : hint, width)),
   ]
     .slice(-Math.max(1, height))
     .join("\n");

@@ -14,8 +14,10 @@ export type TranscriptEvent = { scope?: string; ts?: string } & (
   | { t: "tool"; id: string; name: string; summary: string }
   | { t: "result"; id: string; text: string; lines: number; error?: boolean }
   | { t: "subagent"; id: string; name?: string; task?: string; status?: SubagentStatus; tokens?: number; ms?: number }
+  | { t: "task"; id: string; title?: string; status?: TaskStatus }
   | { t: "end"; ok: boolean; cancelled?: boolean; error?: string; ms?: number; tokens?: number; costUsd?: number }
 );
+export type TaskStatus = "pending" | "in_progress" | "completed" | "deleted";
 export type SubagentStatus = "running" | "done" | "failed";
 
 /** Tetos do que vai pro disco: saída de ferramenta é livre e pode ter megabytes. */
@@ -74,12 +76,32 @@ function contentText(content: unknown): string {
   return content.filter(isObject).map((b) => str(b.text) ?? (b.type === "text" ? "" : `[${String(b.type)}]`)).join("\n");
 }
 
+/** A lista de tarefas do agente: vira a lista da tela, não linha de ferramenta na conversa. */
+export const TASK_TOOLS = ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet"];
+const TASK_STATUS = new Set<unknown>(["pending", "in_progress", "completed", "deleted"]);
+
 const AGENT_TOOLS = new Set(["Agent", "Task"]);
 
 /** stream-json do Claude Code. Evento com parent_tool_use_id é do subagente criado por aquele tool_use. */
 export function claudeParser(): StreamParser {
   const snap: StreamSnapshot = { text: "", sawJson: false };
   const agents = new Map<string, { background: boolean; closed: boolean }>();
+  const taskCalls = new Map<string, { name: string; input: Json }>();
+
+  /** O número da tarefa só existe na resposta do CLI; por isso o evento nasce no resultado, e só quando deu certo. */
+  const taskEvent = (call: { name: string; input: Json }, event: Json, block: Json): TranscriptEvent[] => {
+    if (block.is_error === true) return [];
+    const reply = isObject(event.tool_use_result) ? event.tool_use_result : {};
+    if (call.name === "TaskCreate") {
+      const id = (isObject(reply.task) && str(reply.task.id)) || /Task #(\d+)/.exec(contentText(block.content))?.[1];
+      return id ? [{ t: "task", id, title: (str(call.input.subject) ?? "").slice(0, 300), status: "pending" }] : [];
+    }
+    const id = str(call.input.taskId);
+    if (call.name !== "TaskUpdate" || !id || reply.success === false) return [];
+    const status = TASK_STATUS.has(call.input.status) ? (call.input.status as TaskStatus) : undefined;
+    const title = str(call.input.subject)?.slice(0, 300);
+    return [{ t: "task", id, ...(title ? { title } : {}), ...(status ? { status } : {}) }];
+  };
 
   const pushMessage = (event: Json, scope: string | undefined): TranscriptEvent[] => {
     const out: TranscriptEvent[] = [];
@@ -97,6 +119,11 @@ export function claudeParser(): StreamParser {
       const name = str(block.name);
       if (event.type === "user") {
         const target = str(block.tool_use_id);
+        const call = target ? taskCalls.get(target) : undefined;
+        if (call) {
+          out.push(...taskEvent(call, event, block).map((e) => ({ ...own, ...e })));
+          continue;
+        }
         if (block.type === "tool_result" && target) {
           out.push(resultEvent(target, contentText(block.content), block.is_error === true, scope));
           const agent = agents.get(target);
@@ -115,6 +142,10 @@ export function claudeParser(): StreamParser {
         out.push({ ...own, t: "text", text: text.slice(0, MAX_TEXT_CHARS) });
       } else if (block.type === "tool_use" && name) {
         const input = isObject(block.input) ? block.input : undefined;
+        if (id && TASK_TOOLS.includes(name)) {
+          taskCalls.set(id, { name, input: input ?? {} });
+          continue;
+        }
         if (!scope) snap.activity = describeTool(name, input);
         out.push({ ...own, t: "tool", id: id ?? "", name, summary: describeTool(name, input, 200) });
         if (id && AGENT_TOOLS.has(name)) {

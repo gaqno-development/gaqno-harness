@@ -19,6 +19,8 @@ export interface TuiData {
   detail?: { children: TrackerIssue[]; v2runs: HarnessRun[]; diff?: WorkDiff; events?: TraceEvent[] };
   /** Dados da view de sessão (lidos à parte, sem esperar o tracker). */
   sessions?: SessionsData;
+  /** O que o autocompletar da conversa conhece. */
+  completion?: import("./complete.js").CompletionSource;
 }
 
 export interface ChatEntry {
@@ -62,6 +64,8 @@ export interface TuiState {
   session: SessionUiState;
   /** Perguntas ao Maestro ainda sem resposta. */
   maestroPending: number;
+  /** A tela para onde o console volta. */
+  consoleFrom?: "session";
 }
 
 /** Um run que a tecla x pode cancelar, com o nome que o usuário vê na pergunta. */
@@ -294,7 +298,8 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
 
   if (next.view === "console") {
     if (key === "\u001b" || key === "\u001b[D" || key === "\r" || key === "q") {
-      next.view = "board";
+      next.view = next.consoleFrom ?? "board";
+      next.consoleFrom = undefined;
       next.output = undefined;
       next.scroll = initialScroll();
     }
