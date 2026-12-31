@@ -142,6 +142,90 @@ export function renderPlugins(plugins: ClaudePlugin[]): string {
   return lines.join("\n");
 }
 
+export interface MarketplacePlugin {
+  name: string;
+  description?: string;
+  version?: string;
+  installed: boolean;
+}
+
+export interface Marketplace {
+  name: string;
+  plugins: MarketplacePlugin[];
+}
+
+/**
+ * Os marketplaces do Claude Code conhecidos nesta máquina
+ * (`~/.claude/plugins/known_marketplaces.json` → o catálogo
+ * `.claude-plugin/marketplace.json` de cada um). É a ponte do BRAIN
+ * com a loja: o que existe pra instalar, cruzado com o que já está.
+ */
+export async function discoverMarketplaces(claudeDir: string = join(homedir(), ".claude")): Promise<Marketplace[]> {
+  const known = (await readJson(join(claudeDir, "plugins", "known_marketplaces.json"))) as Record<string, { installLocation?: string }> | undefined;
+  if (!known) return [];
+  const installed = await discoverPlugins(claudeDir);
+  const markets: Marketplace[] = [];
+  for (const [name, info] of Object.entries(known)) {
+    if (!info.installLocation) continue;
+    const catalog = (await readJson(join(info.installLocation, ".claude-plugin", "marketplace.json"))) as
+      | { plugins?: { name: string; description?: string; version?: string }[] }
+      | undefined;
+    if (!catalog?.plugins) continue;
+    markets.push({
+      name,
+      plugins: catalog.plugins.map((p) => ({
+        name: p.name,
+        description: p.description,
+        version: p.version,
+        installed: installed.some((i) => i.name === p.name && (i.marketplace === name || !i.marketplace)),
+      })),
+    });
+  }
+  return markets.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function renderMarketplaces(markets: Marketplace[]): string {
+  if (!markets.length) return "Nenhum marketplace do Claude Code conhecido nesta máquina (~/.claude/plugins/known_marketplaces.json vazio). Adicione um no Claude Code com /plugin marketplace add.";
+  const lines: string[] = [];
+  for (const m of markets) {
+    lines.push(`Marketplace ${m.name}:`);
+    for (const p of m.plugins) lines.push(`  ${p.installed ? "● instalado" : "○ disponível"} ${p.name}${p.version ? ` v${p.version}` : ""}${p.description ? ` — ${p.description}` : ""}`);
+  }
+  lines.push("Instalar: gaqno-harness plugins install <nome>@<marketplace> (delega pro CLI oficial do Claude Code).");
+  return lines.join("\n");
+}
+
+export type SpawnRunner = (args: string[]) => Promise<{ code: number; stdout: string }>;
+
+function claudeRunner(): SpawnRunner {
+  return (args) =>
+    new Promise((resolve, reject) => {
+      import("node:child_process")
+        .then(({ spawn }) => {
+          try {
+            const child = spawn("claude", args, { stdio: ["ignore", "pipe", "pipe"] });
+            let out = "";
+            child.stdout.on("data", (d) => (out += d));
+            child.on("error", reject);
+            child.on("close", (code) => resolve({ code: code ?? 1, stdout: out }));
+          } catch (err) {
+            reject(err as Error);
+          }
+        })
+        .catch(reject);
+    });
+}
+
+/** Instalar plugin é ato do CLI oficial (`claude plugin install`) — o harness só delega. */
+export async function installPlugin(spec: string, runner: SpawnRunner = claudeRunner()): Promise<{ ok: boolean; detail: string }> {
+  try {
+    const { code, stdout } = await runner(["plugin", "install", spec]);
+    return code === 0 ? { ok: true, detail: stdout.trim() || `${spec} instalado` } : { ok: false, detail: `o CLI do claude recusou (código ${code})` };
+  } catch {
+    return { ok: false, detail: "o CLI do claude não foi encontrado nesta máquina — instale o Claude Code pra usar o marketplace" };
+  }
+}
+
 /** O bloco que o Maestro recebe: o que os agentes via claude-code têm à disposição. */
 export function pluginsContext(plugins: ClaudePlugin[]): string {
   const active = plugins.filter((p) => p.enabled);

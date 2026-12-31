@@ -48,6 +48,11 @@ function usage(): string {
     `  reject <runId>               rejeita um run parado no Approval Gate`,
     `  maestro "<mensagem>"         conversa com o Maestro (gere e acompanha todos os épicos; pode despachar)`,
     `  plugins                      os plugins (e mods) do Claude Code instalados nesta máquina`,
+    `  plugins marketplace          o catálogo dos marketplaces do Claude Code (instalado × disponível)`,
+    `  plugins install <n>@<m>      instala um plugin delegando pro CLI oficial do Claude Code`,
+    `  ideias                       as ideias registradas da operação (IDEIAS.md)`,
+    `  ideia "<título>" "<obs>"     registra uma ideia com a evidência`,
+    `  memory "<busca>"             busca no BRAIN (ai-memory); memory read <path> lê uma página`,
     `  preset list                  os presets disponíveis (pacotes de times/agentes/skills)`,
     `  preset install <nome>        instala um preset no diretório do harness (nunca sobrescreve suas edições)`,
     `  roster                       o prestígio dos agentes, derivado dos runs (10 pts por entrega verificada)`,
@@ -102,6 +107,20 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     pluginDirs,
   });
   stopSpinner();
+  // Entrega verificada de um épico vira página no BRAIN (ai-memory),
+  // reconstruída dos records — em segundo plano, sem segurar ninguém.
+  if (record.epic && record.exitCode === 0) {
+    const epic = record.epic;
+    void (async () => {
+      try {
+        const { AiMemoryClient, epicPageBody } = await import("./aimemory.js");
+        const client = new AiMemoryClient();
+        if (await client.available()) await client.writePage(`harness/epicos/${epic}.md`, epicPageBody(epic, await readAllRuns()));
+      } catch {
+        // o BRAIN é opcional
+      }
+    })();
+  }
   if (!opts.quiet) {
     console.log(record.output);
     const cost = record.costUsd !== undefined ? ` · custo US$ ${record.costUsd.toFixed(4)}` : "";
@@ -188,10 +207,38 @@ async function maestroAnswer(
   } catch {
     // sem plugins do Claude Code, o retrato segue sem o bloco
   }
+  try {
+    const { AiMemoryClient, memoryContext } = await import("./aimemory.js");
+    context += await memoryContext(new AiMemoryClient(), (data.epics ?? []).map((e) => e.epic.key));
+  } catch {
+    // sem o BRAIN (ai-memory), o Maestro trabalha com a memória local
+  }
+  try {
+    const { parseIdeias, ideiasContext } = await import("./ideias.js");
+    const { readFile } = await import("node:fs/promises");
+    context += ideiasContext(parseIdeias(await readFile(join(HARNESS_DIR, "IDEIAS.md"), "utf8").catch(() => "")));
+  } catch {
+    // sem IDEIAS.md, nada a pesar
+  }
   const logPath = join(RUNS_DIR, "..", "maestro.jsonl");
   await logMaestro(logPath, { role: "user", text: message });
-  const { reply, actions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts });
+  const { reply, actions, ideias } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts });
   const notes: string[] = [];
+  if (ideias.length) {
+    try {
+      const { appendIdeia } = await import("./ideias.js");
+      const { readFile, writeFile } = await import("node:fs/promises");
+      const path = join(HARNESS_DIR, "IDEIAS.md");
+      let md = await readFile(path, "utf8").catch(() => "");
+      for (const ideia of ideias.slice(0, 3)) {
+        md = appendIdeia(md, ideia);
+        notes.push(`💡 ideia registrada: ${ideia.titulo}`);
+      }
+      await writeFile(path, md);
+    } catch {
+      // registrar ideia nunca quebra a conversa
+    }
+  }
   for (const action of actions.slice(0, 2)) {
     if (opts?.background) {
       // Na TUI o despacho NÃO segura a conversa: o run nasce em segundo
@@ -531,8 +578,50 @@ async function main() {
       break;
     }
     case "plugins": {
-      const { discoverPlugins, renderPlugins } = await import("./plugins.js");
-      console.log(renderPlugins(await discoverPlugins()));
+      const pluginsMod = await import("./plugins.js");
+      if (rest[0] === "marketplace") {
+        console.log(pluginsMod.renderMarketplaces(await pluginsMod.discoverMarketplaces()));
+      } else if (rest[0] === "install") {
+        if (!rest[1]) throw new Error("Uso: gaqno-harness plugins install <nome>@<marketplace>");
+        const result = await pluginsMod.installPlugin(rest[1]);
+        console.log(result.ok ? `✓ ${result.detail}` : `✗ ${result.detail}`);
+        if (!result.ok) process.exitCode = 1;
+      } else {
+        console.log(pluginsMod.renderPlugins(await pluginsMod.discoverPlugins()));
+      }
+      break;
+    }
+    case "ideias": {
+      const { parseIdeias, renderIdeias } = await import("./ideias.js");
+      const { readFile } = await import("node:fs/promises");
+      console.log(renderIdeias(parseIdeias(await readFile(join(HARNESS_DIR, "IDEIAS.md"), "utf8").catch(() => ""))));
+      break;
+    }
+    case "ideia": {
+      const [titulo, observacao] = rest;
+      if (!titulo) throw new Error("Uso: gaqno-harness ideia \"<título>\" \"<observação com a evidência>\"");
+      const { appendIdeia } = await import("./ideias.js");
+      const { readFile, writeFile } = await import("node:fs/promises");
+      const path = join(HARNESS_DIR, "IDEIAS.md");
+      const md = await readFile(path, "utf8").catch(() => "");
+      await writeFile(path, appendIdeia(md, { titulo, observacao: observacao ?? "" }));
+      console.log(`💡 ideia registrada em ${path}: ${titulo}`);
+      break;
+    }
+    case "memory": {
+      const { AiMemoryClient } = await import("./aimemory.js");
+      const client = new AiMemoryClient();
+      if (!(await client.available())) {
+        console.log("O BRAIN (ai-memory) não está acessível nesta máquina — o harness segue com a memória local (.harness/).");
+        break;
+      }
+      if (rest[0] === "read" && rest[1]) {
+        console.log((await client.readPage(rest[1])) || "(página vazia ou inexistente)");
+      } else {
+        const query = rest.join(" ");
+        if (!query) throw new Error("Uso: gaqno-harness memory \"<busca>\" · memory read <caminho>");
+        console.log((await client.search(query, 4000)) || "(nada encontrado)");
+      }
       break;
     }
     case "preset": {

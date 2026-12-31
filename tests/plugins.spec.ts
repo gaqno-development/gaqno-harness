@@ -61,6 +61,41 @@ describe("plugins do Claude Code (descoberta na máquina)", () => {
   });
 });
 
+describe("marketplaces do Claude Code", () => {
+  it("lê os marketplaces conhecidos e o catálogo, marcando o que já está instalado", async () => {
+    const { discoverMarketplaces } = await import("../src/plugins.js");
+    const claudeDir = await fixtureClaudeHome();
+    const repoDir = join(claudeDir, "plugins", "marketplaces", "loja-repo");
+    await mkdir(join(repoDir, ".claude-plugin"), { recursive: true });
+    await writeFile(
+      join(repoDir, ".claude-plugin", "marketplace.json"),
+      JSON.stringify({ name: "loja", plugins: [{ name: "super", description: "Plugin de teste", version: "1.2.0" }, { name: "novo", description: "Ainda não instalado" }] }),
+    );
+    await writeFile(join(claudeDir, "plugins", "known_marketplaces.json"), JSON.stringify({ loja: { source: { source: "github", repo: "x/loja" }, installLocation: repoDir } }));
+    const markets = await discoverMarketplaces(claudeDir);
+    expect(markets).toHaveLength(1);
+    expect(markets[0].name).toBe("loja");
+    expect(markets[0].plugins.find((p) => p.name === "super")!.installed).toBe(true);
+    expect(markets[0].plugins.find((p) => p.name === "novo")!.installed).toBe(false);
+  });
+
+  it("instalar delega pro CLI oficial (claude plugin install) — sem CLI, erro honesto", async () => {
+    const { installPlugin } = await import("../src/plugins.js");
+    const calls: string[][] = [];
+    const ok = await installPlugin("novo@loja", async (args) => {
+      calls.push(args);
+      return { code: 0, stdout: "instalado" };
+    });
+    expect(ok.ok).toBe(true);
+    expect(calls[0]).toEqual(["plugin", "install", "novo@loja"]);
+    const semCli = await installPlugin("novo@loja", async () => {
+      throw new Error("ENOENT");
+    });
+    expect(semCli.ok).toBe(false);
+    expect(semCli.detail).toContain("claude");
+  });
+});
+
 describe("agente declara plugins no frontmatter", () => {
   it("plugins vira lista no AgentDef", () => {
     const agent = parseAgentFile("---\nname: dev\nprovider: claude-code\nplugins: super, outro@loja\n---\nPrompt.", "dev.md");
