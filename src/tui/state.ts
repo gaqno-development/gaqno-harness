@@ -161,6 +161,8 @@ export interface KeyResult {
   /** PR a revisar por um agente, ou a abrir no navegador. */
   review?: Pull;
   browse?: string;
+  /** Pausa ou religa a revisão automática. */
+  toggleAuto?: boolean;
   /** Id do run a cancelar, já confirmado. */
   cancel?: string;
   /** Próxima mensagem da conversa de um agente (view de sessão); `live` = o run em execução que a recebe. */
@@ -399,6 +401,10 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     if (key === "v" && pull) {
       if (pull.state === "mesclada" || pull.state === "fechada") next.notice = "Esta PR já foi encerrada: não há o que revisar.";
       else return { state: next, refresh, review: pull };
+    }
+    if (key === "a") {
+      if (!ctx.revisor?.auto) next.notice = "Revisão automática não configurada: veja \"auto\" em revisor.json no README.";
+      return { state: next, refresh, toggleAuto: Boolean(ctx.revisor?.auto) };
     }
     if (key === "\r" && pull) return { state: next, refresh, browse: pull.url };
     if (["j", "k", "v", "m", "r", "\r", "\u001b[A", "\u001b[B", "\u001b[C"].includes(key)) return { state: next, refresh, remeasure: key === "r" };

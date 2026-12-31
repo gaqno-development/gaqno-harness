@@ -22,6 +22,7 @@ import type { Scheduler } from "./scheduler.js";
 // máquina, sem projeto local: os agentes de exemplo respondem).
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { loadLessons, memoryBlock } from "./rolememory.js";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -629,6 +630,26 @@ async function openDashboard(): Promise<void> {
         const { reviewTask } = await import("./revisor.js");
         const agent = (await harnessJson<import("./revisor.js").RevisorConfig>("revisor.json")).agente ?? "revisor";
         return (await team.dispatch([{ agent, task: reviewTask(pull) }], false)).join("\n");
+      },
+      autoReview: async (onUpdate) => {
+        const cfg = (await harnessJson<import("./revisor.js").RevisorConfig>("revisor.json")).auto;
+        if (!cfg?.ligado) return undefined;
+        const { AutoReviewer, autoReviewTask, parsePending, pullName, pullStatus, runJson } = await import("./autoreview.js");
+        if (!Array.isArray(cfg.descobrir) || !cfg.descobrir.length) throw new Error('falta "descobrir" em revisor.json');
+        await loadAgent(join(HARNESS_DIR, "agents"), cfg.agente);
+        const home = (path: string) => path.replace(/^~(?=\/)/, homedir());
+        const reviewer = new AutoReviewer({
+          cfg,
+          discover: async () => parsePending(await runJson(cfg.descobrir.map(home))),
+          status: pullStatus,
+          run: (p) => execute("dispatch", cfg.agente, autoReviewTask(p), { dryRun: false, card: pullName(p), cwd: cfg.pasta && home(cfg.pasta), quiet: true, live }),
+          giveUp: async (p) => void (await (await import("./questions.js")).updateQuestions(QUESTIONS_PATH, { asked: [{ text: `O revisor tentou duas vezes e não publicou o review de ${pullName(p)}. Você olha essa PR?` }] })),
+          closing: () => live.closed,
+          statePath: join(RUNS_DIR, "..", "revisor-auto.json"),
+          onUpdate,
+        });
+        reviewer.start();
+        return reviewer;
       },
       onBrowse: (url) => {
         if (!url.startsWith("https://github.com/")) return;

@@ -90,6 +90,8 @@ export async function runTui(
     /** Põe o agente para revisar a PR; devolve o que aconteceu com o despacho. */
     onReview?: (pull: Pull) => Promise<string>;
     onBrowse?: (url: string) => void;
+    /** Revisão automática: avisa o que está fazendo; devolve as rédeas, ou nada se não foi configurada. */
+    autoReview?: (onUpdate: (text: string) => void) => Promise<{ toggle: () => Promise<void>; stop: () => void } | undefined>;
     /** Confere e instala as dependências, avisando a cada passo. */
     loadDeps?: (onUpdate: (all: DepStatus[]) => void) => Promise<unknown>;
     loadInfo?: (view: InfoView) => Promise<string>;
@@ -203,17 +205,22 @@ export async function runTui(
   const refreshRevisor = async () => {
     if (!opts?.loadRevisor || (data.revisor?.loading && Date.now() - revisorAt < 60_000)) return;
     revisorAt = Date.now();
-    data = { ...data, revisor: { reviewers: data.revisor?.reviewers ?? [], page: data.revisor?.page, loading: true } };
+    data = { ...data, revisor: { reviewers: data.revisor?.reviewers ?? [], page: data.revisor?.page, auto: data.revisor?.auto, loading: true } };
     const read = await opts.loadRevisor().catch((err) => ({ reviewers: [], page: { at: Date.now(), me: "", error: (err as Error).message, forMe: [], mine: [], forOthers: [], recent: [], alive: [] } }));
     // Uma leitura que falhou não apaga a lista que estava na tela.
     const keep = read.page.error && data.revisor?.page && !data.revisor.page.error;
     if (keep) state = { ...state, notice: `não reli o GitHub: ${read.page.error}` };
-    data = { ...data, revisor: keep ? { ...data.revisor!, loading: false } : { ...read, loading: false } };
+    data = { ...data, revisor: keep ? { ...data.revisor!, loading: false } : { ...read, auto: data.revisor?.auto, loading: false } };
     draw();
   };
   const revisorTimer = setInterval(() => {
     if (state.view === "revisor" && !state.paused && Date.now() - revisorAt >= 120_000) void refreshRevisor();
   }, 5_000);
+  let auto: { toggle: () => Promise<void>; stop: () => void } | undefined;
+  void opts?.autoReview?.((text) => {
+    data = { ...data, revisor: { ...(data.revisor ?? { reviewers: [], loading: false }), auto: text } };
+    if (state.view === "revisor") draw();
+  }).then((started) => void (auto = started), (err) => void (state = { ...state, notice: `revisão automática desligada: ${(err as Error).message}` }));
   void opts?.loadDeps?.((deps) => {
     data = { ...data, deps };
     const doing = deps.find((d) => d.state === "instalando");
@@ -372,7 +379,8 @@ export async function runTui(
       const filterBefore = state.logs.filter;
       state = result.state;
       if (state.view === "logs" && (result.remeasure || state.logs.filter !== filterBefore || !data.logs)) void refreshLogs();
-      if (state.view === "revisor" && (result.remeasure || !data.revisor)) void refreshRevisor();
+      if (state.view === "revisor" && (result.remeasure || !data.revisor?.page)) void refreshRevisor();
+      if (result.toggleAuto) void auto?.toggle().catch((err) => void (state = { ...state, notice: (err as Error).message }));
       if (result.browse) opts?.onBrowse?.(result.browse);
       if (result.review) {
         const note = (await opts?.onReview?.(result.review).catch((err) => `⚠ ${(err as Error).message}`)) ?? "O revisor não está ligado neste contexto.";
@@ -461,6 +469,7 @@ export async function runTui(
   clearInterval(filesTimer);
   clearInterval(logsTimer);
   clearInterval(revisorTimer);
+  auto?.stop();
   process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
   stdin.pause(); // solta o teclado: com o stdin aberto, o processo não encerra depois do q

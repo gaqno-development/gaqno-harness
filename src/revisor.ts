@@ -10,6 +10,8 @@ export interface RevisorConfig {
   revisores?: string[];
   /** O agente que revisa uma PR a pedido. */
   agente?: string;
+  /** Revisão automática; ausente, nada é publicado sozinho. */
+  auto?: import("./autoreview.js").AutoReviewConfig;
 }
 
 export type ReviewState = "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED" | "PENDING";
