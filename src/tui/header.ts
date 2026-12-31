@@ -1,5 +1,5 @@
 import { accent, faint, gradientText, muted, visibleWidth, warn } from "../theme.js";
-import { machineText } from "../sysinfo.js";
+import { machineInfo, machineText } from "../sysinfo.js";
 import type { TuiData, TuiState } from "./state.js";
 import { tabBar, tabList } from "./tabs.js";
 import { spread } from "./text.js";
@@ -34,7 +34,10 @@ export const roomyHeader = (width: number, height: number): boolean => width >= 
 export function header(view: TuiState["view"], data: Pick<TuiData, "records">, width: number, height: number, attention: number, notes = "", machine = true): string[] {
   if (!roomyHeader(width, height)) {
     const tabs = `${tabBar(view, width - visibleWidth(notes), attention)}${notes}`;
-    return [machine ? spread(tabs, machineText(), width) : tabs, ``];
+    if (!machine) return [tabs, ``];
+    const info = machineInfo();
+    const full = machineText(info);
+    return [spread(tabs, visibleWidth(tabs) + visibleWidth(full) + 2 <= width ? full : machineText(info, true), width), ``];
   }
   const working = data.records.filter((r) => r.status === "running" && !r.orphan).length;
   const side = [

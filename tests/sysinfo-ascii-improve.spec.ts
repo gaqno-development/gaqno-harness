@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LOGO, splashFrame } from "../src/ascii.js";
 import { parseChoice, parseVariants, replaceAgentBody } from "../src/improve.js";
-import { machineLine, parseCpuTicks, parseVmHwmKb, ramBar, resourcesLabel, sumResources } from "../src/sysinfo.js";
+import { cpuRatio, machineLine, machineText, parseCpuTicks, parseVmHwmKb, ramBar, resourcesLabel, sumResources } from "../src/sysinfo.js";
 
 describe("sysinfo", () => {
   it("parseia VmHWM e ticks do /proc", () => {
@@ -10,6 +10,15 @@ describe("sysinfo", () => {
     // comm com parênteses e espaços: os campos 14/15 vêm depois do último ')'
     const stat = "123 (node --title a b) S 1 2 3 4 5 6 7 8 9 10 300 50 0 0 20 0";
     expect(parseCpuTicks(stat)).toBe(350);
+  });
+
+  it("CPU sai em porcentagem do que foi usado entre duas leituras", () => {
+    expect(cpuRatio({ busy: 100, total: 1000 }, { busy: 175, total: 1100 })).toBe(0.75);
+    expect(cpuRatio({ busy: 100, total: 1000 }, { busy: 100, total: 1000 })).toBeUndefined();
+    const info = { cores: 4, load1: 9, cpu: 0.75, totalGb: 8, usedGb: 4 };
+    expect(machineText(info)).toMatch(/CPU █+░+  75%  RAM █+░+  50% 4\.0\/8\.0 GB/);
+    expect(machineText(info, true)).toBe("CPU  75%  RAM  50%");
+    expect(machineText({ ...info, cpu: undefined })).toMatch(/CPU ░+   --/);
   });
 
   it("machineLine e ramBar formatam sem inventar", () => {
