@@ -1,9 +1,9 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseClaudeStream, parseCodexStream } from "../src/providers.js";
-import { runAndRecord } from "../src/run.js";
+import { cancelRunById, runAndRecord } from "../src/run.js";
 import type { Provider } from "../src/types.js";
 
 describe("parseClaudeStream (stream-json do Claude Code)", () => {
@@ -33,6 +33,41 @@ describe("parseClaudeStream (stream-json do Claude Code)", () => {
       JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "git status --short" } }] } }),
     ].join("\n");
     expect(parseClaudeStream(stdout).activity).toBe("Bash: git status --short");
+  });
+});
+
+describe("cancelamento de runs", () => {
+  it("cancelar um run ao vivo mata o processo e o record fecha como cancelado", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "harness-cancel-"));
+    let kill: (() => void) | undefined;
+    const hanging: Provider = {
+      id: "fake",
+      available: async () => ({ ok: true, detail: "ok" }),
+      run: (input) =>
+        new Promise((resolve) => {
+          kill = () => resolve({ text: "parcial", exitCode: -1, durationMs: 5 });
+          input.onChild?.(() => kill?.());
+        }),
+    };
+    const promise = runAndRecord(dir, { agent: "dev", provider: hanging, mode: "run", task: "tarefa longa" });
+    await new Promise((r) => setTimeout(r, 30));
+    const listed = await readdir(dir);
+    const id = listed[0].replace(/\.json$/, "");
+    expect(await cancelRunById(dir, id)).toBe("killed");
+    const record = await promise;
+    expect(record.cancelled).toBe(true);
+    expect(record.status).toBe("done");
+  });
+
+  it("run órfão (processo morto, record preso em running) é limpo pelo cancelamento", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "harness-cancel-"));
+    const orphan = { id: "orfao-1", agent: "dev", provider: "fake", mode: "run", task: "x", startedAt: new Date().toISOString(), durationMs: 0, exitCode: 0, output: "", status: "running" };
+    await writeFile(join(dir, "orfao-1.json"), JSON.stringify(orphan));
+    expect(await cancelRunById(dir, "orfao-1")).toBe("orphan-cleaned");
+    const after = JSON.parse(await readFile(join(dir, "orfao-1.json"), "utf8")) as { status: string; cancelled?: boolean };
+    expect(after.status).toBe("done");
+    expect(after.cancelled).toBe(true);
+    expect(await cancelRunById(dir, "nao-existe")).toBe("not-found");
   });
 });
 

@@ -16,9 +16,10 @@ interface CaptureResult {
  * VmHWM (pico de RAM) a cada 200ms e lê utime+stime no fim. Fora do
  * Linux, os campos voltam ausentes — nunca estimados.
  */
-function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = 1_800_000, onStdoutChunk?: (chunk: string) => void, env?: NodeJS.ProcessEnv): Promise<CaptureResult> {
+function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = 1_800_000, onStdoutChunk?: (chunk: string) => void, env?: NodeJS.ProcessEnv, onChild?: (kill: () => void) => void): Promise<CaptureResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: env ?? process.env });
+    onChild?.(() => child.kill("SIGTERM"));
     const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
     let stdout = "";
     let stderr = "";
@@ -81,7 +82,7 @@ export const claudeCodeProvider: Provider = {
     // Sem pedir, o Claude em modo -p não emite blocos de thinking: o
     // MAX_THINKING_TOKENS liga o raciocínio estendido (HARNESS_THINKING_TOKENS ajusta; 0 desliga).
     const env = { ...process.env, MAX_THINKING_TOKENS: process.env.HARNESS_THINKING_TOKENS ?? "10000" };
-    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("claude", args, input.cwd, input.timeoutMs, streamProgress(input, parseClaudeStream), env);
+    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("claude", args, input.cwd, input.timeoutMs, streamProgress(input, parseClaudeStream), env, input.onChild);
     const parsed = parseClaudeStream(stdout);
     let text = parsed.text || stdout.trim();
     if (code !== 0 && stderr) text = `${text}\n[stderr] ${stderr.trim()}`.trim();
@@ -194,7 +195,7 @@ export const codexProvider: Provider = {
     const started = Date.now();
     const args = ["exec", "--json", input.prompt];
     if (input.model) args.push("--model", input.model);
-    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("codex", args, input.cwd, input.timeoutMs, streamProgress(input, parseCodexStream));
+    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("codex", args, input.cwd, input.timeoutMs, streamProgress(input, parseCodexStream), undefined, input.onChild);
     const parsed = parseCodexStream(stdout);
     const text = parsed.text || stderr.trim();
     return { text, thinking: parsed.thinking, activity: parsed.activity, exitCode: code, durationMs: Date.now() - started, cpuMs, peakMemMb };

@@ -105,10 +105,11 @@ export function normalizeKey(sequence: string, key?: { name?: string; ctrl?: boo
 }
 
 /** Redutor puro de teclas: testável sem TTY. `submit` = mensagem pro Maestro; `command` = comando pra executar sem sair da TUI. */
-export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): { state: TuiState; refresh: boolean; submit?: string; command?: string } {
+export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): { state: TuiState; refresh: boolean; submit?: string; command?: string; cancel?: boolean } {
   const key = SS3_TO_CSI[rawKey] ?? rawKey;
   const next: TuiState = { ...state, chat: [...state.chat] };
   let refresh = false;
+  let cancel = false;
   let submit: string | undefined;
   let command: string | undefined;
 
@@ -163,6 +164,11 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
     next.view = "thinking";
     refresh = true;
     return { state: next, refresh, submit, command };
+  }
+
+  if (next.view === "detail" && key === "x") {
+    cancel = true;
+    return { state: next, refresh, submit, command, cancel };
   }
 
   switch (key) {
@@ -442,7 +448,7 @@ export function renderEpicDetail(data: TuiData, state: TuiState, now: number): s
       const beat = hb.stale ? warn(`⚠ sem sinal há ${fmtDuration(hb.ageMs)} — pode estar empacado`) : muted(`sinal há ${fmtDuration(hb.ageMs)}`);
       out.push(`${accent(spin)} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${beat} ${muted("·")} ${r.task.slice(0, 44)}`);
     } else {
-      const mark = r.exitCode === 0 ? "✓" : "✗";
+      const mark = r.cancelled ? "⛔" : r.exitCode === 0 ? "✓" : "✗";
       const message = lastMessage(r.output);
       out.push(`${mark} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${elapsed(r, now)}${message ? ` ${muted("·")} "${message}"` : ` ${muted("·")} ${r.task.slice(0, 56)}`}`);
     }
@@ -487,7 +493,7 @@ export function renderEpicDetail(data: TuiData, state: TuiState, now: number): s
     lines.push(`  ${first}`, ...rest.map((l) => `  ${l}`));
   }
   for (const v2 of tree.unassignedV2.slice(0, 3)) lines.push(...v2Lines(v2, "  "));
-  lines.push(``, dim("←/Esc: voltar · t: thinking do agente · i: falar com o Maestro · :: comando · q: sair"));
+  lines.push(``, dim("←/Esc: voltar · t: thinking do agente · x: cancelar o run · i: falar com o Maestro · :: comando · q: sair"));
   return lines.join("\n");
 }
 
@@ -513,6 +519,7 @@ export async function runTui(
   opts?: {
     onMaestro?: (message: string, history: ChatEntry[]) => Promise<string>;
     onCommand?: (line: string) => Promise<CommandResult>;
+    onCancel?: (epicKey: string) => Promise<string>;
   },
 ): Promise<void> {
   let state = initialTuiState();
@@ -594,6 +601,12 @@ export async function runTui(
           }
         }
         state = { ...state, mode: "nav", view: "console", output: { title: `> ${line}`, lines: output.split("\n") } };
+        await reload();
+      } else if (result.cancel) {
+        const message = opts?.onCancel
+          ? await opts.onCancel(state.detailKey ?? "").catch((err) => `⚠ ${(err as Error).message}`)
+          : "Cancelamento não está ligado neste contexto.";
+        state = { ...state, view: "console", output: { title: "⛔ cancelar run", lines: message.split("\n") } };
         await reload();
       } else if (result.refresh) {
         await reload();

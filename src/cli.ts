@@ -8,7 +8,7 @@ import { assemblePrompt, buildBrief } from "./brief.js";
 import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
 import { LOGO, TAGLINE } from "./ascii.js";
 import { PROVIDERS, getProvider } from "./providers.js";
-import { runAndRecord } from "./run.js";
+import { cancelRunById, runAndRecord } from "./run.js";
 import { accent, bold, dim, muted, padEndVisible, statusDot } from "./theme.js";
 import type { RunRecord } from "./types.js";
 
@@ -44,6 +44,7 @@ function usage(): string {
     `  work <KEY|título>            pipeline v2: contexto → plano → execução → verificação → aprovação → commit (--agent, --verify, --max-attempts, --budget)`,
     `  runs                         runs v2 e seus estados (queued…done|failed)`,
     `  approve <runId>              aprova um run parado no Approval Gate e commita`,
+    `  stop <runId>                 cancela um run (mata o processo ou limpa o órfão)`,
     `  reject <runId>               rejeita um run parado no Approval Gate`,
     `  maestro "<mensagem>"         conversa com o Maestro (gere e acompanha todos os épicos; pode despachar)`,
     `  preset list                  os presets disponíveis (pacotes de times/agentes/skills)`,
@@ -210,11 +211,25 @@ async function tuiCommand(line: string): Promise<import("./tui.js").CommandResul
   return { output: result.exitCode === 0 ? result.output : `${result.output}\n⚠ saiu com código ${result.exitCode}` };
 }
 
+/** A tecla x do detalhe: cancela o run rodando mais recente do épico aberto. */
+async function cancelEpicRun(epicKey: string): Promise<string> {
+  const records = await readAllRuns();
+  const running = records
+    .filter((r) => r.epic === epicKey && r.status === "running")
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  if (!running.length) return `Nenhum run rodando em ${epicKey} — nada para cancelar.`;
+  const target = running[0];
+  const result = await cancelRunById(RUNS_DIR, target.id);
+  if (result === "killed") return `⛔ ${target.agent} via ${target.provider} cancelado — o processo foi morto.\nTarefa: ${target.task.slice(0, 90)}\nPra retomar: despache de novo pelo Maestro (i) ou pela linha de comando (:).`;
+  if (result === "orphan-cleaned") return `⛔ O run de ${target.agent} era órfão (o processo dono não existe mais) — record limpo como cancelado.\nTarefa: ${target.task.slice(0, 90)}`;
+  return `O run já estava encerrado (${result}).`;
+}
+
 /** O destino de quem abre o harness: o dashboard TUI (ou o board estático sem TTY). */
 async function openDashboard(): Promise<void> {
   if (process.stdout.isTTY) {
     const { runTui } = await import("./tui.js");
-    await runTui(loadBoardData, { onMaestro: maestroAnswer, onCommand: tuiCommand });
+    await runTui(loadBoardData, { onMaestro: maestroAnswer, onCommand: tuiCommand, onCancel: cancelEpicRun });
   } else {
     const data = await loadBoardData();
     console.log(renderBoard(data.records, data.commits, data.epics));
@@ -440,6 +455,25 @@ async function main() {
           throw err;
         }
       }
+      break;
+    }
+    case "stop": {
+      const runId = rest[0];
+      if (!runId) {
+        console.error('Uso: gaqno-harness stop <runId> — o id aparece no board/TUI (ou "runs" pros v2).');
+        process.exitCode = 1;
+        break;
+      }
+      const result = await cancelRunById(RUNS_DIR, runId);
+      console.log(
+        result === "killed"
+          ? `⛔ Run ${runId} cancelado — processo morto.`
+          : result === "orphan-cleaned"
+            ? `⛔ Run ${runId} era órfão — record limpo como cancelado.`
+            : result === "already-done"
+              ? `O run ${runId} já estava encerrado.`
+              : `Run ${runId} não encontrado.`,
+      );
       break;
     }
     case "runs": {

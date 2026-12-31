@@ -7,6 +7,8 @@ export interface ProviderRunInput {
   timeoutMs?: number;
   /** Progresso ao vivo: o provider chama com o texto/thinking/atividade parciais conforme o stream chega. */
   onProgress?: (partial: { text?: string; thinking?: string; activity?: string }) => void | Promise<void>;
+  /** O provider registra aqui a função que mata o processo filho — é o que permite cancelar o run. */
+  onChild?: (kill: () => void) => void;
 }
 
 export interface ProviderRunResult {
@@ -53,6 +55,8 @@ export interface RunRecord {
   epic?: string;
   /** "running" enquanto o provedor executa (record gravado no início e regravado no fim); ausente = done (records antigos). */
   status?: "running" | "done";
+  /** O run foi cancelado pelo usuário (processo morto ou órfão limpo). */
+  cancelled?: boolean;
   task: string;
   startedAt: string;
   /** Último sinal de vida: regravado a cada progresso do provider (o "heartbeat" do run). */

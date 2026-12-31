@@ -307,6 +307,12 @@ describe("renderEpicDetail", () => {
     expect(applyKey(thinkingState, "\u001b", ["MTPLK-1"]).state.view).toBe("detail");
   });
 
+  it("a tecla x no detalhe pede o cancelamento do run do épico", () => {
+    const detail = { ...initialTuiState(), view: "detail" as const, detailKey: "MTPLK-1" };
+    expect(applyKey(detail, "x", ["MTPLK-1"]).cancel).toBe(true);
+    expect(applyKey(initialTuiState(), "x", ["MTPLK-1"]).cancel).toBeUndefined();
+  });
+
   it("o sinal de vida: run rodando mostra há quanto tempo chegou o último sinal — e o alerta de empacado", () => {
     const fresh = renderEpicDetail(
       { records: [record({ epic: "MTPLK-1", status: "running", startedAt: new Date(Date.now() - 600_000).toISOString(), updatedAt: new Date(Date.now() - 30_000).toISOString() })], commits: [], epics: [epicProgress({})], detail: { children: [], v2runs: [] } },
