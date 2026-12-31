@@ -184,6 +184,23 @@ async function refreshCodexLimits(): Promise<void> {
 }
 
 let epicsCache: ({ at: number } & Awaited<ReturnType<typeof readTracker>>) | undefined;
+let epicsReading: Promise<void> | undefined;
+
+/** Quanto o retrato do Maestro espera pelo Jira antes de sair com a última leitura boa. */
+const JIRA_WAIT_MS = 15_000;
+
+let factsReader: ReturnType<typeof import("./card-facts.js").cardFactsReader> | undefined;
+
+/** Movimentação, PR e impedimento dos cards abertos, para o retrato do Maestro e do coordenador. */
+async function loadCardFacts(data: import("./tui.js").TuiData): Promise<import("./card-facts.js").CardFacts> {
+  const { cardFactsReader } = await import("./card-facts.js");
+  if (!factsReader) {
+    const tracker = new JiraRestTracker(jiraConfigFromEnv());
+    const { org } = await harnessJson<import("./revisor.js").RevisorConfig>("revisor.json").catch(() => ({ org: undefined }));
+    factsReader = cardFactsReader({ org, search: tracker.configured().ok ? (jql) => tracker.search(jql) : undefined });
+  }
+  return factsReader((data.epics ?? []).flatMap((e) => [e.epic.key, ...(e.open ?? []).map((c) => c.key)]), data.questions ?? []);
+}
 
 /** Os quadros de boards.json; sem o arquivo, todos os épicos em andamento da pessoa. */
 async function readTracker(tracker: JiraRestTracker): Promise<{ epics: import("./epics.js").EpicProgress[]; boards?: import("./boards.js").BoardStatus[] }> {
@@ -195,27 +212,36 @@ async function readTracker(tracker: JiraRestTracker): Promise<{ epics: import(".
 const childrenCache = new Map<string, { at: number; children: import("./tracker.js").TrackerIssue[] }>();
 
 /** Dados do dashboard (board/TUI): runs locais + commits + épicos do tracker + detalhe do épico aberto. */
-async function loadBoardData(view?: { detailKey?: string }): Promise<import("./tui.js").TuiData> {
+async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number }): Promise<import("./tui.js").TuiData> {
   let epics: import("./epics.js").EpicProgress[] | undefined;
   let boards: import("./boards.js").BoardStatus[] | undefined;
+  const unread: string[] = [];
   const tracker = new JiraRestTracker(jiraConfigFromEnv());
   if (tracker.configured().ok) {
     try {
       // A TUI recarrega a cada segundo; o tracker, não.
-      if (!epicsCache || Date.now() - epicsCache.at > 15_000) epicsCache = { at: Date.now(), ...(await readTracker(tracker)) };
-      ({ epics, boards } = epicsCache);
+      const { within } = await import("./card-facts.js"); // antes de começar a leitura: ela não pode falhar sem ninguém esperando
+      if (!epicsCache || Date.now() - epicsCache.at > 15_000) {
+        epicsReading ??= readTracker(tracker).then((read) => void (epicsCache = { at: Date.now(), ...read })).finally(() => (epicsReading = undefined));
+        await (view?.jiraWaitMs ? within(epicsReading, view.jiraWaitMs, "o Jira") : epicsReading);
+      }
+      ({ epics, boards } = epicsCache!);
     } catch (err) {
       epics = undefined; // tracker fora do ar não derruba o quadro local
+      const old = view?.jiraWaitMs ? epicsCache : undefined;
+      if (old) ({ epics, boards } = old);
+      unread.push(`${(err as Error).message}${old ? `; os épicos acima são da leitura das ${new Date(old.at).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : ""}`);
       if ((err as Error).message.startsWith("boards.json")) boards = [{ projeto: "", nome: "boards.json", error: (err as Error).message }];
     }
   }
+  for (const b of boards ?? []) if (b.error && b.projeto) unread.push(`quadro ${b.nome}: ${b.error}`);
   const { TraceStore } = await import("./trace.js");
   const v2store = new TraceStore(join(RUNS_DIR, "..", "v2-runs"), join(RUNS_DIR, "..", "traces"));
   const allV2runs = await v2store.list();
   const { boardV2Runs } = await import("./tui/attention.js");
   const v2runs = boardV2Runs(allV2runs, Date.now());
   const { loadConfig } = await import("./config.js");
-  const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()).catch(() => [] as string[]), epics, boards, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
+  const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()).catch(() => [] as string[]), epics, boards, unread, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
   await refreshCodexLimits();
   data.waiting = liveTeam?.waiting();
   data.hidden = await loadHidden(HIDDEN_PATH);
@@ -378,11 +404,12 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
         });
         return { record, raw };
       }
-      const board = await loadBoardData();
+      const board = await loadBoardData({ jiraWaitMs: JIRA_WAIT_MS });
+      const cards = await loadCardFacts(board);
       const names = (await loadAgents(join(HARNESS_DIR, "agents"))).map((a) => a.name).filter((n) => n !== "maestro" && n !== COORDINATOR);
       const dirs = await loadWorkdirs();
       const context =
-        buildMaestroContext({ epics: board.epics?.filter((e) => e.epic.key === epic), records: board.records.filter((r) => r.epic === epic), v2runs: board.v2runs?.filter((r) => r.itemKey === epic) }) +
+        buildMaestroContext({ epics: board.epics?.filter((e) => e.epic.key === epic), records: board.records.filter((r) => r.epic === epic), v2runs: board.v2runs?.filter((r) => r.itemKey === epic), cards, unread: board.unread }) +
         agentsContext(names) + foldersContext(dirs) + waiting + questionsContext(await loadQuestions(QUESTIONS_PATH));
       const record = await execute("run", COORDINATOR, message, { dryRun: false, epic, cwd: dirs[epic], prompt: coordinatorBrief(epic, message, context), quiet: true, live: opts.live, onStart, clean, onRaw });
       return { record: record!, raw };
@@ -492,11 +519,12 @@ async function maestroAnswer(
   const provider = getProvider(agent.provider);
   const availability = await provider.available();
   if (!availability.ok) throw new Error(`Maestro indisponível: provedor ${provider.id} — ${availability.detail}`);
-  const data = await loadBoardData();
+  const data = await loadBoardData({ jiraWaitMs: JIRA_WAIT_MS });
+  const cards = await loadCardFacts(data);
   // Épico oculto sai do retrato, a não ser que ainda tenha agente trabalhando nele.
   const hidden = (data.hidden ?? []).filter((key) => !data.records.some((r) => r.epic === key && r.status === "running" && !r.orphan));
   data.epics = data.epics?.filter((e) => !hidden.includes(e.epic.key));
-  let context = buildMaestroContext({ epics: data.epics, records: data.records.filter((r) => !hidden.includes(r.epic ?? "")), v2runs: data.v2runs }) + hiddenContext(data.hidden ?? []);
+  let context = buildMaestroContext({ epics: data.epics, records: data.records.filter((r) => !hidden.includes(r.epic ?? "")), v2runs: data.v2runs, cards, unread: data.unread }) + hiddenContext(data.hidden ?? []);
   const agents = (await loadAgents(join(HARNESS_DIR, "agents"))).filter((a) => a.name !== agent.name);
   const hasCoordinator = agents.some((a) => a.name === COORDINATOR);
   const names = agents.map((a) => a.name);

@@ -171,6 +171,8 @@ node dist/cli.js maestro "como está o MTPLK-2464? o que está atrasado?"
 
 A cada mensagem, o Maestro recebe o retrato vivo do board (épicos, progresso, ETA, quem está trabalhando agora, runs recentes) e responde com os dados reais. Quando a ação certa é despachar, ele emite a linha de dispatch e o harness **executa pelo caminho normal**, registrado como run; a conversa fica logada em `.harness/maestro.jsonl`.
 
+Embaixo de cada card aberto, o retrato traz a **última movimentação** (Jira, run ou PR), os **PRs** e o **impedimento** registrado, cada um com a origem. "Não registrado" é ausência confirmada; "não consultado" é leitura que falhou. Os PRs dependem da organização em `revisor.json`. O parecer do revisor (aprovado, mudanças, bloqueado) aparece no run dele.
+
 ## Pipeline v2 (`work`)
 
 O Harness v2 (blueprint em `docs/HARNESS-V2.md`) roda o item ponta a ponta com controle de estado e aprovação humana:

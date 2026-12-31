@@ -24,6 +24,8 @@ export interface TuiData {
   epics?: EpicProgress[];
   /** Os quadros acompanhados, quando há boards.json. */
   boards?: import("../boards.js").BoardStatus[];
+  /** O que não deu para ler do tracker agora, com o motivo. */
+  unread?: string[];
   v2runs?: HarnessRun[];
   budgets?: import("../usage.js").Budgets;
   detail?: { children: TrackerIssue[]; v2runs: HarnessRun[]; diff?: WorkDiff; events?: TraceEvent[] };

@@ -62,13 +62,16 @@ type Raw = {
 
 const CHECKS: Record<string, Pull["checks"]> = { SUCCESS: "ok", FAILURE: "falhou", ERROR: "falhou", PENDING: "rodando", EXPECTED: "rodando" };
 
+export const pullState = (r: { state: string; isDraft: boolean }): Pull["state"] =>
+  r.state === "MERGED" ? "mesclada" : r.state === "CLOSED" ? "fechada" : r.isDraft ? "rascunho" : "aberta";
+
 export function toPull(r: Raw): Pull {
   return {
     repo: r.repository.nameWithOwner,
     number: r.number,
     title: r.title,
     url: r.url,
-    state: r.state === "MERGED" ? "mesclada" : r.state === "CLOSED" ? "fechada" : r.isDraft ? "rascunho" : "aberta",
+    state: pullState(r),
     base: r.baseRefName,
     author: r.author?.login ?? "?",
     createdAt: Date.parse(r.createdAt),
@@ -139,7 +142,7 @@ export function toPage(data: Record<string, unknown>, cfg: RevisorConfig, now: n
   };
 }
 
-function gh(args: string[]): Promise<string> {
+export function gh(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn("gh", args, { stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
     let out = "";
