@@ -1,6 +1,7 @@
 import { emitKeypressEvents } from "node:readline";
 import { truncateVisible } from "../theme.js";
 import { boardKeys } from "./board-view.js";
+import { measurePanel } from "./panels.js";
 import { renderTui } from "./render.js";
 import { anchorSelection, applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData } from "./state.js";
 
@@ -39,8 +40,9 @@ export function fitRows(lines: string[], rows: number): string[] {
 
 // Tela alternativa, sem cursor e sem quebra automática: se o terminal medir
 // um caractere mais largo que nós, a sobra some em vez de virar linha nova.
-const ENTER_SCREEN = "\x1b[?1049h\x1b[?25l\x1b[?7l";
-const LEAVE_SCREEN = "\x1b[?7h\x1b[?25h\x1b[?1049l";
+// O bracketed paste marca começo e fim da colagem: um Enter colado não envia.
+const ENTER_SCREEN = "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h";
+const LEAVE_SCREEN = "\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l";
 
 /** Loop da TUI: só roda com TTY de verdade; quem chama decide o fallback. */
 export type CommandResult = { output: string } | { interactive: true; run: () => Promise<string> };
@@ -69,6 +71,7 @@ export async function runTui(
     state = { ...anchorSelection(state, boardKeys(data, state)), frame: state.frame + 1 };
     const cols = process.stdout.columns || 120; // 0 (PTY sem tamanho) também cai no padrão — senão toda linha trunca pra ""
     const rows = process.stdout.rows || 24;
+    state = measurePanel(data, state, Date.now(), cols, rows);
     const lines = fitRows(frameLines(renderTui(data, state, Date.now(), cols, rows), cols).split("\n"), rows);
     const viewKey = `${state.view}:${state.detailKey ?? ""}`;
     if (forceFull || !lastFrame || viewKey !== lastViewKey) {
@@ -110,13 +113,15 @@ export async function runTui(
       const seq = normalizeKey(key.sequence ?? "", key);
       const result = applyKey(state, seq, boardKeys(data, state));
       state = result.state;
+      if (state.edit.paste !== undefined && !state.quit) return; // redesenha uma vez, no fim da colagem
       if (result.submit) {
         const message = result.submit;
         draw();
         const reply = opts?.onMaestro
           ? await opts.onMaestro(message, state.chat).catch((err) => `⚠ ${(err as Error).message}`)
           : "O Maestro não está ligado neste contexto.";
-        state = { ...state, mode: "nav", chat: [...state.chat, { role: "maestro", text: reply }] };
+        // Quem escapou e já está digitando outra coisa não perde o input.
+        state = { ...state, mode: state.mode === "thinking" ? "nav" : state.mode, chat: [...state.chat, { role: "maestro", text: reply }] };
         await reload();
       } else if (result.command) {
         const line = result.command;

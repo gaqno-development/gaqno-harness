@@ -52,23 +52,52 @@ export function buildMaestroContext(data: {
   return lines.join("\n");
 }
 
-const ACTION_RE = /\[\[dispatch:\s*([^\]]+)\]\]/g;
+const DISPATCH_OPEN = /\[\[dispatch:\s*/g;
 
-export function parseMaestroActions(reply: string): MaestroAction[] {
-  const actions: MaestroAction[] = [];
-  for (const match of reply.matchAll(ACTION_RE)) {
-    const parts = Object.fromEntries(
-      match[1].split(",").map((kv) => {
-        const i = kv.indexOf("=");
-        return [kv.slice(0, i).trim(), kv.slice(i + 1).trim()];
-      }),
-    );
-    if (parts.agente && parts.tarefa) actions.push({ agent: parts.agente, epic: parts.epico || undefined, task: parts.tarefa });
-  }
-  return actions;
+/**
+ * Acha cada [[dispatch: …]] na resposta. A tarefa pode ter colchetes, então
+ * o fechamento é o primeiro "]]" da linha que deixa os colchetes de dentro
+ * equilibrados; sem nenhum assim, vale o primeiro.
+ */
+function findDispatches(reply: string): { start: number; end: number; body: string }[] {
+  const opens = [...reply.matchAll(DISPATCH_OPEN)];
+  return opens.flatMap((open, i) => {
+    const from = open.index + open[0].length;
+    const block = reply.slice(from, opens[i + 1]?.index);
+    const closes = [...block.matchAll(/\]\](?!\])/g)].map((m) => m.index);
+    if (!closes.length) return [];
+    const lineEnd = block.indexOf("\n", closes[0]);
+    const balanced = (body: string) => body.split("[").length === body.split("]").length;
+    const close = closes.find((at) => (lineEnd < 0 || at < lineEnd) && balanced(block.slice(0, at))) ?? closes[0];
+    return [{ start: open.index, end: from + close + 2, body: block.slice(0, close) }];
+  });
 }
 
-export const stripActions = (reply: string): string => reply.replace(ACTION_RE, "").trim();
+/** Separa os campos pelo nome, não pela vírgula: só um campo que ainda não apareceu encerra a tarefa. */
+function parseFields(body: string): Record<string, string> {
+  const marks: { name: string; at: number; from: number }[] = [];
+  for (const m of body.matchAll(/(?:^|,)\s*(agente|epico|tarefa)\s*=/g)) {
+    if (!marks.some((mark) => mark.name === m[1])) marks.push({ name: m[1], at: m.index, from: m.index + m[0].length });
+  }
+  return Object.fromEntries(
+    marks.map(({ name, from }, i) => {
+      const value = body.slice(from, marks[i + 1]?.at);
+      return [name, (name === "tarefa" ? value : value.split(",")[0]).trim()];
+    }),
+  );
+}
+
+export function parseMaestroActions(reply: string): MaestroAction[] {
+  return findDispatches(reply).flatMap(({ body }) => {
+    const { agente, epico, tarefa } = parseFields(body);
+    return agente && tarefa ? [{ agent: agente, epic: epico || undefined, task: tarefa }] : [];
+  });
+}
+
+export const stripActions = (reply: string): string =>
+  findDispatches(reply)
+    .reduceRight((text, { start, end }) => text.slice(0, start) + text.slice(end), reply)
+    .trim();
 
 export async function askMaestro(
   message: string,

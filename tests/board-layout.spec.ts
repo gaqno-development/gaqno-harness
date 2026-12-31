@@ -60,9 +60,9 @@ describe("altura do board", () => {
     expect(lines[39]).toContain("q: sair");
   });
 
-  it("conversa longa e ajuda aberta não empurram o input nem a seleção pra fora", () => {
+  it("conversa longa não empurra o input nem a seleção pra fora", () => {
     const chat = Array.from({ length: 6 }, (_, i) => ({ role: "maestro" as const, text: `resposta ${i}` }));
-    const out = renderTui(data, at(data, "EP-60", { chat, mode: "input", input: "oi", help: true }), NOW, 80, 14);
+    const out = renderTui(data, at(data, "EP-60", { chat, mode: "input", input: "oi" }), NOW, 80, 14);
     expect(out.split("\n").length).toBeLessThanOrEqual(14);
     expect(out).toContain("oi▌");
     expect(out).toContain("❯ EP-60");

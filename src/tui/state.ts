@@ -3,6 +3,8 @@ import type { HarnessRun } from "../contract.js";
 import type { EpicProgress } from "../epics.js";
 import type { TrackerIssue } from "../tracker.js";
 import type { RunRecord } from "../types.js";
+import { commitInput, editInput, PASTE_START, recallHistory, type InputEditor } from "./input.js";
+import { initialScroll, scrollKey, type ScrollState } from "./scroll.js";
 
 export interface TuiData {
   records: RunRecord[];
@@ -26,6 +28,14 @@ export interface TuiState {
   detailKey?: string;
   mode: "nav" | "input" | "thinking" | "command" | "executing";
   input: string;
+  /** O resto do editor de input (o texto fica em `input`): cursor, histórico em curso e colagem. */
+  edit: Omit<InputEditor, "text" | "history">;
+  /** Histórico de cada input: o `i` e o `:` não se misturam. */
+  history: { input: string[]; command: string[] };
+  /** Rolagem do painel aberto (ajuda, console, thinking). */
+  scroll: ScrollState;
+  /** Thinking congelado enquanto a rolagem está pausada. */
+  frozen?: { runId: string; text: string };
   chat: ChatEntry[];
   output?: { title: string; lines: string[] };
   sortKey: SortKey;
@@ -41,6 +51,9 @@ export const initialTuiState = (): TuiState => ({
   view: "board",
   mode: "nav",
   input: "",
+  edit: {},
+  history: { input: [], command: [] },
+  scroll: initialScroll(),
   chat: [],
   sortKey: "activity",
   sortDir: -1,
@@ -62,12 +75,16 @@ export function anchorSelection(state: TuiState, keys: string[]): TuiState {
   const selected = Math.max(0, Math.min(state.selected, keys.length - 1));
   return { ...state, selected, selectedKey: state.selectedKey ?? keys[selected] };
 }
+/** O editor do input ativo, montado a partir do estado. */
+export const inputEditor = (state: TuiState): InputEditor => ({ ...state.edit, text: state.input, history: state.history[state.mode === "command" ? "command" : "input"] });
 
 const SS3_TO_CSI: Record<string, string> = {
   "\u001bOA": "\u001b[A",
   "\u001bOB": "\u001b[B",
   "\u001bOC": "\u001b[C",
   "\u001bOD": "\u001b[D",
+  "\u001bOH": "\u001b[H",
+  "\u001bOF": "\u001b[F",
 };
 const NAME_TO_SEQ: Record<string, string> = {
   up: "\u001b[A",
@@ -79,6 +96,11 @@ const NAME_TO_SEQ: Record<string, string> = {
   escape: "\u001b",
   backspace: "\u007f",
   space: " ",
+  home: "\u001b[H",
+  end: "\u001b[F",
+  pageup: "\u001b[5~",
+  pagedown: "\u001b[6~",
+  delete: "\u001b[3~",
 };
 
 /**
@@ -110,10 +132,30 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
     return { state: next, refresh, submit, command };
   }
 
-  if (next.mode === "input" || next.mode === "command") {
-    if (key === "\r") {
-      const text = next.input.trim();
-      if (next.mode === "input") {
+  const typing = next.mode === "input" || next.mode === "command" ? next.mode : undefined;
+  const setEditor = ({ text, history, ...edit }: InputEditor) => {
+    next.input = text;
+    next.edit = edit;
+    if (typing) next.history = { ...next.history, [typing]: history };
+  };
+
+  if (!typing && (key === PASTE_START || next.edit.paste !== undefined)) {
+    // Colagem fora do input é descartada: letra colada não vira atalho.
+    const { editor } = editInput(inputEditor(next), key);
+    next.edit = editor.paste === undefined ? {} : { paste: editor.paste };
+    return { state: next, refresh, submit, command };
+  }
+
+  if (typing) {
+    const edited = editInput(inputEditor(next), key);
+    if (edited.handled) {
+      setEditor(edited.editor);
+    } else if (key === "\u001b[A") {
+      setEditor(recallHistory(inputEditor(next), -1));
+    } else if (key === "\r") {
+      const { text, editor } = commitInput(inputEditor(next));
+      setEditor(editor);
+      if (typing === "input") {
         submit = text || undefined;
         if (submit) {
           next.chat.push({ role: "user", text: submit });
@@ -123,14 +165,10 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
         command = text || undefined;
         next.mode = command ? "executing" : "nav";
       }
-      next.input = "";
     } else if (key === "\u001b") {
       next.mode = "nav";
       next.input = "";
-    } else if (key === "\u007f") {
-      next.input = next.input.slice(0, -1);
-    } else if (key.length === 1 && key >= " ") {
-      next.input += key;
+      next.edit = {};
     }
     return { state: next, refresh, submit, command };
   }
@@ -142,10 +180,28 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
     return { state: next, refresh, submit, command };
   }
 
+  if (next.help || next.view === "console" || next.view === "thinking") {
+    const scrollAlias: Record<string, string> = { j: "\u001b[B", k: "\u001b[A" };
+    const scrolled = scrollKey(next.scroll, scrollAlias[key] ?? key, !next.help && next.view === "thinking");
+    if (scrolled) {
+      next.scroll = scrolled;
+      return { state: next, refresh, submit, command };
+    }
+  }
+
+  if (next.help) {
+    if (key === "\u001b" || key === "\u001b[D" || key === "\r" || key === "q" || key === "?") {
+      next.help = false;
+      next.scroll = initialScroll();
+    }
+    return { state: next, refresh, submit, command };
+  }
+
   if (next.view === "console") {
     if (key === "\u001b" || key === "\u001b[D" || key === "\r" || key === "q") {
       next.view = "board";
       next.output = undefined;
+      next.scroll = initialScroll();
     }
     return { state: next, refresh, submit, command };
   }
@@ -153,6 +209,8 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
   if (next.view === "thinking") {
     if (key === "\u001b" || key === "\u001b[D") {
       next.view = "detail";
+      next.scroll = initialScroll();
+      next.frozen = undefined;
       refresh = true;
     }
     return { state: next, refresh, submit, command };
@@ -227,7 +285,8 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
       next.paused = !next.paused;
       break;
     case "?":
-      next.help = !next.help;
+      next.help = true;
+      next.scroll = initialScroll();
       break;
   }
   return { state: next, refresh, submit, command };

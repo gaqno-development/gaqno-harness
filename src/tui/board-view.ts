@@ -86,18 +86,7 @@ function wrapItems(items: string[], width: number): string[] {
   return lines;
 }
 
-const SHORT_HELP = ["Enter: abrir épico", "s: ordenar", "i: Maestro", ":: comando", "?: ajuda", "q: sair"];
-const FULL_HELP = [
-  "↑/↓ ou j/k: navegar",
-  "Enter/→: abrir o épico (agentes ao vivo)",
-  "s: ordenar por outra coluna",
-  "S: inverter a ordem",
-  "i: falar com o Maestro",
-  ":: rodar um comando sem sair (roster, preset install, dispatch…)",
-  "r: atualizar",
-  "p: pausar",
-  "q: sair",
-];
+const SHORT_HELP = ["Enter: abrir", ": comando exato", "i: conversa com o Maestro", "s: ordenar", "?: ajuda", "q: sair"];
 
 /** Cabeçalho da tabela + 1 épico + indicador de rolagem: o mínimo que ainda é um board. */
 const MIN_TABLE = 3;
@@ -137,8 +126,8 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   const withMachine = `${brand} ${muted("·")} ${machineLine()}`;
   const masthead = [visibleWidth(withMachine) <= inner ? withMachine : brand, renderProviderSparks(records, now, data.budgets, inner)];
 
-  let footer = wrapItems(state.help ? FULL_HELP : SHORT_HELP, inner);
-  const allChat = chatLines(state, spin).filter(Boolean);
+  let footer = wrapItems(SHORT_HELP, inner);
+  const allChat = chatLines(state, spin, inner).filter(Boolean);
   if (masthead.length + footer.length + MIN_TABLE + Math.min(1, allChat.length) > height) footer = footer.slice(-1);
   const room = height - masthead.length - footer.length;
   const chat = allChat.slice(-Math.max(1, Math.min(allChat.length, room - MIN_TABLE)));
