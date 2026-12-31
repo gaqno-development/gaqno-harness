@@ -1,6 +1,7 @@
 import { slashCommand } from "./complete.js";
 import type { Ideia } from "../ideias.js";
 import type { Question } from "../questions.js";
+import { applyLogsKey, initialLogsUi, type LogsData, type LogsUi } from "./logs-view.js";
 import { orderedIdeias } from "./ideas-view.js";
 import { goTab, isInfoView, openTab, type InfoView } from "./tabs.js";
 import { SORT_KEYS, type SortKey } from "../board.js";
@@ -26,6 +27,11 @@ export interface TuiData {
   sessions?: SessionsData;
   /** O texto das abas Ideias, Memória e Agentes. */
   info?: Partial<Record<InfoView, string>>;
+  logs?: LogsData;
+  /** Servidores MCP com o estado medido; ausente até a primeira medida. */
+  mcp?: import("../mcp.js").McpStatus[];
+  /** Quem declarou acesso a quais servidores. */
+  mcpUsers?: { agent: string; allow: string[] }[];
   ideias?: Ideia[];
   /** Perguntas do Maestro esperando resposta. */
   questions?: Question[];
@@ -65,7 +71,7 @@ export interface TuiState {
   /** Posição na lista ordenada; quem manda é `selectedKey`, e a posição só vale quando a chave não está na lista. */
   selected: number;
   selectedKey?: string;
-  view: "board" | "detail" | "console" | "thinking" | "attention" | "session" | "ideias" | InfoView;
+  view: "board" | "detail" | "console" | "thinking" | "attention" | "session" | "ideias" | "logs" | "mcp" | InfoView;
   detailKey?: string;
   /** Aba, rolagem e aprovação do épico aberto (detail-state.ts). */
   detailUi?: DetailUi;
@@ -100,6 +106,8 @@ export interface TuiState {
   /** A pergunta do Maestro que o texto sendo digitado responde. */
   replyTo?: Question;
   ideiaSelected: number;
+  logs: LogsUi;
+  mcpSelected: number;
   /** Falas que saem sozinhas, em ordem, quando ele terminar. */
   queue: QueuedTurn[];
   /** A tela para onde o console volta. */
@@ -120,6 +128,8 @@ export interface KeyContext {
   /** Na mesma ordem: a pergunta, quando o item é uma. */
   attentionQuestions?: (Question | undefined)[];
   ideias?: Ideia[];
+  logs?: LogsData;
+  mcpCount?: number;
   cancelTargets?: CancelTarget[];
   liveRuns?: number;
   /** A lista e a transcrição, quando a view de sessão está na tela. */
@@ -135,6 +145,8 @@ export interface KeyResult {
   answered?: string;
   /** A decisão tomada sobre uma ideia. */
   ideia?: { index: number; titulo: string; estado: string };
+  /** Reler os logs ou medir os servidores de novo, a pedido. */
+  remeasure?: boolean;
   /** Id do run a cancelar, já confirmado. */
   cancel?: string;
   /** Próxima mensagem da conversa de um agente (view de sessão); `live` = o run em execução que a recebe. */
@@ -162,6 +174,8 @@ export const initialTuiState = (): TuiState => ({
   maestroPending: 0,
   queue: [],
   ideiaSelected: 0,
+  logs: initialLogsUi(),
+  mcpSelected: 0,
 });
 
 /**
@@ -343,6 +357,25 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     return { state: next, refresh, submit, command };
   }
 
+  if (next.view === "logs") {
+    const hit = applyLogsKey(next.logs, key, ctx.logs);
+    if (hit) {
+      next.logs = hit.ui;
+      if (hit.ask) {
+        next.notice = "Linha enviada ao Maestro: a resposta aparece na Conversa.";
+        submit = say(hit.ask);
+      }
+      return { state: next, refresh, submit, remeasure: hit.reload };
+    }
+  }
+
+  if (next.view === "mcp") {
+    const last = Math.max(0, (ctx.mcpCount ?? 0) - 1);
+    if (key === "j" || key === "\u001b[B") next.mcpSelected = Math.min(next.mcpSelected + 1, last);
+    if (key === "k" || key === "\u001b[A") next.mcpSelected = Math.max(Math.min(next.mcpSelected, last) - 1, 0);
+    if (["j", "k", "r", "\r", "\u001b[A", "\u001b[B", "\u001b[C"].includes(key)) return { state: next, refresh, remeasure: key === "r" };
+  }
+
   if (key === "g" && next.view !== "attention") {
     next.attentionFrom = next.view;
     next.attentionSelected = 0;
@@ -502,7 +535,7 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
         next.view = "board";
         next.detailKey = undefined;
         refresh = true;
-      } else if (isInfoView(next.view) || next.view === "ideias") next.view = "board";
+      } else if (isInfoView(next.view) || next.view === "ideias" || next.view === "logs" || next.view === "mcp") next.view = "board";
       break;
     case "s": {
       const i = SORT_KEYS.indexOf(next.sortKey);

@@ -25,6 +25,7 @@ export function parseAgentFile(content: string, file: string): AgentDef {
     model: meta.model || undefined,
     skills: meta.skills ? meta.skills.split(",").map((s) => s.trim()).filter(Boolean) : [],
     plugins: meta.plugins ? meta.plugins.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
+    mcp: meta.mcp ? meta.mcp.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
     readOnly: /^n[ãa]o$/i.test(meta.escreve ?? "") || undefined,
     prompt: match[2].trim(),
     file,

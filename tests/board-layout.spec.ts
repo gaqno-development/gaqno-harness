@@ -37,7 +37,7 @@ describe("altura do board", () => {
     for (const key of ["EP-1", "EP-30", "EP-60"]) {
       const lines = renderTui(data, at(data, key), NOW, width, height).split("\n");
       expect(lines.length).toBeLessThanOrEqual(height);
-      expect(lines[0]).toContain("GAQNO HARNESS");
+      expect(lines[0]).toContain("[Épicos]");
       expect(lines.some((l) => l.startsWith(`❯ ${key} `))).toBe(true);
       expect(lines[lines.length - 1]).toContain("q: sair");
       for (const line of lines) expect(visibleWidth(line)).toBeLessThan(width);

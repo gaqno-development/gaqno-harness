@@ -25,6 +25,8 @@ export interface ProviderRunInput {
   cwd: string;
   /** Diretórios de plugins do Claude Code a carregar nesta sessão (--plugin-dir). */
   pluginDirs?: string[];
+  /** Acesso MCP do agente: o comando que um CLI sobe, ou o portão aberto aqui para quem é só API. */
+  mcp?: import("./mcp.js").McpAccess;
   timeoutMs?: number;
   /** Progresso ao vivo: o provider chama com o texto/thinking/atividade parciais conforme o stream chega. */
   onProgress?: (partial: { text?: string; thinking?: string; activity?: string; sessionId?: string; limits?: PlanLimits }) => void | Promise<void>;
@@ -74,6 +76,8 @@ export interface AgentDef {
   skills: string[];
   /** Plugins do Claude Code que o agente pede (nomes ou nome@marketplace); valem pro provider claude-code. */
   plugins?: string[];
+  /** Servidores MCP liberados: `servidor` (só leitura) ou `servidor/ferramenta`. */
+  mcp?: string[];
   /** O agente só lê (`escreve: nao` no frontmatter): pode dividir a pasta com outros que só leem. */
   readOnly?: boolean;
   /** Corpo do arquivo do agente: o prompt do papel. */

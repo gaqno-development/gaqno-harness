@@ -14,6 +14,9 @@ import { renderTui } from "./render.js";
 import type { AgentFiles } from "../filetree.js";
 import { selectedAgent } from "./detail-view.js";
 import { enqueueTurn } from "./state.js";
+import type { LogFilter, LogsConfig, LogsPage } from "../logs.js";
+import type { McpStatus } from "../mcp.js";
+import { initialLogsUi } from "./logs-view.js";
 import { isInfoView, type InfoView } from "./tabs.js";
 import type { SessionsData } from "./session-data.js";
 import { sessionKeyContext } from "./session-view.js";
@@ -75,6 +78,11 @@ export async function runTui(
     onIdeia?: (decision: { index: number; titulo: string; estado: string }) => Promise<void>;
     /** Os arquivos em que um agente mexeu, para a árvore do épico. */
     loadFiles?: (run: RunRecord) => Promise<AgentFiles>;
+    /** Logs do Grafana com os filtros da aba, e os valores que cada filtro oferece. */
+    loadLogs?: (filter: LogFilter) => Promise<{ page: LogsPage; options: Record<string, string[]> }>;
+    logsConfig?: LogsConfig;
+    /** Mede os servidores MCP, avisando a cada resultado. */
+    loadMcp?: (onUpdate: (all: McpStatus[]) => void) => Promise<unknown>;
     loadInfo?: (view: InfoView) => Promise<string>;
     /** Passos que o Maestro dá sozinho por mensagem do usuário; 0 desliga. */
     autoSteps?: number;
@@ -94,7 +102,7 @@ export async function runTui(
     onSessionMessage?: (runId: string, message: string) => Promise<void>;
   },
 ): Promise<void> {
-  let state: TuiState = { ...initialTuiState(), view: "session" }; // a conversa é a entrada; Tab leva ao board
+  let state: TuiState = { ...initialTuiState(), logs: initialLogsUi(opts?.logsConfig), view: "session" }; // a conversa é a entrada; Tab leva ao board
   const stdin = process.stdin;
   process.stdout.write(ENTER_SCREEN);
   const { splashFrames } = await import("../ascii.js");
@@ -142,7 +150,7 @@ export async function runTui(
     // TUI: mantém o último quadro bom e tenta de novo no próximo tick.
     try {
       const loaded = await load({ detailKey: state.view === "detail" || state.view === "thinking" ? state.detailKey : undefined });
-      data = { ...loaded, sessions: data.sessions, completion: data.completion, info: data.info, files: data.files, permissions: data.permissions };
+      data = { ...loaded, sessions: data.sessions, completion: data.completion, info: data.info, files: data.files, logs: data.logs, mcp: data.mcp, permissions: data.permissions };
     } catch {
       // quadro anterior preservado
     }
@@ -164,6 +172,33 @@ export async function runTui(
     if (!opts?.loadInfo || !isInfoView(view)) return;
     const text = await opts.loadInfo(view).catch((err) => `⚠ ${(err as Error).message}`);
     data = { ...data, info: { ...data.info, [view]: text } };
+  };
+  // Logs: uma leitura por vez vale; a que ficou para trás (o filtro mudou no meio) é descartada.
+  let logsRead = 0;
+  let logsAt = 0;
+  const refreshLogs = async () => {
+    if (!opts?.loadLogs || !opts.logsConfig) return;
+    const id = ++logsRead;
+    logsAt = Date.now();
+    data = { ...data, logs: { config: opts.logsConfig, options: data.logs?.options ?? {}, page: data.logs?.page, loading: true } };
+    const read = await opts.loadLogs(state.logs.filter).catch((err) => ({ page: { lines: [], at: Date.now(), query: "", error: (err as Error).message }, options: {} }));
+    if (id !== logsRead) return;
+    data = { ...data, logs: { config: opts.logsConfig, options: { ...data.logs?.options, ...read.options }, page: read.page, loading: false } };
+    draw();
+  };
+  const logsTimer = setInterval(() => {
+    // Linha aberta segura a lista: ela não pode andar enquanto é lida.
+    if (state.view === "logs" && !state.paused && !state.logs.open && !data.logs?.loading && Date.now() - logsAt >= 15_000) void refreshLogs();
+  }, 1_000);
+  let measuring = false;
+  const measureMcp = async () => {
+    if (!opts?.loadMcp || measuring) return;
+    measuring = true;
+    await opts.loadMcp((all) => {
+      data = { ...data, mcp: all };
+      draw();
+    }).catch((err) => (state = { ...state, notice: `não medi os servidores: ${(err as Error).message}` }));
+    measuring = false;
   };
   const onResize = () => {
     forceFull = true;
@@ -297,11 +332,16 @@ export async function runTui(
         attentionApprovals: queue.map((item) => (item.kind === "approval" ? item.id : undefined)),
         attentionQuestions: queue.map((item) => (item.kind === "question" ? data.questions?.find((q) => q.id === item.id) : undefined)),
         ideias: data.ideias,
+        logs: data.logs,
+        mcpCount: data.mcp?.length,
         cancelTargets: cancelTargets(data.records, state.detailKey, Date.now()),
         liveRuns: opts?.liveRuns?.(),
         session: inSession ? sessionKeyContext(data, state, Date.now(), size.cols, size.rows) : undefined,
       });
+      const filterBefore = state.logs.filter;
       state = result.state;
+      if (state.view === "logs" && (result.remeasure || state.logs.filter !== filterBefore || !data.logs)) void refreshLogs();
+      if (state.view === "mcp" && (result.remeasure || !data.mcp)) void measureMcp();
       if (state.view === "session" && (seq === "@" || seq === "/")) void refreshCompletion();
       if (isInfoView(state.view) && !data.info?.[state.view]) void refreshInfo().then(draw);
       if (state.view === "session" && (!inSession || state.session.open !== before)) refreshSessions();
@@ -381,6 +421,7 @@ export async function runTui(
   offLive?.();
   clearInterval(sessionTimer);
   clearInterval(filesTimer);
+  clearInterval(logsTimer);
   process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
   stdin.pause(); // solta o teclado: com o stdin aberto, o processo não encerra depois do q
