@@ -20,7 +20,9 @@ import type { Scheduler } from "./scheduler.js";
 // Ordem dos declarativos: HARNESS_DIR > ./harness do projeto atual > o
 // harness/ que vem no pacote (é o que faz o npx funcionar em qualquer
 // máquina, sem projeto local: os agentes de exemplo respondem).
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { loadLessons, memoryBlock } from "./rolememory.js";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 const LOCAL_HARNESS = resolve(process.cwd(), "harness");
@@ -65,6 +67,7 @@ function usage(): string {
     `  roster                       o prestígio dos agentes, derivado dos runs (10 pts por entrega verificada)`,
     `  mcp                          os servidores MCP desta máquina, com o estado medido (mcp serve: o portão que os agentes usam)`,
     `  logs [--filtro app=x] [--nivel error] [--desde 1h] [--texto "…"] [--limite 50] [--json]   logs do Grafana`,
+    `  deps [--instalar]            as dependências desta máquina; ao abrir, o harness instala as que estão em deps.json`,
     `  boards                       os BoardProviders (Jira, GitHub Projects, …), o ativo e o estado de cada um`,
     `  items                        itens do board ativo, agrupados por status`,
     ``,
@@ -78,7 +81,7 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
   const skillTexts: string[] = [];
   for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
   const body = mode === "dispatch" ? buildBrief(task) : task;
-  const prompt = assemblePrompt(agent.prompt, skillTexts, opts.prompt ?? (opts.context ? `${body}\n\n${opts.context}` : body));
+  const prompt = assemblePrompt(agent.prompt, skillTexts, `${opts.prompt ?? (opts.context ? `${body}\n\n${opts.context}` : body)}\n\n${memoryBlock(await loadLessons(RUNS_DIR, agent.name))}`);
   const provider = getProvider(opts.provider ?? agent.provider);
   const model = opts.model ?? agent.model;
   // Plugins do Claude Code que o agente declarou no frontmatter: resolve
@@ -543,7 +546,8 @@ async function loadInfo(view: import("./tui/tabs.js").InfoView): Promise<string>
     const { AiMemoryClient } = await import("./aimemory.js");
     sharedMemory = { at: Date.now(), ok: await new AiMemoryClient().available() };
   }
-  return memoriaPage({ skills, agents, records, dirs: await loadWorkdirs(), shared: sharedMemory.ok, skillsPath });
+  const lessons = await Promise.all(agents.map(async (a) => ({ agent: a.name, lessons: await loadLessons(RUNS_DIR, a.name) })));
+  return memoriaPage({ lessons, skills, agents, records, dirs: await loadWorkdirs(), shared: sharedMemory.ok, skillsPath });
 }
 
 /** Onde cada épico ou card é trabalhado; sem o arquivo, todos rodam na pasta em que o harness abriu. */
@@ -576,6 +580,15 @@ async function agentMcp(record: RunRecord): Promise<import("./mcp.js").McpAccess
   return mcpAccess((await loadAgent(join(HARNESS_DIR, "agents"), record.agent).catch(() => undefined))?.mcp);
 }
 
+const harnessJson = async <T>(file: string): Promise<T> => {
+  const text = await readFile(join(HARNESS_DIR, file), "utf8").catch(() => "{}");
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(`${file} não é um JSON válido`);
+  }
+};
+
 /** O leitor de logs, com o servidor do Grafana conectado só no primeiro uso. */
 async function openLogs(): Promise<{ reader: import("./logs.js").LogReader; close: () => void }> {
   const { DEFAULT_LOGS, LogReader } = await import("./logs.js");
@@ -607,6 +620,23 @@ async function openDashboard(): Promise<void> {
         const options = Object.fromEntries(logs.reader.config.filtros.flatMap((l, i) => (values[i] ? [[l, values[i]]] : [])));
         return { page, options };
       },
+      loadRevisor: async () => {
+        const { readRevisor } = await import("./revisor.js");
+        const cfg = await harnessJson<import("./revisor.js").RevisorConfig>("revisor.json");
+        return { page: await readRevisor(cfg), reviewers: cfg.revisores ?? [] };
+      },
+      onReview: async (pull) => {
+        const { reviewTask } = await import("./revisor.js");
+        const agent = (await harnessJson<import("./revisor.js").RevisorConfig>("revisor.json")).agente ?? "revisor";
+        return (await team.dispatch([{ agent, task: reviewTask(pull) }], false)).join("\n");
+      },
+      onBrowse: (url) => {
+        if (!url.startsWith("https://github.com/")) return;
+        const child = spawn(process.platform === "darwin" ? "open" : "xdg-open", [url], { stdio: "ignore", detached: true });
+        child.on("error", () => {});
+        child.unref();
+      },
+      loadDeps: async (onUpdate) => (await import("./deps.js")).ensureDeps(await harnessJson("deps.json"), true, onUpdate),
       loadMcp: async (onUpdate) => {
         const { discoverMcp, probeAll } = await import("./mcp.js");
         return probeAll(await discoverMcp({ harnessDir: HARNESS_DIR }), onUpdate);
@@ -916,6 +946,11 @@ async function main() {
       const runId = positional[0];
       if (!runId) throw new Error(`Uso: gaqno-harness ${cmd} <runId>`);
       console.log(`[harness] ${await decide({ runId, decision: cmd, commitMessage: optValue("--message") })}`);
+      break;
+    }
+    case "deps": {
+      const { ensureDeps, renderDeps } = await import("./deps.js");
+      console.log(renderDeps(await ensureDeps(await harnessJson("deps.json"), rest.includes("--instalar"))));
       break;
     }
     case "mcp": {

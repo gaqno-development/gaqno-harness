@@ -1,3 +1,4 @@
+import { DEP_MARK } from "../deps.js";
 import { mcpStateLabel, type McpState } from "../mcp.js";
 import { bold, danger, muted, ok, selected as selectedStyle, warn } from "../theme.js";
 import { attentionItems } from "./attention.js";
@@ -23,6 +24,12 @@ export function renderMcpView(data: TuiData, state: TuiState, now: number, fullW
   const at = Math.min(state.mcpSelected, Math.max(0, all.length - 1));
   const up = all.filter((s) => s.state === "ok").length;
   const lines = [tabBar("mcp", width, attentionItems(data, now).length), ``, clip(`${bold("SERVIDORES MCP")} ${muted(data.mcp ? `${up} de ${all.length} conectados` : "procurando…")}`, width), ``];
+  if (data.deps?.length) {
+    const deps = [...data.deps].sort((a, b) => Number(a.state === "ok") - Number(b.state === "ok"));
+    lines.splice(2, 0, ...wrapItems([`Dependências: ${DEP_MARK[deps[0].state]} ${oneLine(deps[0].name)}`, ...deps.slice(1).map((d) => `${DEP_MARK[d.state]} ${oneLine(d.name)}`)], width).slice(0, 2).map((l) => muted(clip(l, width))));
+    const broken = deps.find((d) => d.state === "falta" || d.state === "problema");
+    if (broken) lines.splice(3, 0, warn(fit(`${oneLine(broken.name)}: ${oneLine(broken.detail)}`, width)));
+  }
   const dock = dockLines(state, SPINNER[state.frame % SPINNER.length], width, wrapItems("↑/↓: escolher · r: medir de novo · Tab: próxima aba · Esc: épicos".split(" · "), width), Math.max(2, height - lines.length - 3), 4);
   const body: string[] = [];
   let from = 0;

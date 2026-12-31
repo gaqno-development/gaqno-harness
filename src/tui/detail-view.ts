@@ -2,7 +2,7 @@ import type { HarnessRun } from "../contract.js";
 import { COORDINATOR } from "../coordinator.js";
 import { fmtDayFull } from "../epics.js";
 import { machineText } from "../sysinfo.js";
-import { accent, bold, danger, faint, muted, ok, padEndVisible, progressBarColored } from "../theme.js";
+import { accent, bold, danger, faint, muted, ok, padEndVisible, progressBarColored, warn } from "../theme.js";
 import type { TrackerIssue } from "../tracker.js";
 import { epicTree, lastMessage, type ChildNode } from "../tree.js";
 import { runOutcome, type RunRecord } from "../types.js";
@@ -11,7 +11,7 @@ import { fileTreeLines } from "./files-view.js";
 import { flowLines } from "./flow-view.js";
 import { approvalBody, detailFooter, logBody, tabsLine } from "./detail-tabs.js";
 import { dockLines, workingLine } from "./dock.js";
-import { elapsed, heartbeatLabel, PULSE, SPINNER } from "./format.js";
+import { elapsed, fmtDuration, heartbeatLabel, PULSE, SPINNER } from "./format.js";
 import type { TuiData, TuiState } from "./state.js";
 import { clip, fit, oneLine, spread } from "./text.js";
 
@@ -132,13 +132,14 @@ function treeBody(data: TuiData, state: TuiState, now: number, fullWidth: number
   const runLines = (r: RunRecord, room: number): string[] => {
     const outcome = runOutcome(r);
     const working = running(r);
-    const mark = working ? pulse : outcome === "cancelled" ? muted("⊘") : outcome === "ok" ? ok("✓") : danger("✗");
+    // O verde de concluído é só do card: rodada que terminou não quer dizer trabalho pronto.
+    const mark = working ? pulse : outcome === "cancelled" ? muted("⊘") : outcome === "ok" ? muted("•") : danger("✗");
     const who = `${mark} ${bold(oneLine(r.agent))} ${muted(`via ${r.provider}`)}`;
-    const time = working ? `${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${heartbeatLabel(r, now)}` : muted(elapsed(r, now));
+    const time = working ? `${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${heartbeatLabel(r, now)}` : muted(`${outcome === "cancelled" ? "cancelado após" : outcome === "ok" ? "rodada encerrada, durou" : "falhou após"} ${elapsed(r, now)}`);
     const at = r.id === chosen?.id;
     const lines = [clip(`${at ? `${accent("❯")} ` : ""}${who} ${muted("·")} ${time} ${muted("·")} ${oneLine((!working && lastMessage(r.output, 400)) || r.task).replace(/\*\*|`/g, "")}`, room)];
-    if (r.thinking) lines.push(`  ${muted(fit(`✻ ${oneLine(lastMessage(r.thinking, 400))}`, room - 2))}`);
-    if (r.activity && (working || !r.thinking)) lines.push(`  ${muted(fit(`⎿ ${oneLine(r.activity)}`, room - 2))}`);
+    if (r.thinking && working) lines.push(`  ${muted(fit(`✻ ${oneLine(lastMessage(r.thinking, 400))}`, room - 2))}`);
+    if (r.activity && working) lines.push(`  ${muted(fit(`⎿ ${oneLine(r.activity)}`, room - 2))}`);
     if (at && !split) lines.push(...fileTreeLines(files, r.agent, state.frame, room - 4, 12).map((l) => `    ${l}`));
     return lines;
   };
@@ -162,11 +163,19 @@ function treeBody(data: TuiData, state: TuiState, now: number, fullWidth: number
   const keyWidth = Math.max(0, ...nodes.map((n) => n.issue.key.length)) + 2;
   const statusWidth = Math.min(28, Math.max(0, ...nodes.map((n) => oneLine(n.issue.status).length)));
   const titleWidth = Math.max(10, width - 2 - keyWidth - statusWidth - 2);
-  const childLines = ({ issue, runs, v2runs }: ChildNode, mark: string): string[] => {
+  /** Card aberto que já teve agente e ficou sem ninguém: é o que precisa de cobrança. */
+  const idleLine = ({ issue, runs, v2runs }: ChildNode): string[] => {
+    if (issue.category === "done" || !runs.length || runs.some(running) || v2runs.some((v) => !["done", "failed", "cancelled"].includes(v.state)) || data.waiting?.some((w) => w.card === issue.key)) return [];
+    const since = Math.max(...runs.map((r) => Date.parse(r.startedAt) + r.durationMs));
+    return [warn(fit(`⏸ não concluído e sem agente há ${fmtDuration(Math.max(0, now - since))} · c cobra o Maestro`, width - 5))];
+  };
+  const childLines = (node: ChildNode, mark: string): string[] => {
+    const { issue, runs, v2runs } = node;
     const ordered = shownRuns(runs);
     const title = fit(oneLine(issue.summary), titleWidth);
     return [
       clip(`${mark} ${padEndVisible(bold(issue.key), keyWidth)}${padEndVisible(issue.category === "done" ? muted(title) : title, titleWidth)}  ${muted(fit(oneLine(issue.status), statusWidth))}`, width),
+      ...hang(idleLine(node)),
       ...ordered.slice(0, 3).flatMap((r) => hang(runLines(r, width - 5))),
       ...(ordered.length > 3 ? hang([muted(`… +${ordered.length - 3} runs`)]) : []),
       ...waitingLines(issue.key, width - 5).flatMap((l) => hang([l])),
@@ -195,7 +204,7 @@ function treeBody(data: TuiData, state: TuiState, now: number, fullWidth: number
     for (const n of group) {
       const start = lines.length;
       lines.push(...childLines(n, mark));
-      let line = start + 1;
+      let line = start + 1 + idleLine(n).length;
       for (const r of shownRuns(n.runs).slice(0, 3)) {
         agents.push({ id: r.id, line });
         line += runLines(r, width - 5).length;

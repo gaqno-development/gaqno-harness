@@ -26,7 +26,7 @@ export const HELP_SECTIONS: { title: string; items: [keys: string, text: string]
   {
     title: "CONVERSA (a tela de entrada)",
     items: [
-      ["Tab", "próxima aba: Conversa, Épicos, Atenção, Ideias, Memória, Agentes, Logs, MCP (Shift+Tab volta)"],
+      ["Tab", "próxima aba: Conversa, Épicos, Atenção, Ideias, Memória, Agentes, Revisor, Logs, MCP (Shift+Tab volta)"],
       ["↓ / ↑", "ir para a lista de agentes e subagentes / voltar"],
       ["Enter", "abrir o agente da lista; no texto, enviar"],
       ["x", "na lista: cancelar o agente (pede confirmação)"],
@@ -48,6 +48,14 @@ export const HELP_SECTIONS: { title: string; items: [keys: string, text: string]
       ["s / S", "ordenar por outra coluna / inverter a ordem"],
       ["r / p", "atualizar agora / pausar a atualização"],
       ["q", "sair (Ctrl+C sai de qualquer tela)"],
+    ],
+  },
+  {
+    title: "REVISOR",
+    items: [
+      ["v", "o agente revisor lê a PR e devolve o parecer; nada é publicado"],
+      ["m", "mandar a PR ao Maestro: corrigir o que pediram, ou dizer o que falta"],
+      ["Enter / r", "abrir no navegador / reler o GitHub"],
     ],
   },
   {

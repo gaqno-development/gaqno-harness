@@ -90,6 +90,31 @@ node dist/cli.js logs --filtro app=api --nivel error --desde 1h --texto "timeout
 
 `logs.json` ajusta os filtros: `{ "filtros": ["namespace", "app"], "inicial": { "namespace": "dev" }, "opcoes": { "namespace": ["dev", "prod"] } }`.
 
+## Revisor
+
+A aba **Revisor** só lê o GitHub, pelo `gh`, e mostra o que espera o seu review, as suas PRs com checks e votos, a fila dos revisores do time e os últimos reviews. Sem configuração ela usa a conta do `gh`; `revisor.json` no diretório do harness ajusta:
+
+```json
+{ "org": "minha-org", "eu": "minha-conta", "revisores": ["ana", "bia"], "agente": "revisor" }
+```
+
+- **`v`** põe o agente `revisor` para ler a PR e devolver achados, veredito e o texto do review. O pedido diz para não publicar nada.
+- **`m`** manda a PR ao Maestro (corrigir o que pediram, investigar o check que falhou), **Enter** abre no navegador, **`r`** relê. Com a aba aberta, ela relê a cada 2 minutos.
+
+## Uma instância por épico, uma memória por papel
+
+Cada épico tem o próprio coordenador e o próprio time, com conversas separadas: um não enxerga o assunto do outro. As instâncias do mesmo papel dividem uma memória em `.harness/memoria/<papel>.md`. Quando uma aprende algo que serve às outras, emite `[[memoria: <uma frase>]]`; as novas já nascem lendo isso e as que estão em conversa recebem o que mudou na rodada seguinte. O arquivo é seu: edite ou apague linhas. A aba Agentes lista cada instância e a aba Memória, o que cada papel aprendeu.
+
+## Dependências ao abrir
+
+O dashboard confere `claude`, `gh`, `ai-memory` e os plugins de `deps.json`, e instala só o que estiver escrito lá:
+
+```json
+{ "plugins": ["nome@marketplace"], "aiMemory": true }
+```
+
+O `ai-memory` vem numa versão fixa, e o arquivo só é usado se o sha256 conferir. O estado aparece no topo da aba MCP e em `deps`; `deps --instalar` instala pelo terminal.
+
 ## Presets de times
 
 O harness traz um preset no molde de um escritório de verdade (Maestro no topo, um lead por time, membros executores, protocolos como skills), com **times de exemplo** genéricos — UX, Marketing, Financeiro, Produto, Engenharia, Dados, Comercial e Atendimento:

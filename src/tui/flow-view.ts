@@ -6,7 +6,7 @@ import { clip, oneLine } from "./text.js";
 
 const PAINT = { idle: muted, running: accent, ok, failed: danger, cancelled: muted, redo: warn };
 const MARK = { idle: "○", running: "◐", ok: "✓", failed: "✗", cancelled: "⊘", redo: "↻" };
-const NOTE = { idle: "aguarda", ok: "entregou", failed: "falhou", cancelled: "cancelado", redo: "refazer" };
+const NOTE = { idle: "aguarda", ok: "encerrou", failed: "falhou", cancelled: "cancelado", redo: "refazer" };
 const ARROW = " ─▶ ";
 
 /** O diagrama da chamada dos agentes: Maestro e, em ordem, cada agente do fluxo. Sem largura para as caixas, vira uma linha. */
