@@ -165,6 +165,17 @@ async function readAllRuns(): Promise<RunRecord[]> {
   }
 }
 
+let codexReadAt = 0;
+
+/** O Codex não informa o limite no stream: ele fica nas sessões que grava em disco. */
+async function refreshCodexLimits(): Promise<void> {
+  if (Date.now() - codexReadAt < 30_000) return; // a TUI recarrega a cada segundo
+  codexReadAt = Date.now();
+  const { readCodexLimits } = await import("./codex-limits.js");
+  const { rememberLimits } = await import("./usage.js");
+  rememberLimits("codex", await readCodexLimits().catch(() => undefined));
+}
+
 let epicsCache: ({ at: number } & Awaited<ReturnType<typeof readTracker>>) | undefined;
 
 /** Os quadros de boards.json; sem o arquivo, todos os épicos em andamento da pessoa. */
@@ -198,6 +209,7 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
   const v2runs = boardV2Runs(allV2runs, Date.now());
   const { loadConfig } = await import("./config.js");
   const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()).catch(() => [] as string[]), epics, boards, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
+  await refreshCodexLimits();
   data.waiting = liveTeam?.waiting();
   data.hidden = await loadHidden(HIDDEN_PATH);
   data.mcpUsers = (await loadAgents(join(HARNESS_DIR, "agents")).catch(() => [])).flatMap((a) => (a.mcp ? [{ agent: a.name, allow: a.mcp }] : []));
@@ -753,9 +765,14 @@ async function main() {
       break;
     }
     case "providers": {
+      const { latestLimits, limitsText } = await import("./usage.js");
+      await refreshCodexLimits();
+      const now = Date.now();
+      const limits = latestLimits(await readAllRuns(), now);
       for (const p of Object.values(PROVIDERS)) {
         const a = await p.available();
-        console.log(`${statusDot(a.ok ? "ok" : "fail")} ${bold(padEndVisible(p.id, 12))} ${a.ok ? "disponível" : "indisponível"} ${muted(`· ${a.detail}`)}`);
+        const plan = a.ok ? limitsText(limits.get(p.id), now) : "";
+        console.log(`${statusDot(a.ok ? "ok" : "fail")} ${bold(padEndVisible(p.id, 12))} ${a.ok ? "disponível" : "indisponível"} ${muted(`· ${a.detail}`)}${plan ? ` · ${plan}` : ""}`);
       }
       break;
     }
