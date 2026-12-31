@@ -38,7 +38,7 @@ describe("transition (a máquina de estados do blueprint)", () => {
 
   it("transição inválida lança erro — estado nunca muda por fora da tabela", () => {
     expect(() => transition(baseRun(), { type: "STEP_OK", stepId: "t1", output: "", tokensUsed: 0 })).toThrow(/Invalid transition/);
-    const done = transition(transition(baseRun(), { type: "TRIP", reason: "x" }), { type: "START" });
+    const done = transition(baseRun(), { type: "TRIP", reason: "x" });
     expect(done.state).toBe("failed");
     expect(() => transition(done, { type: "START" })).toThrow(/Invalid transition/);
   });
