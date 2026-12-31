@@ -42,6 +42,17 @@ describe("epicTree (filhas com os subagentes embaixo)", () => {
   });
 });
 
+describe("a qual filha o run pertence", () => {
+  const child = (key: string) => ({ key, summary: "s", status: "A fazer", type: "Task", category: "new" as const });
+  const run = (p: object) => ({ id: "r", agent: "dev", provider: "fake", mode: "dispatch" as const, epic: "E-1", task: "t", startedAt: "2026-12-30T00:00:00.000Z", durationMs: 0, exitCode: 0, output: "", ...p });
+  const owner = (p: object) => epicTree([child("E-1"), child("E-11"), child("E-12")].slice(1), [run(p)], [], "E-1").children.find((n) => n.runs.length)?.issue.key;
+  it("o card declarado manda; sem ele, a filha citada primeiro, pela chave inteira", () => {
+    expect(owner({ card: "E-12", task: "E-11: x" })).toBe("E-12");
+    expect(owner({ task: "E-12 antes de E-11" })).toBe("E-12");
+    expect(owner({ task: "E-111 é outro card" })).toBeUndefined();
+  });
+});
+
 describe("lastMessage (a última mensagem do agente)", () => {
   it("pega a última linha não vazia da saída e trunca", () => {
     expect(lastMessage("linha um\n\nlinha dois\n")).toBe("linha dois");

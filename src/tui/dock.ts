@@ -20,7 +20,7 @@ export function chatTail(state: TuiState, width: number, max = MAX_CHAT): string
   const shown = body.length > room ? body.slice(0, Math.max(1, room - 1)) : body;
   const lines = shown.map((l, i) => (l || i === 0 ? `${i === 0 ? "⏺" : " "} ${l}` : ""));
   const hidden = body.length - shown.length;
-  if (hidden && room > 1) lines.push(`  ${faint(fit(`… +${hidden} linhas · Tab abre a conversa`, width - 2))}`);
+  if (hidden && room > 1) lines.push(`  ${faint(fit(`… +${hidden} linhas · leia na aba Conversa`, width - 2))}`);
   else if (hidden) lines[0] = `${clip(lines[0], width - 2)}${lines[0].endsWith("…") ? "" : " …"}`;
   return [...head, ...lines];
 }
@@ -29,10 +29,8 @@ const MODE_HINT: Partial<Record<TuiState["mode"], string>> = {
   input: "conversa com a IA · Enter envia · ↑ histórico · Esc cancela",
   command: "comando exato, nenhuma IA interpreta · Enter roda · ↑ histórico · Esc cancela",
 };
-const MODE_STATUS: Partial<Record<TuiState["mode"], string>> = {
-  thinking: "Maestro pensando… (Esc devolve a navegação)",
-  executing: "executando comando… (Esc devolve a navegação)",
-};
+const activity = (state: TuiState): string | undefined =>
+  state.mode === "executing" ? "executando comando… (pode navegar)" : state.mode === "thinking" || state.maestroPending ? "Maestro pensando… (pode navegar)" : undefined;
 
 /** Quem está trabalhando agora, em qualquer épico: é o sinal de que o despacho andou. */
 export function workingLine(data: TuiData, now: number): string | undefined {
@@ -40,7 +38,7 @@ export function workingLine(data: TuiData, now: number): string | undefined {
   if (!running.length) return undefined;
   const [r] = running;
   const count = running.length > 1 ? `${running.length} agentes trabalhando · ` : "";
-  return `${count}${oneLine(r.agent)}${r.epic ? ` no ${r.epic}` : ""} há ${fmtDuration(now - Date.parse(r.startedAt))} · ${oneLine(r.activity ?? r.task)}`;
+  return `${count}${oneLine(r.agent)}${r.card ?? r.epic ? ` no ${r.card ?? r.epic}` : ""} há ${fmtDuration(now - Date.parse(r.startedAt))} · ${oneLine(r.activity ?? r.task)}`;
 }
 
 /**
@@ -55,11 +53,11 @@ export function dockLines(state: TuiState, spin: string, width: number, hints: s
   if (hint.length + (typing ? 1 : 0) > room) hint = hint.slice(-1);
   let left = room - hint.length;
   const mark = `${accent(state.mode === "command" ? ":" : "❯")} `;
-  let input = typing ? inputLines(mark, inputEditor(state), width, Math.max(1, Math.min(6, left))) : [`${mark}${dim(fit("i fala com o Maestro · : roda um comando · Tab abre a conversa", width - 2))}`];
+  let input = typing ? inputLines(mark, inputEditor(state), width, Math.max(1, Math.min(6, left))) : [`${mark}${dim(fit("i fala com o Maestro · / abre o menu · Tab troca de aba", width - 2))}`];
   const boxed = left >= input.length + 2;
   if (!boxed && !typing) input = [];
   left -= input.length + (boxed ? 2 : 0);
-  const doing = MODE_STATUS[state.mode] ?? working;
+  const doing = [activity(state), working].filter(Boolean).join(" · ") || undefined;
   const status = doing && left >= 1 ? [`${accent(spin)} ${muted(fit(doing, width - 2))}`] : [];
   left -= status.length;
   const chat = left >= 2 ? chatTail(state, width, Math.min(maxChat, left - (status.length ? 2 : 1))) : [];

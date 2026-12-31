@@ -78,6 +78,8 @@ export interface RunRecord {
   mode: "run" | "dispatch" | "improve";
   /** Chave do épico no tracker (ex.: GAQ-123) quando o run nasce de um despacho de épico. */
   epic?: string;
+  /** O card (filha do épico) em que o run trabalha. */
+  card?: string;
   /** "running" enquanto o provedor executa (record gravado no início e regravado no fim); ausente = done (records antigos). Leia pelo `runOutcome`. */
   status?: "running" | "done" | "cancelled";
   /** O run foi cancelado pelo usuário. Nos records antigos é a única marca, com status "done". */

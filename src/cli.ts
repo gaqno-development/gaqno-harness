@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { loadAgent, loadAgents, loadSkill } from "./agents.js";
 import { renderBoard, recentCommits } from "./board.js";
@@ -62,11 +62,11 @@ function usage(): string {
     `  items                        itens do board ativo, agrupados por status`,
     ``,
     `Opções: --dry-run (só mostra o prompt montado), --provider <id> (sobrepõe o do agente), --model <id>, --epic <KEY> (liga o run a um épico)`,
-    `Ambiente: HARNESS_DIR (default ./harness), OPENROUTER_API_KEY (provedor openrouter)`,
+    `Ambiente: HARNESS_DIR (default ./harness), HARNESS_AUTO_STEPS (passos que o Maestro dá sozinho por mensagem; padrão 5, 0 desliga), OPENROUTER_API_KEY (provedor openrouter)`,
   ].join("\n");
 }
 
-async function execute(mode: "run" | "dispatch", agentName: string, task: string, opts: { dryRun: boolean; provider?: string; model?: string; epic?: string; quiet?: boolean; live?: LiveHub; onStart?: () => void }) {
+async function execute(mode: "run" | "dispatch", agentName: string, task: string, opts: { dryRun: boolean; provider?: string; model?: string; epic?: string; quiet?: boolean; live?: LiveHub; onStart?: () => void; card?: string; cwd?: string }): Promise<RunRecord | undefined> {
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), agentName);
   const skillTexts: string[] = [];
   for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
@@ -103,9 +103,10 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     model,
     mode,
     epic: opts.epic,
+    card: opts.card,
     task,
     prompt,
-    cwd: process.cwd(),
+    cwd: opts.cwd ?? process.cwd(),
     pluginDirs,
     live: opts.live,
     onStart: opts.onStart,
@@ -131,6 +132,7 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     console.error(`\n[harness] ${agent.name} via ${provider.id} em ${(record.durationMs / 1000).toFixed(1)}s${cost} · record: .harness/runs/${record.id}.json`);
     if (record.exitCode !== 0) process.exitCode = record.exitCode;
   }
+  return record;
 }
 
 async function readAllRuns(): Promise<RunRecord[]> {
@@ -145,6 +147,7 @@ async function readAllRuns(): Promise<RunRecord[]> {
   }
 }
 
+let epicsCache: { at: number; epics: import("./epics.js").EpicProgress[] } | undefined;
 const childrenCache = new Map<string, { at: number; children: import("./tracker.js").TrackerIssue[] }>();
 
 /** Dados do dashboard (board/TUI): runs locais + commits + épicos do tracker + detalhe do épico aberto. */
@@ -154,7 +157,9 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
   if (tracker.configured().ok) {
     try {
       const { fetchEpicsProgress } = await import("./epics.js");
-      epics = await fetchEpicsProgress(tracker);
+      // A TUI recarrega a cada segundo; o tracker, não.
+      if (!epicsCache || Date.now() - epicsCache.at > 15_000) epicsCache = { at: Date.now(), epics: await fetchEpicsProgress(tracker) };
+      epics = epicsCache.epics;
     } catch {
       epics = undefined; // tracker fora do ar não derruba o quadro local
     }
@@ -215,9 +220,9 @@ async function decide(request: import("./tui.js").RunDecision & { commitMessage?
 async function maestroAnswer(
   message: string,
   history: import("./tui.js").ChatEntry[],
-  opts?: { background?: boolean; live?: LiveHub; onEvents?: (events: import("./transcript.js").TranscriptEvent[]) => void },
+  opts?: { background?: boolean; live?: LiveHub; onEvents?: (events: import("./transcript.js").TranscriptEvent[]) => void; onDone?: (record: RunRecord) => void },
 ): Promise<string> {
-  const { agentsContext, askMaestro, buildMaestroContext, logMaestro, runDispatches } = await import("./maestro.js");
+  const { agentsContext, askMaestro, buildMaestroContext, logMaestro, resolveTarget, runDispatches, workdirFor } = await import("./maestro.js");
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), "maestro");
   const skillTexts: string[] = [];
   for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
@@ -228,6 +233,8 @@ async function maestroAnswer(
   let context = buildMaestroContext({ epics: data.epics, records: data.records, v2runs: data.v2runs });
   const names = (await loadAgents(join(HARNESS_DIR, "agents"))).map((a) => a.name).filter((name) => name !== agent.name);
   context += agentsContext(names);
+  const dirs = await loadWorkdirs();
+  context += `\n\nPASTA EM QUE OS AGENTES RODAM: ${Object.entries(dirs).map(([key, dir]) => `${key} em ${dir}`).join("; ") || "nenhuma por épico"}. Os demais rodam em ${process.cwd()}.`;
   try {
     const { loadTeams, teamsContext } = await import("./teams.js");
     const { loadPreset } = await import("./preset.js");
@@ -277,11 +284,14 @@ async function maestroAnswer(
     }
   }
   notes.push(
-    ...(await runDispatches(actions, names, (action) => {
-      const run = (onStart?: () => void) => execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, quiet: true, live: opts?.live, onStart });
+    ...(await runDispatches(actions.map((a) => resolveTarget(a, data.epics)), names, async (action) => {
+      const cwd = workdirFor(action, dirs);
+      if (cwd && !(await stat(cwd).catch(() => undefined))?.isDirectory()) throw new Error(`a pasta ${cwd}, do workdirs.json, não existe`);
+      const run = (onStart?: () => void) => execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, card: action.card, cwd, quiet: true, live: opts?.live, onStart });
       // Na TUI o despacho não segura a conversa: basta o agente nascer, e o
       // record mostra o resto. Fora dela, a resposta espera o fim do trabalho.
-      return opts?.background ? new Promise<void>((resolve, reject) => void run(resolve).then(resolve, reject)) : run();
+      if (!opts?.background) return void (await run());
+      return new Promise<void>((resolve, reject) => void run(resolve).then((record) => (resolve(), record && opts.onDone?.(record)), reject));
     })),
   );
   const full = notes.length ? `${reply}\n\n${notes.join("\n")}`.trim() : reply;
@@ -358,6 +368,40 @@ async function loadCompletion(): Promise<import("./tui/complete.js").CompletionS
   return { files, agents };
 }
 
+let sharedMemory: { at: number; ok: boolean } | undefined;
+
+/** O texto das abas Ideias, Memória e Agentes da TUI. */
+async function loadInfo(view: import("./tui/tabs.js").InfoView): Promise<string> {
+  const { agentesPage, ideiasPage, memoriaPage } = await import("./info.js");
+  const agentsPath = join(HARNESS_DIR, "agents");
+  if (view === "ideias") {
+    const { parseIdeias } = await import("./ideias.js");
+    const path = join(HARNESS_DIR, "IDEIAS.md");
+    return ideiasPage(parseIdeias(await readFile(path, "utf8").catch(() => "")), path);
+  }
+  const agents = await loadAgents(agentsPath);
+  const records = await readAllRuns();
+  if (view === "agentes") return agentesPage(agents, records, agentsPath);
+  const skillsPath = join(HARNESS_DIR, "skills");
+  const names = (await readdir(skillsPath, { withFileTypes: true }).catch(() => [])).filter((e) => e.isDirectory()).map((e) => e.name).sort();
+  const skills = await Promise.all(
+    names.map(async (name) => {
+      const lines = (await loadSkill(skillsPath, name).catch(() => "")).split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#") && !l.startsWith("---"));
+      return { name, summary: `${(lines[0] ?? "vazia").slice(0, 160)} (${lines.length} linhas)` };
+    }),
+  );
+  if (!sharedMemory || Date.now() - sharedMemory.at > 60_000) {
+    const { AiMemoryClient } = await import("./aimemory.js");
+    sharedMemory = { at: Date.now(), ok: await new AiMemoryClient().available() };
+  }
+  return memoriaPage({ skills, agents, records, dirs: await loadWorkdirs(), shared: sharedMemory.ok, skillsPath });
+}
+
+/** Onde cada épico ou card é trabalhado; sem o arquivo, todos rodam na pasta em que o harness abriu. */
+async function loadWorkdirs(): Promise<Record<string, string>> {
+  return JSON.parse(await readFile(join(HARNESS_DIR, "workdirs.json"), "utf8").catch(() => "{}")) as Record<string, string>;
+}
+
 /** Os plugins que o agente do run declara, para a continuação carregar os mesmos. */
 async function agentPluginDirs(record: RunRecord): Promise<string[] | undefined> {
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), record.agent).catch(() => undefined);
@@ -378,8 +422,12 @@ async function openDashboard(): Promise<void> {
     const mainPath = join(RUNS_DIR, "..", "maestro", `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}.jsonl`);
     const mainLog = openTranscript(mainPath);
     const store = new SessionStore(RUNS_DIR, mainPath);
+    let agentDone: (record: RunRecord) => void = () => {};
     await runTui(loadBoardData, {
-      onMaestro: (message, history) => withMaestroTranscript(mainLog, message, (onEvents) => maestroAnswer(message, history, { background: true, live, onEvents })),
+      onMaestro: (message, history, shown) => withMaestroTranscript(mainLog, shown ?? message, (onEvents) => maestroAnswer(message, history, { background: true, live, onEvents, onDone: (record) => agentDone(record) }), shown !== undefined),
+      onAgentDone: (listener) => void (agentDone = listener),
+      loadInfo,
+      autoSteps: Number(process.env.HARNESS_AUTO_STEPS ?? NaN),
       onCommand: tuiCommand,
       onCancel: cancelRun,
       onDecide: decide,

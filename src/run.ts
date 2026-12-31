@@ -29,7 +29,7 @@ const tail = (text: string): string => text.split("\n").slice(-500).join("\n").s
 
 export async function runAndRecord(
   runsDir: string,
-  input: { agent: string; provider: Provider; model?: string; mode: RunRecord["mode"]; epic?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[]; live?: LiveHub; resume?: string; continues?: string; onStart?: () => void },
+  input: { agent: string; provider: Provider; model?: string; mode: RunRecord["mode"]; epic?: string; card?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[]; live?: LiveHub; resume?: string; continues?: string; onStart?: () => void },
 ): Promise<RunRecord> {
   if (input.live?.closed) throw new Error("a TUI foi encerrada: nenhum agente novo é iniciado");
   const startedAt = new Date();
@@ -40,6 +40,7 @@ export async function runAndRecord(
     model: input.model,
     mode: input.mode,
     epic: input.epic,
+    card: input.card,
     task: input.task,
     sessionId: input.resume,
     continues: input.continues,

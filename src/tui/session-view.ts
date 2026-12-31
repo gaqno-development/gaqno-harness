@@ -8,7 +8,8 @@ import { isRunning, openItem, ownerEvents, sessionItems, subagentsOf, tasksOf, t
 import { inputLines } from "./input.js";
 import { markdownLines } from "./markdown.js";
 import { inputEditor, type TuiData, type TuiState } from "./state.js";
-import { fit, oneLine, sanitizeTerminal, wrapCells } from "./text.js";
+import { tabBar } from "./tabs.js";
+import { clip, fit, oneLine, sanitizeTerminal, wrapCells } from "./text.js";
 
 export { sanitizeTerminal, wrapCells } from "./text.js";
 
@@ -129,7 +130,7 @@ function layout(data: TuiData, state: TuiState, now: number, width: number, heig
 }
 
 export function sessionKeyContext(data: TuiData, state: TuiState, now: number, width: number, height: number): SessionKeyContext {
-  const { items, lines, viewport } = layout(data, state, now, width, height);
+  const { items, lines, viewport } = layout(data, state, now, Math.max(1, width - 1), height);
   return { items, total: lines.length, viewport, completion: data.completion };
 }
 
@@ -153,7 +154,8 @@ function itemLine(item: SessionItem, state: TuiState, now: number, width: number
 }
 
 /** A view de sessão: a transcrição aberta em cima; input e lista de agentes embaixo. */
-export function renderSession(data: TuiData, state: TuiState, now: number, width: number, height: number): string {
+export function renderSession(data: TuiData, state: TuiState, now: number, fullWidth: number, height: number): string {
+  const width = Math.max(1, fullWidth - 1); // a última coluna fica livre: o ESC[K do redraw apagaria a letra dela
   const { items, open, lines, input, listRows, menu, tasks, viewport } = layout(data, state, now, width, height);
   const { top, focus, cursor, notice, sending } = state.session;
   const spin = accent(SPINNER[state.frame % SPINNER.length]);
@@ -168,7 +170,7 @@ export function renderSession(data: TuiData, state: TuiState, now: number, width
   let status = "";
   if (notice) status = warn(fit(sanitizeTerminal(notice.replace(/\n/g, " ")), width));
   else if (top !== undefined && below > 0) status = warn(fit(`acompanhamento pausado · ${below} linhas abaixo · End volta ao fim`, width));
-  else if (state.mode === "executing") status = `${spin} ${muted("executando comando… (Esc devolve a navegação)")}`;
+  else if (state.mode === "executing") status = `${spin} ${muted("executando comando… (pode navegar)")}`;
   else if (sending && open.owner === sending) status = `${spin} ${muted("entregando a mensagem…")}`;
   else if (open.status === "running") {
     const doing = open.kind === "main" ? "Maestro pensando…" : `trabalhando há ${fmtDuration(open.ms ?? 0)}${open.kind === "run" && open.last?.activity ? ` · ${oneLine(open.last.activity)}` : ""}`;
@@ -178,14 +180,13 @@ export function renderSession(data: TuiData, state: TuiState, now: number, width
   const at = Math.max(0, items.findIndex((i) => i.id === (focus === "list" ? cursor : open.id)));
   const firstItem = Math.max(0, Math.min(at - Math.floor(listRows / 2), items.length - listRows));
   const more = items.length > listRows ? ` · ${at + 1}/${items.length}` : "";
-  const hint = focus === "list" ? `↑/↓ escolhe · Enter abre · x cancela · Esc main${more}` : `↓ agentes${more} · PgUp/PgDn rola · Esc main · Tab board · Ctrl+C sai`;
-  const title = open.kind === "main" ? "main · Maestro" : `${open.name} · ${open.task}`;
+  const hint = focus === "list" ? `↑/↓ escolhe · Enter abre · x cancela · Esc main${more}` : `↓ agentes${more} · PgUp/PgDn rola · Esc main · Tab troca de aba · Ctrl+C sai`;
   const rule = faint("─".repeat(width));
   const attention = attentionItems(data, now).length;
-  const flag = attention ? ` ⚑ ${attention} (Tab, g)` : "";
-  const brand = "◆ GAQNO HARNESS";
+  const tabs = tabBar("session", width, attention);
+  const who = open.kind === "main" ? "" : muted(` · ${oneLine(open.name)} · ${oneLine(open.task)}`);
   return [
-    width > 30 ? `${accent("◆")} ${bold("GAQNO HARNESS")} ${muted(fit(`· ${oneLine(title)}`, width - brand.length - 1 - visibleWidth(flag)))}${warn(flag)}` : bold(fit(oneLine(title), width)),
+clip(`${tabs}${who}`, width),
     ...visible,
     ...tasks,
     status,

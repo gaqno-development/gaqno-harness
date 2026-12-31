@@ -1,8 +1,13 @@
 import { machineLine } from "../sysinfo.js";
 import { accent, bold, dim, muted } from "../theme.js";
 import { runOutcome, type RunRecord } from "../types.js";
-import { elapsed, heartbeatLabel } from "./format.js";
+import { elapsed, heartbeatLabel, SPINNER } from "./format.js";
 import { inputLines } from "./input.js";
+import { attentionItems } from "./attention.js";
+import { dockLines, workingLine } from "./dock.js";
+import { markdownLines } from "./markdown.js";
+import { isInfoView, tabBar, type InfoView } from "./tabs.js";
+import { spread } from "./text.js";
 import { scrollWindow, wrapText } from "./scroll.js";
 import { inputEditor, type TuiData, type TuiState } from "./state.js";
 
@@ -15,13 +20,13 @@ export const HELP_SECTIONS: { title: string; items: [keys: string, text: string]
     title: "FALAR COM O HARNESS",
     items: [
       [":", "determinístico: roda exatamente o comando digitado (roster, status, dispatch, approve…). Nenhuma IA interpreta a linha."],
-      ["i", "conversacional: o Maestro (IA) lê o board, responde e pode despachar agentes. Gasta token."],
+      ["i", "conversacional: o Maestro (IA) lê o board, responde e pode despachar agentes. Quando um agente termina, ele lê o resultado e segue sozinho por até 5 passos. Gasta token."],
     ],
   },
   {
     title: "CONVERSA (a tela de entrada)",
     items: [
-      ["Tab", "alterna com o board"],
+      ["Tab", "próxima aba: Conversa, Épicos, Atenção, Ideias, Memória, Agentes (Shift+Tab volta)"],
       ["↓ / ↑", "ir para a lista de agentes e subagentes / voltar"],
       ["Enter", "abrir o agente da lista; no texto, enviar"],
       ["x", "na lista: cancelar o agente (pede confirmação)"],
@@ -35,6 +40,8 @@ export const HELP_SECTIONS: { title: string; items: [keys: string, text: string]
     items: [
       ["↑/↓ j/k", "navegar entre os épicos"],
       ["Enter →", "abrir o épico, com os agentes ao vivo"],
+      ["c", "cobrar o épico: o Maestro diz o que está parado e despacha o próximo passo (vale no épico também)"],
+      ["/", "menu de comandos: ideias, memória, plugins, agentes (de qualquer tela)"],
       ["g", "o que precisa de você: aprovação, empacado, falha (de qualquer tela)"],
       ["Ctrl+P", "ver o pedido de permissão de um agente (aparece no topo; de qualquer tela)"],
       ["s / S", "ordenar por outra coluna / inverter a ordem"],
@@ -74,6 +81,8 @@ export const HELP_SECTIONS: { title: string; items: [keys: string, text: string]
 ];
 
 interface Panel {
+  /** O pé completo da tela, no lugar da linha de atalhos. */
+  dock?: string[];
   head: string[];
   body: string[];
   foot: string;
@@ -127,16 +136,33 @@ function thinkingPanel(data: TuiData, state: TuiState, now: number, width: numbe
   return { head, body: wrapText(state.frozen?.text ?? thinkingText(run), width), foot, follow: true };
 }
 
+/** As abas Ideias, Memória e Agentes: texto rolável com o mesmo pé das outras telas. */
+function infoPanel(data: TuiData, state: TuiState, view: InfoView, now: number, fullWidth: number, height: number): Panel {
+  const width = Math.max(20, fullWidth - 1);
+  const spin = SPINNER[state.frame % SPINNER.length];
+  const head = [tabBar(view, width, attentionItems(data, now).length), ``];
+  const hints = ["Tab: próxima aba · ↑/↓ PgUp/PgDn: rolar · Esc: épicos · i: Maestro · /: menu · q: sair"];
+  const text = data.info?.[view];
+  return {
+    head,
+    body: text === undefined ? [muted("carregando…")] : markdownLines(text, Math.min(width, 120)),
+    foot: "",
+    follow: false,
+    dock: dockLines(state, spin, width, hints, Math.max(1, height - head.length - 3), 3, workingLine(data, now)),
+  };
+}
+
 /** O painel de tela cheia do estado atual, se houver um. */
-function currentPanel(data: TuiData, state: TuiState, now: number, width: number): Panel | undefined {
+function currentPanel(data: TuiData, state: TuiState, now: number, width: number, height: number): Panel | undefined {
   if (state.help) return helpPanel(width);
+  if (isInfoView(state.view)) return infoPanel(data, state, state.view, now, width, height);
   if (state.view === "console") return consolePanel(state, width);
   if (state.view === "thinking" && state.detailKey) return thinkingPanel(data, state, now, width);
   return undefined;
 }
 
 /** Linhas do corpo: a altura menos o cabeçalho, a linha de posição, o rodapé e um respiro. */
-const pageSize = (panel: Panel, height: number): number => Math.max(3, height - panel.head.length - 3);
+const pageSize = (panel: Panel, height: number): number => Math.max(3, height - panel.head.length - (panel.dock?.length ?? 3));
 
 /**
  * Mede o painel antes do desenho e guarda no estado o que a próxima tecla
@@ -150,16 +176,21 @@ export function measurePanel(data: TuiData, state: TuiState, now: number, width 
     if (state.scroll.top === undefined) next = { ...state, frozen: undefined };
     else if (!state.frozen && run) next = { ...state, frozen: { runId: run.id, text: thinkingText(run) } };
   }
-  const panel = currentPanel(data, next, now, width);
+  const panel = currentPanel(data, next, now, width, height);
   if (!panel) return next;
   return { ...next, scroll: scrollWindow(panel.body, next.scroll, pageSize(panel, height), panel.follow).scroll };
 }
 
 /** Desenha o painel de tela cheia (ajuda, console, thinking), ou undefined quando a tela é o board ou o épico. */
 export function renderPanel(data: TuiData, state: TuiState, now: number, width = 100, height = Infinity): string | undefined {
-  const panel = currentPanel(data, state, now, width);
+  const panel = currentPanel(data, state, now, width, height);
   if (!panel) return undefined;
   const { visible, paused, position } = scrollWindow(panel.body, state.scroll, pageSize(panel, height), panel.follow);
+  if (panel.dock) {
+    const blank = Number.isFinite(height) ? Math.max(0, height - panel.head.length - visible.length - panel.dock.length) : 0;
+    const [title, ...head] = panel.head;
+    return [position ? spread(title, muted(position), Math.max(20, width - 1)) : title, ...head, ...visible, ...Array<string>(blank).fill(""), ...panel.dock].join("\n");
+  }
   const mode = !panel.follow || !position ? "" : paused ? " · pausado, End volta ao fim" : " · seguindo o fim";
   return [...panel.head, ...visible, ``, muted(position + mode), dim(panel.foot)].join("\n");
 }

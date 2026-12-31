@@ -2,7 +2,8 @@ import { acceptSuggestion, completionAt, slashCommand, type Completion, type Com
 import type { SessionItem } from "./session-model.js";
 import { openItem } from "./session-model.js";
 import { commitInput, PASTE_START } from "./input.js";
-import { inputEditor, type KeyResult, type TuiState } from "./state.js";
+import { inputEditor, SHIFT_TAB, type KeyResult, type TuiState } from "./state.js";
+import { goTab } from "./tabs.js";
 
 /** O estado próprio da view de sessão, dentro do TuiState. */
 export interface SessionUiState {
@@ -106,13 +107,7 @@ export function applySessionKey(state: TuiState, key: string, ctx: SessionKeyCon
     const { text, history, ...rest } = commitInput(inputEditor(next)).editor;
     return { state: { ...next, input: text, edit: rest, history: { ...next.history, input: history }, mode: "executing", consoleFrom: "session" }, refresh: false, command };
   }
-  if (key === "\t") {
-    ui.draft = next.input;
-    next.input = "";
-    next.edit = {};
-    next.view = "board";
-    return done();
-  }
+  if (key === "\t" || key === SHIFT_TAB) return { state: goTab(next, key === "\t" ? 1 : -1), refresh: true };
   if (key === PAGE_UP || key === PAGE_DOWN) {
     const page = Math.max(1, ctx.viewport - 1);
     ui.top = scroll(ctx, ui.top, key === PAGE_UP ? -page : page);

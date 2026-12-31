@@ -17,7 +17,42 @@ import { runOutcome, type Provider, type RunRecord } from "./types.js";
 export interface MaestroAction {
   agent: string;
   epic?: string;
+  /** A filha do épico em que o agente vai trabalhar. */
+  card?: string;
   task: string;
+}
+
+/** Começo e fim de uma resposta longa: o veredito costuma vir na abertura, e o próximo passo no fecho. */
+export function excerpt(text: string, max: number): string {
+  const clean = text.trim() || "(sem texto)";
+  const head = Math.floor(max * 0.6);
+  return clean.length <= max ? clean : `${clean.slice(0, head)}\n[… ${clean.length - max} caracteres cortados …]\n${clean.slice(head - max)}`;
+}
+
+/** Quantos passos o Maestro dá sozinho depois de cada mensagem do usuário. */
+export const DEFAULT_AUTO_STEPS = 5;
+
+/** O aviso que devolve a palavra ao Maestro quando um agente despachado por ele termina. */
+export function agentDoneMessage(r: RunRecord): string {
+  const how = runOutcome(r) === "ok" ? "terminou" : `falhou (exit ${r.exitCode})`;
+  return [
+    `[aviso automático do harness, não é o usuário] O agente ${r.agent} ${how} no ${r.card ?? r.epic ?? "trabalho sem épico"}, em ${Math.round(r.durationMs / 1000)}s. O que ele respondeu:`,
+    excerpt(r.output, 4_000),
+    ``,
+    `Diga em poucas linhas o que esse resultado muda e dê o próximo passo da entrega: despache agora, se o seu papel permite. Se depender do usuário, faça uma pergunta só e não despache.`,
+  ].join("\n");
+}
+
+/** O despacho no lugar certo: chave de filha no campo do épico vira card do épico dela. */
+export function resolveTarget(action: MaestroAction, epics: EpicProgress[] = []): MaestroAction {
+  const parent = (key?: string) => epics.find((e) => e.open?.some((c) => c.key === key))?.epic.key;
+  if (!action.card && parent(action.epic)) return { ...action, epic: parent(action.epic), card: action.epic };
+  return { ...action, epic: action.epic ?? parent(action.card) };
+}
+
+/** Onde cada épico ou card é trabalhado (`workdirs.json` no diretório do harness). */
+export function workdirFor(action: MaestroAction, dirs: Record<string, string>): string | undefined {
+  return dirs[action.card ?? ""] ?? dirs[action.epic ?? ""];
 }
 
 export function buildMaestroContext(data: {
@@ -27,23 +62,27 @@ export function buildMaestroContext(data: {
   now?: number;
 }): string {
   const now = data.now ?? Date.now();
-  const lines: string[] = [`AGORA: ${new Date(now).toLocaleString("pt-BR")}`, ``, `ÉPICOS EM ANDAMENTO:`];
+  const lines: string[] = [`AGORA: ${new Date(now).toLocaleString("pt-BR")}`, ``, `ÉPICOS EM ANDAMENTO (embaixo de cada um, os cards ainda abertos):`];
   if (data.epics?.length) {
-    for (const { epic, childrenTotal, childrenDone, eta } of data.epics) {
+    for (const { epic, childrenTotal, childrenDone, open, eta } of data.epics) {
       lines.push(
         `- ${epic.key} · ${epic.status} · ${childrenDone}/${childrenTotal} filhas · início ${fmtDay(epic.created)} · ETA ${fmtDay(eta)}${epic.duedate ? ` · prazo ${fmtDay(epic.duedate)}` : ""} · ${epic.summary}`,
       );
+      for (const child of open ?? []) lines.push(`    - ${child.key} · ${child.status} · ${child.summary.slice(0, 110)}`);
     }
   } else {
     lines.push("- (tracker não conectado ou sem épicos)");
   }
   const running = data.records.filter((r) => r.status === "running");
   lines.push(``, `AGENTES TRABALHANDO AGORA: ${running.length}`);
-  for (const r of running) lines.push(`- ${r.agent} via ${r.provider} · épico ${r.epic ?? "—"} · há ${Math.round((now - Date.parse(r.startedAt)) / 1000)}s · ${r.task}`);
+  for (const r of running) lines.push(`- ${r.agent} via ${r.provider} · épico ${r.epic ?? "—"}${r.card ? ` · card ${r.card}` : ""} · há ${Math.round((now - Date.parse(r.startedAt)) / 1000)}s · ${r.task}`);
   const recent = [...data.records].filter((r) => r.status !== "running").slice(-5).reverse();
   if (recent.length) {
     lines.push(``, `RUNS RECENTES:`);
-    for (const r of recent) lines.push(`- ${r.agent} via ${r.provider} · ${{ ok: "ok", cancelled: "cancelado pelo usuário", failed: `exit ${r.exitCode}`, running: "rodando" }[runOutcome(r)]} · épico ${r.epic ?? "—"} · ${r.task.slice(0, 80)}`);
+    for (const r of recent) lines.push(`- ${r.agent} via ${r.provider} · ${{ ok: "ok", cancelled: "cancelado pelo usuário", failed: `exit ${r.exitCode}`, running: "rodando" }[runOutcome(r)]} · épico ${r.epic ?? "—"}${r.card ? ` · card ${r.card}` : ""} · ${r.task.slice(0, 80)}`);
+    // Sem o que o agente respondeu, o Maestro pede de novo um trabalho já feito.
+    lines.push(``, `O QUE OS ÚLTIMOS AGENTES RESPONDERAM:`);
+    for (const r of recent.slice(0, 3)) lines.push(`--- ${r.agent} · ${r.card ?? r.epic ?? "—"} · ${r.startedAt}`, excerpt(r.output, 1_500));
   }
   const v2active = (data.v2runs ?? []).filter((r) => !["done", "failed"].includes(r.state)).slice(0, 5);
   if (v2active.length) {
@@ -71,12 +110,13 @@ export async function runDispatches(actions: MaestroAction[], names: string[], s
   const allowed = new Set(known.slice(0, MAX_DISPATCHES));
   return Promise.all(
     actions.map(async (action) => {
-      const who = `**${action.agent}**${action.epic ? ` no ${action.epic}` : ""}`;
+      const target = action.card ?? action.epic;
+      const who = `**${action.agent}**${target ? ` no ${target}` : ""}`;
       if (!names.includes(action.agent)) return `- ⚠ não despachei ${who}: esse agente não existe neste harness. Disponíveis: ${names.join(", ") || "nenhum"}.`;
       if (!allowed.has(action)) return `- ⚠ não despachei ${who}: o limite é de ${MAX_DISPATCHES} por resposta. Peça de novo quando um terminar.`;
       try {
         await start(action);
-        return `- ▶ despachei ${who}: ${action.task}`;
+        return `- ▶ despachei ${who}: ${action.task.replace(/\s+/g, " ").slice(0, 160)}${action.task.length > 160 ? "…" : ""}`;
       } catch (err) {
         return `- ⚠ ${who} não começou: ${(err as Error).message}`;
       }
@@ -108,7 +148,7 @@ function findDispatches(reply: string): { start: number; end: number; body: stri
 /** Separa os campos pelo nome, não pela vírgula: só um campo que ainda não apareceu encerra a tarefa. */
 function parseFields(body: string): Record<string, string> {
   const marks: { name: string; at: number; from: number }[] = [];
-  for (const m of body.matchAll(/(?:^|,)\s*(agente|epico|tarefa)\s*=/g)) {
+  for (const m of body.matchAll(/(?:^|,)\s*(agente|epico|card|tarefa)\s*=/g)) {
     if (!marks.some((mark) => mark.name === m[1])) marks.push({ name: m[1], at: m.index, from: m.index + m[0].length });
   }
   return Object.fromEntries(
@@ -121,8 +161,8 @@ function parseFields(body: string): Record<string, string> {
 
 export function parseMaestroActions(reply: string): MaestroAction[] {
   return findDispatches(reply).flatMap(({ body }) => {
-    const { agente, epico, tarefa } = parseFields(body);
-    return agente && tarefa ? [{ agent: agente, epic: epico || undefined, task: tarefa }] : [];
+    const { agente, epico, card, tarefa } = parseFields(body);
+    return agente && tarefa ? [{ agent: agente, epic: epico || undefined, ...(card ? { card } : {}), task: tarefa }] : [];
   });
 }
 
@@ -166,7 +206,7 @@ export async function askMaestro(
     ``,
     `USUÁRIO: ${message}`,
     ``,
-    `Responda como o Maestro: curto, direto, com os dados do retrato (nunca invente número que não está nele). Se a ação certa for despachar trabalho, emita ao final uma linha por despacho no formato EXATO: [[dispatch: agente=<nome>, epico=<KEY>, tarefa=<o que fazer>]] — o harness executa e registra. Sem despacho necessário, não emita a linha. Se surgir uma ideia que vale guardar (melhoria observada, não tarefa imediata), emita [[ideia: <título> | <observação com a evidência>]] — o harness registra no IDEIAS.md.`,
+    `Responda como o Maestro: curto, direto, com os dados do retrato (nunca invente número que não está nele). Se a ação certa for despachar trabalho, emita ao final uma linha por despacho no formato EXATO: [[dispatch: agente=<nome>, epico=<KEY do épico>, card=<KEY da filha aberta>, tarefa=<o que fazer>]] — o harness executa e registra. Todo trabalho de uma filha leva o card dela. Quando o agente terminar, o resultado volta para você sozinho: não peça para o usuário colar parecer nem avisar. Sem despacho necessário, não emita a linha. Se surgir uma ideia que vale guardar (melhoria observada, não tarefa imediata), emita [[ideia: <título> | <observação com a evidência>]] — o harness registra no IDEIAS.md.`,
   ].join("\n");
   const result = await deps.provider.run({ prompt, cwd: process.cwd(), onEvents: deps.onEvents });
   if (result.exitCode !== 0) throw new Error(`o provedor do Maestro respondeu exit ${result.exitCode}: ${result.text.slice(0, 200)}`);

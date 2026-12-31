@@ -94,6 +94,7 @@ export async function continueRun(
       model: last.model,
       mode: last.mode,
       epic: last.epic,
+      card: last.card,
       task: message,
       prompt: message,
       cwd: last.cwd ?? process.cwd(),
@@ -111,8 +112,8 @@ export async function continueRun(
  * fica de fora: ele traz a linha de despacho crua, e a resposta final
  * (com o que foi despachado) entra quando chega.
  */
-export async function withMaestroTranscript(log: TranscriptLog, message: string, answer: (onEvents: (events: TranscriptEvent[]) => void) => Promise<string>): Promise<string> {
-  log.write([{ t: "user", text: message }]);
+export async function withMaestroTranscript(log: TranscriptLog, message: string, answer: (onEvents: (events: TranscriptEvent[]) => void) => Promise<string>, automatic = false): Promise<string> {
+  log.write([automatic ? { t: "note", text: message } : { t: "user", text: message }]);
   try {
     const reply = await answer((events) => log.write(events.filter((e) => e.t !== "text" || e.scope)));
     log.write([{ t: "text", text: reply }]);
