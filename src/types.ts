@@ -4,6 +4,8 @@ import type { TranscriptEvent } from "./transcript.js";
 
 /** Quanto uma etapa pode durar antes de o harness encerrar o agente. */
 export const STEP_TIMEOUT_MS = 30 * 60_000;
+/** O código de saída de quem foi cortado pelo prazo: o agente interrompido pode sair com 0 sem ter concluído. */
+export const TIMED_OUT_EXIT = 124;
 
 /** Um processo identificado de verdade: o PID e o instante em que nasceu (o número sozinho é reaproveitado). */
 export interface ProcessRef {
@@ -109,6 +111,8 @@ export interface RunRecord {
   task: string;
   /** Sessão do provider; com ela a conversa deste run pode continuar. */
   sessionId?: string;
+  /** Não concluiu e vai ser retomado sozinho em `at` (ms). */
+  retry?: { at: number; n: number; max: number };
   /** Id do run que este continua (a mesma conversa, uma mensagem depois). */
   continues?: string;
   /** Onde o run executou: a retomada precisa ser no mesmo diretório. */

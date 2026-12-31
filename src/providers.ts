@@ -6,7 +6,7 @@ import { parseCpuTicks, parseVmHwmKb } from "./sysinfo.js";
 import { claudeParser, codexParser, parseAll, streamFeed, TASK_TOOLS, type StreamSnapshot } from "./transcript.js";
 import { claudeGatewayConfig, codexGatewayArgs } from "./mcp.js";
 import { chatWithTools, type ChatMessage } from "./toolloop.js";
-import { STEP_TIMEOUT_MS, type Provider, type ProviderRunInput, type ProviderRunResult } from "./types.js";
+import { STEP_TIMEOUT_MS, TIMED_OUT_EXIT, type Provider, type ProviderRunInput, type ProviderRunResult } from "./types.js";
 
 interface CaptureResult {
   stdout: string;
@@ -21,7 +21,7 @@ interface CaptureResult {
  * VmHWM (pico de RAM) a cada 200ms e lê utime+stime no fim. Fora do
  * Linux, os campos voltam ausentes — nunca estimados.
  */
-function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = STEP_TIMEOUT_MS, onStdoutChunk?: (chunk: string) => void, env?: NodeJS.ProcessEnv, onChild?: ProviderRunInput["onChild"], onStdin?: (child: ChildProcess) => void): Promise<CaptureResult> {
+export function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = STEP_TIMEOUT_MS, onStdoutChunk?: (chunk: string) => void, env?: NodeJS.ProcessEnv, onChild?: ProviderRunInput["onChild"], onStdin?: (child: ChildProcess) => void): Promise<CaptureResult> {
   return new Promise((resolve, reject) => {
     if (isStopping()) return reject(new Error("o harness está encerrando: nenhum agente novo começa."));
     // Grupo próprio: o Ctrl+C do terminal chega só ao harness, que encerra
@@ -32,7 +32,8 @@ function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = STEP
     const start = child.pid ? processStart(child.pid) : undefined;
     onStdin?.(child);
     onChild?.(() => terminate("SIGINT"), child.pid && start ? { pid: child.pid, start } : undefined);
-    const timer = setTimeout(() => terminate("SIGTERM"), timeoutMs);
+    let expired = false;
+    const timer = setTimeout(() => ((expired = true), terminate("SIGTERM")), timeoutMs);
     let stdout = "";
     let stderr = "";
     let peakKb = 0;
@@ -66,7 +67,7 @@ function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = STEP
       clearTimeout(timer);
       if (sampler) clearInterval(sampler);
       const cpuMs = lastTicks !== undefined ? (lastTicks / 100) * 1000 : undefined;
-      resolve({ stdout, stderr, code: code ?? 1, cpuMs, peakMemMb: peakKb ? peakKb / 1024 : undefined });
+      resolve({ stdout, stderr, code: expired ? TIMED_OUT_EXIT : (code ?? 1), cpuMs, peakMemMb: peakKb ? peakKb / 1024 : undefined });
     });
   });
 }
@@ -83,17 +84,19 @@ async function which(cmd: string): Promise<boolean> {
 /** O mesmo processo com o stdin aberto e ligado à sessão viva; o tempo esperando a pessoa não conta no limite. */
 async function runLive(live: LiveSession, args: string[], input: ProviderRunInput, env: NodeJS.ProcessEnv, progress?: (chunk: string) => void): Promise<CaptureResult> {
   let stopLimit = () => {};
+  let expired = false;
   const onChunk = (chunk: string) => {
     live.feed(chunk);
     progress?.(chunk);
   };
   const onChild: ProviderRunInput["onChild"] = (kill, child) => {
     const stop = live.wrapKill(kill);
-    stopLimit = live.limit(input.timeoutMs ?? STEP_TIMEOUT_MS, stop);
+    stopLimit = live.limit(input.timeoutMs ?? STEP_TIMEOUT_MS, () => ((expired = true), stop()));
     input.onChild?.(stop, child);
   };
   try {
-    return await spawnCapture("claude", args, input.cwd, 2 ** 31 - 1, onChunk, env, onChild, (child) => live.attach(child, input.prompt));
+    const result = await spawnCapture("claude", args, input.cwd, 2 ** 31 - 1, onChunk, env, onChild, (child) => live.attach(child, input.prompt));
+    return expired ? { ...result, code: TIMED_OUT_EXIT } : result;
   } finally {
     stopLimit();
     live.dispose();

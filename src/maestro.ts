@@ -7,7 +7,7 @@ import { fmtDay } from "./epics.js";
 import type { EpicProgress } from "./epics.js";
 import type { HarnessRun } from "./contract.js";
 import type { TranscriptEvent } from "./transcript.js";
-import { runOutcome, type Provider, type RunRecord } from "./types.js";
+import { runOutcome, type Provider, type RunRecord, TIMED_OUT_EXIT } from "./types.js";
 
 /**
  * O Maestro: a camada de conversa ACIMA do board. Gere e acompanha
@@ -43,7 +43,7 @@ export const DEFAULT_AUTO_STEPS = 5;
 
 /** O aviso que devolve a palavra a quem despachou quando o agente termina. */
 export function agentDoneMessage(r: RunRecord, extra?: string): string {
-  const how = runOutcome(r) === "ok" ? "terminou" : `falhou (exit ${r.exitCode})`;
+  const how = runOutcome(r) === "ok" ? "terminou" : r.exitCode === TIMED_OUT_EXIT ? "foi cortado pelo prazo, sem concluir," : `falhou (exit ${r.exitCode})`;
   return [
     `[aviso automático do harness, não é o usuário] O agente ${r.agent} ${how} no ${r.card ?? r.epic ?? "trabalho sem épico"}, em ${Math.round(r.durationMs / 1000)}s. O que ele respondeu:`,
     excerpt(r.output, 4_000),
