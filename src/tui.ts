@@ -142,7 +142,13 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
     }
     return { state: next, refresh, submit, command };
   }
-  if (next.mode === "thinking" || next.mode === "executing") return { state: next, refresh, submit, command };
+  if (next.mode === "thinking" || next.mode === "executing") {
+    // Esc devolve a navegação: o trabalho continua em segundo plano e o
+    // resultado cai no chat/board quando termina — a TUI nunca é refém
+    // de um agente trabalhando.
+    if (key === "\u001b") next.mode = "nav";
+    return { state: next, refresh, submit, command };
+  }
 
   if (next.view === "console") {
     if (key === "\u001b" || key === "\u001b[D" || key === "\r" || key === "q") {
@@ -600,7 +606,13 @@ export async function runTui(
             output = res.output;
           }
         }
-        state = { ...state, mode: "nav", view: "console", output: { title: `> ${line}`, lines: output.split("\n") } };
+        if (state.mode === "executing") {
+          state = { ...state, mode: "nav", view: "console", output: { title: `> ${line}`, lines: output.split("\n") } };
+        } else {
+          // O usuário escapou durante a execução: nada de arrancar ele
+          // pra cá — o resultado vive no board/runs; só um aviso no chat.
+          state = { ...state, chat: [...state.chat, { role: "maestro", text: `⌘ ${line} concluiu em segundo plano — o resultado está no board.` }] };
+        }
         await reload();
       } else if (result.cancel) {
         const message = opts?.onCancel

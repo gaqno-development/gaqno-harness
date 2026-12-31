@@ -307,6 +307,13 @@ describe("renderEpicDetail", () => {
     expect(applyKey(thinkingState, "\u001b", ["MTPLK-1"]).state.view).toBe("detail");
   });
 
+  it("Esc durante a espera (Maestro pensando ou comando rodando) devolve a navegação — nunca refém do agente", () => {
+    const thinking = { ...initialTuiState(), mode: "thinking" as const };
+    expect(applyKey(thinking, "\u001b", []).state.mode).toBe("nav");
+    const executing = { ...initialTuiState(), mode: "executing" as const };
+    expect(applyKey(executing, "\u001b", []).state.mode).toBe("nav");
+  });
+
   it("a tecla x no detalhe pede o cancelamento do run do épico", () => {
     const detail = { ...initialTuiState(), view: "detail" as const, detailKey: "MTPLK-1" };
     expect(applyKey(detail, "x", ["MTPLK-1"]).cancel).toBe(true);

@@ -151,6 +151,7 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
 async function maestroAnswer(
   message: string,
   history: import("./tui.js").ChatEntry[],
+  opts?: { background?: boolean },
 ): Promise<string> {
   const { askMaestro, buildMaestroContext, logMaestro } = await import("./maestro.js");
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), "maestro");
@@ -175,6 +176,13 @@ async function maestroAnswer(
   const { reply, actions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts });
   const notes: string[] = [];
   for (const action of actions.slice(0, 2)) {
+    if (opts?.background) {
+      // Na TUI o despacho NÃO segura a conversa: o run nasce em segundo
+      // plano, o record streama pro board e o usuário segue navegando.
+      void execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, quiet: true }).catch(() => {});
+      notes.push(`▶ despachei ${action.agent}${action.epic ? ` no ${action.epic}` : ""} em segundo plano — acompanhe no épico: ${action.task}`);
+      continue;
+    }
     try {
       await execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, quiet: true });
       notes.push(`▶ despachei ${action.agent}${action.epic ? ` no ${action.epic}` : ""}: ${action.task}`);
@@ -229,7 +237,7 @@ async function cancelEpicRun(epicKey: string): Promise<string> {
 async function openDashboard(): Promise<void> {
   if (process.stdout.isTTY) {
     const { runTui } = await import("./tui.js");
-    await runTui(loadBoardData, { onMaestro: maestroAnswer, onCommand: tuiCommand, onCancel: cancelEpicRun });
+    await runTui(loadBoardData, { onMaestro: (message, history) => maestroAnswer(message, history, { background: true }), onCommand: tuiCommand, onCancel: cancelEpicRun });
   } else {
     const data = await loadBoardData();
     console.log(renderBoard(data.records, data.commits, data.epics));
