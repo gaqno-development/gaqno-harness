@@ -95,9 +95,24 @@ export function parseMaestroActions(reply: string): MaestroAction[] {
   });
 }
 
+const IDEIA_RE = /\[\[ideia:\s*([^\]|]+)(?:\|\s*([^\]]+))?\]\]/g;
+
+export interface IdeiaAction {
+  titulo: string;
+  observacao: string;
+}
+
+/** Ideias que o Maestro decidiu registrar na conversa: [[ideia: <título> | <observação>]]. */
+export function parseIdeiaActions(reply: string): IdeiaAction[] {
+  const out: IdeiaAction[] = [];
+  for (const match of reply.matchAll(IDEIA_RE)) out.push({ titulo: match[1].trim(), observacao: (match[2] ?? "").trim() });
+  return out;
+}
+
 export const stripActions = (reply: string): string =>
   findDispatches(reply)
     .reduceRight((text, { start, end }) => text.slice(0, start) + text.slice(end), reply)
+    .replace(IDEIA_RE, "")
     .trim();
 
 export async function askMaestro(
@@ -105,7 +120,7 @@ export async function askMaestro(
   history: { role: "user" | "maestro"; text: string }[],
   context: string,
   deps: { provider: Provider; agentPrompt: string; skills: string[]; onEvents?: (events: TranscriptEvent[]) => void },
-): Promise<{ reply: string; actions: MaestroAction[] }> {
+): Promise<{ reply: string; actions: MaestroAction[]; ideias: IdeiaAction[] }> {
   const historyText = history
     .slice(-6)
     .map((h) => `${h.role === "user" ? "USUÁRIO" : "MAESTRO"}: ${h.text}`)
@@ -120,11 +135,11 @@ export async function askMaestro(
     ``,
     `USUÁRIO: ${message}`,
     ``,
-    `Responda como o Maestro: curto, direto, com os dados do retrato (nunca invente número que não está nele). Se a ação certa for despachar trabalho, emita ao final uma linha por despacho no formato EXATO: [[dispatch: agente=<nome>, epico=<KEY>, tarefa=<o que fazer>]] — o harness executa e registra. Sem despacho necessário, não emita a linha.`,
+    `Responda como o Maestro: curto, direto, com os dados do retrato (nunca invente número que não está nele). Se a ação certa for despachar trabalho, emita ao final uma linha por despacho no formato EXATO: [[dispatch: agente=<nome>, epico=<KEY>, tarefa=<o que fazer>]] — o harness executa e registra. Sem despacho necessário, não emita a linha. Se surgir uma ideia que vale guardar (melhoria observada, não tarefa imediata), emita [[ideia: <título> | <observação com a evidência>]] — o harness registra no IDEIAS.md.`,
   ].join("\n");
   const result = await deps.provider.run({ prompt, cwd: process.cwd(), onEvents: deps.onEvents });
   if (result.exitCode !== 0) throw new Error(`o provedor do Maestro respondeu exit ${result.exitCode}: ${result.text.slice(0, 200)}`);
-  return { reply: stripActions(result.text), actions: parseMaestroActions(result.text) };
+  return { reply: stripActions(result.text), actions: parseMaestroActions(result.text), ideias: parseIdeiaActions(result.text) };
 }
 
 /** Log append-only da conversa com o Maestro (.harness/maestro.jsonl). */

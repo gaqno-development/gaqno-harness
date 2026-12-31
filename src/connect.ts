@@ -140,6 +140,15 @@ export async function connectionStatus(existing?: HarnessConfig): Promise<Connec
     detail: ollama.ok ? `${ollama.detail}${cfg.ollama?.model ? ` · padrão: ${cfg.ollama.model}` : ""}` : ollama.detail,
     missing: !ollama.ok ? "server" : ollama.models.length === 0 ? "model" : undefined,
   });
+  // O BRAIN (ai-memory) é opcional por desenho: aparece no status, mas
+  // nunca vira pendência — sem ele o harness usa a memória local.
+  try {
+    const { AiMemoryClient } = await import("./aimemory.js");
+    const brainUp = await new AiMemoryClient().available();
+    items.push({ id: "ai-memory", label: "BRAIN", ok: brainUp, detail: brainUp ? "ai-memory acessível" : "ai-memory não detectado (opcional)" });
+  } catch {
+    items.push({ id: "ai-memory", label: "BRAIN", ok: false, detail: "ai-memory não detectado (opcional)" });
+  }
   // O board é uma escolha: Jira, GitHub Projects, etc. O item mostra o
   // provedor ATIVO e o estado real da autenticação dele.
   const board = createBoardProvider(cfg);
