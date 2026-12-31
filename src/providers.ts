@@ -79,6 +79,7 @@ export const claudeCodeProvider: Provider = {
     const started = Date.now();
     const args = ["-p", input.prompt, "--output-format", "stream-json", "--verbose"];
     if (input.model) args.push("--model", input.model);
+    for (const dir of input.pluginDirs ?? []) args.push("--plugin-dir", dir);
     // Sem pedir, o Claude em modo -p não emite blocos de thinking: o
     // MAX_THINKING_TOKENS liga o raciocínio estendido (HARNESS_THINKING_TOKENS ajusta; 0 desliga).
     const env = { ...process.env, MAX_THINKING_TOKENS: process.env.HARNESS_THINKING_TOKENS ?? "10000" };

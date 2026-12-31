@@ -47,6 +47,7 @@ function usage(): string {
     `  stop <runId>                 cancela um run (mata o processo ou limpa o órfão)`,
     `  reject <runId>               rejeita um run parado no Approval Gate`,
     `  maestro "<mensagem>"         conversa com o Maestro (gere e acompanha todos os épicos; pode despachar)`,
+    `  plugins                      os plugins (e mods) do Claude Code instalados nesta máquina`,
     `  preset list                  os presets disponíveis (pacotes de times/agentes/skills)`,
     `  preset install <nome>        instala um preset no diretório do harness (nunca sobrescreve suas edições)`,
     `  roster                       o prestígio dos agentes, derivado dos runs (10 pts por entrega verificada)`,
@@ -66,6 +67,15 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
   const prompt = assemblePrompt(agent.prompt, skillTexts, body);
   const provider = getProvider(opts.provider ?? agent.provider);
   const model = opts.model ?? agent.model;
+  // Plugins do Claude Code que o agente declarou no frontmatter: resolve
+  // pros diretórios instalados e carrega na sessão via --plugin-dir.
+  let pluginDirs: string[] | undefined;
+  if (agent.plugins?.length && provider.id === "claude-code") {
+    const { discoverPlugins, resolvePluginDirs } = await import("./plugins.js");
+    const resolved = resolvePluginDirs(await discoverPlugins(), agent.plugins);
+    pluginDirs = resolved.dirs;
+    if (resolved.missing.length && !opts.quiet) console.error(`[harness] plugin(s) não instalado(s), seguindo sem: ${resolved.missing.join(", ")}`);
+  }
 
   if (opts.dryRun) {
     console.log(`[dry-run] agente=${agent.name} provider=${provider.id} modelo=${model ?? "(default do provedor)"}\n`);
@@ -89,6 +99,7 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     task,
     prompt,
     cwd: process.cwd(),
+    pluginDirs,
   });
   stopSpinner();
   if (!opts.quiet) {
@@ -128,7 +139,7 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
   const v2store = new TraceStore(join(RUNS_DIR, "..", "v2-runs"), join(RUNS_DIR, "..", "traces"));
   const v2runs = (await v2store.list()).slice(0, 10);
   const { loadConfig } = await import("./config.js");
-  const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()), epics, v2runs, budgets: (await loadConfig()).budgets };
+  const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()).catch(() => [] as string[]), epics, v2runs, budgets: (await loadConfig()).budgets };
   if (view?.detailKey) {
     let children: import("./tracker.js").TrackerIssue[] = [];
     const cached = childrenCache.get(view.detailKey);
@@ -170,6 +181,12 @@ async function maestroAnswer(
     context += teamsContext(teams, preset.epicTeamRules, (data.epics ?? []).map((e) => ({ key: e.epic.key, summary: e.epic.summary })));
   } catch {
     // sem preset instalado, o Maestro trabalha só com o board
+  }
+  try {
+    const { discoverPlugins, pluginsContext } = await import("./plugins.js");
+    context += pluginsContext(await discoverPlugins());
+  } catch {
+    // sem plugins do Claude Code, o retrato segue sem o bloco
   }
   const logPath = join(RUNS_DIR, "..", "maestro.jsonl");
   await logMaestro(logPath, { role: "user", text: message });
@@ -511,6 +528,11 @@ async function main() {
       );
       if (!run) throw new Error(`Run ${runId} não está em waiting_approval (ou não existe).`);
       console.log(`[harness] run ${run.runId} → ${run.state}${run.diff ? ` · ${run.diff}` : ""}`);
+      break;
+    }
+    case "plugins": {
+      const { discoverPlugins, renderPlugins } = await import("./plugins.js");
+      console.log(renderPlugins(await discoverPlugins()));
       break;
     }
     case "preset": {

@@ -4,6 +4,8 @@ export interface ProviderRunInput {
   prompt: string;
   model?: string;
   cwd: string;
+  /** Diretórios de plugins do Claude Code a carregar nesta sessão (--plugin-dir). */
+  pluginDirs?: string[];
   timeoutMs?: number;
   /** Progresso ao vivo: o provider chama com o texto/thinking/atividade parciais conforme o stream chega. */
   onProgress?: (partial: { text?: string; thinking?: string; activity?: string }) => void | Promise<void>;
@@ -40,6 +42,8 @@ export interface AgentDef {
   provider: string;
   model?: string;
   skills: string[];
+  /** Plugins do Claude Code que o agente pede (nomes ou nome@marketplace); valem pro provider claude-code. */
+  plugins?: string[];
   /** Corpo do arquivo do agente: o prompt do papel. */
   prompt: string;
   file: string;

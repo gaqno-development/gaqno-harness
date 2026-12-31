@@ -17,7 +17,7 @@ const liveRuns = new Map<string, { kill: () => void; cancelled: boolean }>();
 
 export async function runAndRecord(
   runsDir: string,
-  input: { agent: string; provider: Provider; model?: string; mode: RunRecord["mode"]; epic?: string; task: string; prompt: string; cwd: string },
+  input: { agent: string; provider: Provider; model?: string; mode: RunRecord["mode"]; epic?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[] },
 ): Promise<RunRecord> {
   const startedAt = new Date();
   const record: RunRecord = {
@@ -58,6 +58,7 @@ export async function runAndRecord(
       prompt: input.prompt,
       model: input.model,
       cwd: input.cwd,
+      pluginDirs: input.pluginDirs,
       onProgress,
       onChild: (kill) => {
         live.kill = kill;
