@@ -15,6 +15,8 @@ import type { AgentFiles } from "../filetree.js";
 import { selectedAgent } from "./detail-view.js";
 import { enqueueTurn } from "./state.js";
 import type { LogFilter, LogsConfig, LogsPage } from "../logs.js";
+import type { DepStatus } from "../deps.js";
+import type { Pull, RevisorPage } from "../revisor.js";
 import type { McpStatus } from "../mcp.js";
 import { initialLogsUi } from "./logs-view.js";
 import { isInfoView, type InfoView } from "./tabs.js";
@@ -83,6 +85,13 @@ export async function runTui(
     logsConfig?: LogsConfig;
     /** Mede os servidores MCP, avisando a cada resultado. */
     loadMcp?: (onUpdate: (all: McpStatus[]) => void) => Promise<unknown>;
+    /** PRs e reviews da aba Revisor. */
+    loadRevisor?: () => Promise<{ page: RevisorPage; reviewers: string[] }>;
+    /** Põe o agente para revisar a PR; devolve o que aconteceu com o despacho. */
+    onReview?: (pull: Pull) => Promise<string>;
+    onBrowse?: (url: string) => void;
+    /** Confere e instala as dependências, avisando a cada passo. */
+    loadDeps?: (onUpdate: (all: DepStatus[]) => void) => Promise<unknown>;
     loadInfo?: (view: InfoView) => Promise<string>;
     /** Passos que o Maestro dá sozinho por mensagem do usuário; 0 desliga. */
     autoSteps?: number;
@@ -150,7 +159,7 @@ export async function runTui(
     // TUI: mantém o último quadro bom e tenta de novo no próximo tick.
     try {
       const loaded = await load({ detailKey: state.view === "detail" || state.view === "thinking" ? state.detailKey : undefined });
-      data = { ...loaded, sessions: data.sessions, completion: data.completion, info: data.info, files: data.files, logs: data.logs, mcp: data.mcp, permissions: data.permissions };
+      data = { ...loaded, sessions: data.sessions, completion: data.completion, info: data.info, files: data.files, logs: data.logs, mcp: data.mcp, revisor: data.revisor, deps: data.deps, permissions: data.permissions };
     } catch {
       // quadro anterior preservado
     }
@@ -190,6 +199,26 @@ export async function runTui(
     // Linha aberta segura a lista: ela não pode andar enquanto é lida.
     if (state.view === "logs" && !state.paused && !state.logs.open && !data.logs?.loading && Date.now() - logsAt >= 15_000) void refreshLogs();
   }, 1_000);
+  let revisorAt = 0;
+  const refreshRevisor = async () => {
+    if (!opts?.loadRevisor || (data.revisor?.loading && Date.now() - revisorAt < 60_000)) return;
+    revisorAt = Date.now();
+    data = { ...data, revisor: { reviewers: data.revisor?.reviewers ?? [], page: data.revisor?.page, loading: true } };
+    const read = await opts.loadRevisor().catch((err) => ({ reviewers: [], page: { at: Date.now(), me: "", error: (err as Error).message, forMe: [], mine: [], forOthers: [], recent: [], alive: [] } }));
+    // Uma leitura que falhou não apaga a lista que estava na tela.
+    const keep = read.page.error && data.revisor?.page && !data.revisor.page.error;
+    if (keep) state = { ...state, notice: `não reli o GitHub: ${read.page.error}` };
+    data = { ...data, revisor: keep ? { ...data.revisor!, loading: false } : { ...read, loading: false } };
+    draw();
+  };
+  const revisorTimer = setInterval(() => {
+    if (state.view === "revisor" && !state.paused && Date.now() - revisorAt >= 120_000) void refreshRevisor();
+  }, 5_000);
+  void opts?.loadDeps?.((deps) => {
+    data = { ...data, deps };
+    const doing = deps.find((d) => d.state === "instalando");
+    if (doing) state = { ...state, notice: `instalando ${doing.name}…` };
+  }).catch(() => {});
   let measuring = false;
   const measureMcp = async () => {
     if (!opts?.loadMcp || measuring) return;
@@ -334,6 +363,7 @@ export async function runTui(
         ideias: data.ideias,
         logs: data.logs,
         mcpCount: data.mcp?.length,
+        revisor: data.revisor,
         boards: data.boards?.filter((b) => b.projeto).map((b) => b.projeto),
         cancelTargets: cancelTargets(data.records, state.detailKey, Date.now()),
         liveRuns: opts?.liveRuns?.(),
@@ -342,6 +372,13 @@ export async function runTui(
       const filterBefore = state.logs.filter;
       state = result.state;
       if (state.view === "logs" && (result.remeasure || state.logs.filter !== filterBefore || !data.logs)) void refreshLogs();
+      if (state.view === "revisor" && (result.remeasure || !data.revisor)) void refreshRevisor();
+      if (result.browse) opts?.onBrowse?.(result.browse);
+      if (result.review) {
+        const note = (await opts?.onReview?.(result.review).catch((err) => `⚠ ${(err as Error).message}`)) ?? "O revisor não está ligado neste contexto.";
+        state = { ...state, notice: note.replace(/\*\*/g, "").split("\n")[0] };
+        await reload();
+      }
       if (state.view === "mcp" && (result.remeasure || !data.mcp)) void measureMcp();
       if (state.view === "session" && (seq === "@" || seq === "/")) void refreshCompletion();
       if (isInfoView(state.view) && !data.info?.[state.view]) void refreshInfo().then(draw);
@@ -423,6 +460,7 @@ export async function runTui(
   clearInterval(sessionTimer);
   clearInterval(filesTimer);
   clearInterval(logsTimer);
+  clearInterval(revisorTimer);
   process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
   stdin.pause(); // solta o teclado: com o stdin aberto, o processo não encerra depois do q

@@ -13,6 +13,7 @@ export const TABS: { view: TuiState["view"]; label: string }[] = [
   { view: "ideias", label: "Ideias" },
   { view: "memoria", label: "Memória" },
   { view: "agentes", label: "Agentes" },
+  { view: "revisor", label: "Revisor" },
   { view: "logs", label: "Logs" },
   { view: "mcp", label: "MCP" },
 ];

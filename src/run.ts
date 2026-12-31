@@ -1,3 +1,4 @@
+import { parseLessons, saveLessons, stripLessons } from "./rolememory.js";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -36,7 +37,7 @@ export async function runAndRecord(
   // Dois agentes iguais podem nascer no mesmo milissegundo; o id é o nome do arquivo, então cada um pega o seu.
   lastStart = Math.max(Date.now(), lastStart + 1);
   const startedAt = new Date(lastStart);
-  const clean = input.clean ?? ((text: string) => text);
+  const clean = (text: string) => stripLessons(input.clean ? input.clean(text) : text);
   const record: RunRecord = {
     id: `${startedAt.toISOString().replace(/[:.]/g, "-")}-${input.agent}`,
     agent: input.agent,
@@ -108,7 +109,7 @@ export async function runAndRecord(
       onProgress,
       onEvents: (events) => {
         streamed = true;
-        transcript.write(input.clean ? events.map((e) => (e.t === "text" && !e.scope ? { ...e, text: clean(e.text) } : e)) : events);
+        transcript.write(events.map((e) => (e.t === "text" && !e.scope ? { ...e, text: clean(e.text) } : e)));
       },
       live: input.live && {
         hub: input.live,
@@ -127,6 +128,7 @@ export async function runAndRecord(
       },
     });
     input.onRaw?.(result.text);
+    if (result.exitCode === 0) await saveLessons(runsDir, input.agent, input.card ?? input.epic ?? "", parseLessons(result.text)).catch(() => {});
     result.text = clean(result.text);
     Object.assign(record, {
       durationMs: result.durationMs,

@@ -116,6 +116,14 @@ describe("agente escolhido no épico", () => {
     expect(selectedAgent(data, press(down, "\u001b[B"))?.id).toBe("qa");
     expect(press(down, "\r")).toMatchObject({ view: "session", session: { open: "dev" } });
   });
+  it("rodada encerrada não parece card concluído: sem ✓, e o card aberto sem agente avisa", () => {
+    const screen = (d: TuiData) => renderEpicDetail({ ...d, flow: undefined }, detail, NOW, 200, 40);
+    const ended = screen({ ...data, records: [run({ agent: "dev", status: "done", thinking: "pensando" })] });
+    expect(ended).toMatch(/E-2.*Em desenvolvimento[\s\S]*⏸ não concluído e sem agente há [\s\S]*• dev.*rodada encerrada/);
+    expect(ended).not.toMatch(/✓ dev via|pensando/);
+    expect(screen({ ...data, records: [run({ agent: "dev", status: "done" }), run({ id: "r9", agent: "qa", status: "running" })] })).not.toContain("⏸");
+    expect(screen({ ...data, records: [run({ agent: "dev", status: "done" })], detail: { children: [{ ...child("E-2"), category: "done" }], v2runs: [] } })).not.toContain("⏸");
+  });
   it("o escolhido fica visível, a tela não estoura, e a árvore aparece ao lado ou embaixo", () => {
     for (const [w, h] of [[200, 40], [130, 24], [100, 30], [80, 24]] as const) {
       let s = detail;

@@ -334,7 +334,7 @@ describe("renderEpicDetail", () => {
   it("o thinking aparece como ✻ na árvore, e a tecla t abre a tela do thinking", () => {
     const data: TuiData = {
       records: [
-        record({ epic: "MTPLK-1", agent: "clara", thinking: "vou mapear a grade antes de codar", output: "grade pronta" }),
+        record({ epic: "MTPLK-1", agent: "clara", thinking: "vou mapear a grade antes de codar", output: "grade pronta", status: "running" }),
       ],
       commits: [],
       epics: [epicProgress({})],

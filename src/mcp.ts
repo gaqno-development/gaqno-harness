@@ -97,21 +97,32 @@ export async function discoverMcp(opts: { harnessDir: string; env?: NodeJS.Proce
   const add = (servers: Record<string, RawServer> | undefined, source: string, root?: string) => {
     for (const [name, raw] of Object.entries(servers ?? {})) if (!found.has(name) && (raw?.command || raw?.url)) found.set(name, resolveServer(name, raw, source, env, root));
   };
-  const own = await readJson<HarnessMcpFile>(join(opts.harnessDir, "mcp.json"));
-  add(own?.mcpServers, "harness");
-  if (own?.usarClaudeCode) add((await readJson<{ mcpServers?: Record<string, RawServer> }>(join(home, ".claude.json")))?.mcpServers, "Claude Code");
+  const plugins: { source: string; root: string; servers: Record<string, RawServer> }[] = [];
   for (const plugin of await discoverPlugins(join(home, ".claude"))) {
     if (!plugin.enabled || !plugin.components.mcp) continue;
     const file = await readJson<{ mcpServers?: Record<string, RawServer> } & Record<string, RawServer>>(join(plugin.dir, ".mcp.json"));
-    add(file?.mcpServers ?? file, `${plugin.name}${plugin.marketplace ? `@${plugin.marketplace}` : ""}`, plugin.dir);
+    if (file) plugins.push({ source: `${plugin.name}${plugin.marketplace ? `@${plugin.marketplace}` : ""}`, root: plugin.dir, servers: file.mcpServers ?? file });
   }
+  const own = await readJson<HarnessMcpFile>(join(opts.harnessDir, "mcp.json"));
+  add(own?.mcpServers, "harness");
+  if (own?.usarClaudeCode) {
+    const mine = (await readJson<{ mcpServers?: Record<string, RawServer> }>(join(home, ".claude.json")))?.mcpServers ?? {};
+    for (const [name, raw] of Object.entries(mine)) {
+      // O plugin define COMO o servidor sobe (só leitura, por exemplo); do Claude Code vem só a credencial.
+      const base = plugins.find((p) => p.servers[name]?.command && Object.keys(p.servers[name].env ?? {}).every((k) => raw.env?.[k]));
+      if (base && raw.command) add({ [name]: { ...base.servers[name], env: raw.env } }, `${base.source}, com a credencial do Claude Code`, base.root);
+      else add({ [name]: raw }, "Claude Code");
+    }
+  }
+  for (const p of plugins) add(p.servers, p.source, p.root);
   return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export class McpAuthError extends Error {}
 
 const PROTOCOL = "2025-06-18";
-const START_TIMEOUT_MS = 45_000;
+/** Servidor em contêiner demora a subir numa máquina ocupada. */
+const START_TIMEOUT_MS = 90_000;
 const CALL_TIMEOUT_MS = 60_000;
 
 /** Servidor morre com o harness, inclusive numa saída sem encerramento. */
@@ -132,6 +143,7 @@ export class McpClient {
   private session?: string;
   private stderr = "";
   private toolList?: McpTool[];
+  private ready = false;
   closed = false;
 
   private constructor(readonly def: McpServerDef) {}
@@ -142,6 +154,7 @@ export class McpClient {
     try {
       if (def.command) client.start();
       await client.request("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "gaqno-harness", version: "1" } }, timeoutMs);
+      client.ready = true;
       await client.send({ jsonrpc: "2.0", method: "notifications/initialized" }, timeoutMs);
       return client;
     } catch (err) {
@@ -172,7 +185,8 @@ export class McpClient {
     const { child } = this;
     if (!child) return;
     child.stdin.end();
-    setTimeout(() => child.kill("SIGTERM"), 1_500).unref();
+    // Matar o cliente de um contêiner que ainda está subindo deixa o contêiner vivo: a entrada fechada já o encerra.
+    setTimeout(() => child.kill("SIGTERM"), this.ready ? 1_500 : 20_000).unref();
   }
 
   private start(): void {
@@ -371,7 +385,7 @@ export interface McpAccess {
 
 export function codexGatewayArgs(gw: GatewayCommand): string[] {
   const set = (key: string, value: unknown) => ["-c", `mcp_servers.harness.${key}=${JSON.stringify(value)}`];
-  return [...set("command", gw.command), ...set("args", gw.args), ...set("env_vars", gw.vars), ...set("startup_timeout_sec", 60), ...set("tool_timeout_sec", 90), ...set("default_tools_approval_mode", "approve")];
+  return [...set("command", gw.command), ...set("args", gw.args), ...set("env_vars", gw.vars), ...set("startup_timeout_sec", 120), ...set("tool_timeout_sec", 90), ...set("default_tools_approval_mode", "approve")];
 }
 
 export const claudeGatewayConfig = (gw: GatewayCommand): string => JSON.stringify({ mcpServers: { harness: { command: gw.command, args: gw.args } } });

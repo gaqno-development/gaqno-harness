@@ -1,3 +1,4 @@
+import { loadLessons, memoryNews } from "../rolememory.js";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { LiveHub } from "../live.js";
@@ -88,6 +89,7 @@ export async function continueRun(
   if (!availability.ok) throw new Error(`provider ${provider.id} indisponível: ${availability.detail}`);
   const pluginDirs = await deps.pluginDirs?.(last);
   const mcp = await deps.mcp?.(last);
+  const news = memoryNews(await loadLessons(runsDir, last.agent), Date.parse(last.startedAt), [last.card ?? last.epic ?? ""]);
   await new Promise<void>((resolve, reject) => {
     runAndRecord(runsDir, {
       agent: last.agent,
@@ -97,7 +99,7 @@ export async function continueRun(
       epic: last.epic,
       card: last.card,
       task: message,
-      prompt: message,
+      prompt: message + news,
       cwd: last.cwd ?? process.cwd(),
       pluginDirs,
       mcp,

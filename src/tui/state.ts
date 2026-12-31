@@ -2,6 +2,8 @@ import { slashCommand } from "./complete.js";
 import type { Ideia } from "../ideias.js";
 import type { Question } from "../questions.js";
 import { applyLogsKey, initialLogsUi, type LogsData, type LogsUi } from "./logs-view.js";
+import { revisorPulls, type RevisorData } from "./revisor-view.js";
+import { followUpMessage, type Pull } from "../revisor.js";
 import { orderedIdeias } from "./ideas-view.js";
 import { goTab, isInfoView, openTab, type InfoView } from "./tabs.js";
 import { SORT_KEYS, type SortKey } from "../board.js";
@@ -30,6 +32,8 @@ export interface TuiData {
   /** O texto das abas Ideias, Memória e Agentes. */
   info?: Partial<Record<InfoView, string>>;
   logs?: LogsData;
+  revisor?: RevisorData;
+  deps?: import("../deps.js").DepStatus[];
   /** Servidores MCP com o estado medido; ausente até a primeira medida. */
   mcp?: import("../mcp.js").McpStatus[];
   /** Quem declarou acesso a quais servidores. */
@@ -73,7 +77,7 @@ export interface TuiState {
   /** Posição na lista ordenada; quem manda é `selectedKey`, e a posição só vale quando a chave não está na lista. */
   selected: number;
   selectedKey?: string;
-  view: "board" | "detail" | "console" | "thinking" | "attention" | "session" | "ideias" | "logs" | "mcp" | InfoView;
+  view: "board" | "detail" | "console" | "thinking" | "attention" | "session" | "ideias" | "revisor" | "logs" | "mcp" | InfoView;
   detailKey?: string;
   /** Aba, rolagem e aprovação do épico aberto (detail-state.ts). */
   detailUi?: DetailUi;
@@ -112,6 +116,7 @@ export interface TuiState {
   board?: string;
   logs: LogsUi;
   mcpSelected: number;
+  revisorSelected: number;
   /** Falas que saem sozinhas, em ordem, quando ele terminar. */
   queue: QueuedTurn[];
   /** A tela para onde o console volta. */
@@ -134,6 +139,7 @@ export interface KeyContext {
   ideias?: Ideia[];
   logs?: LogsData;
   mcpCount?: number;
+  revisor?: RevisorData;
   boards?: string[];
   cancelTargets?: CancelTarget[];
   liveRuns?: number;
@@ -152,6 +158,9 @@ export interface KeyResult {
   ideia?: { index: number; titulo: string; estado: string };
   /** Reler os logs ou medir os servidores de novo, a pedido. */
   remeasure?: boolean;
+  /** PR a revisar por um agente, ou a abrir no navegador. */
+  review?: Pull;
+  browse?: string;
   /** Id do run a cancelar, já confirmado. */
   cancel?: string;
   /** Próxima mensagem da conversa de um agente (view de sessão); `live` = o run em execução que a recebe. */
@@ -181,6 +190,7 @@ export const initialTuiState = (): TuiState => ({
   ideiaSelected: 0,
   logs: initialLogsUi(),
   mcpSelected: 0,
+  revisorSelected: 0,
 });
 
 /**
@@ -374,6 +384,26 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     }
   }
 
+  if (next.view === "revisor") {
+    const pulls = revisorPulls(ctx.revisor);
+    const last = Math.max(0, pulls.length - 1);
+    const at = Math.min(next.revisorSelected, last);
+    const pull = pulls[at];
+    if (key === "j" || key === "\u001b[B") next.revisorSelected = Math.min(at + 1, last);
+    if (key === "k" || key === "\u001b[A") next.revisorSelected = Math.max(at - 1, 0);
+    if (key === "m" && pull) {
+      next.notice = "PR enviada ao Maestro: a resposta aparece na Conversa.";
+      submit = say(followUpMessage(pull, ctx.revisor?.reviewers ?? []));
+      return { state: next, refresh, submit };
+    }
+    if (key === "v" && pull) {
+      if (pull.state === "mesclada" || pull.state === "fechada") next.notice = "Esta PR já foi encerrada: não há o que revisar.";
+      else return { state: next, refresh, review: pull };
+    }
+    if (key === "\r" && pull) return { state: next, refresh, browse: pull.url };
+    if (["j", "k", "v", "m", "r", "\r", "\u001b[A", "\u001b[B", "\u001b[C"].includes(key)) return { state: next, refresh, remeasure: key === "r" };
+  }
+
   if (next.view === "mcp") {
     const last = Math.max(0, (ctx.mcpCount ?? 0) - 1);
     if (key === "j" || key === "\u001b[B") next.mcpSelected = Math.min(next.mcpSelected + 1, last);
@@ -540,7 +570,7 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
         next.view = "board";
         next.detailKey = undefined;
         refresh = true;
-      } else if (isInfoView(next.view) || next.view === "ideias" || next.view === "logs" || next.view === "mcp") next.view = "board";
+      } else if (isInfoView(next.view) || next.view === "ideias" || next.view === "revisor" || next.view === "logs" || next.view === "mcp") next.view = "board";
       break;
     case "s": {
       const i = SORT_KEYS.indexOf(next.sortKey);
