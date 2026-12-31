@@ -32,6 +32,8 @@ export interface TuiData {
   /** O texto das abas Ideias, Memória e Agentes. */
   info?: Partial<Record<InfoView, string>>;
   logs?: LogsData;
+  /** Épicos que a pessoa tirou da lista. */
+  hidden?: string[];
   revisor?: RevisorData;
   deps?: import("../deps.js").DepStatus[];
   /** Servidores MCP com o estado medido; ausente até a primeira medida. */
@@ -117,6 +119,8 @@ export interface TuiState {
   logs: LogsUi;
   mcpSelected: number;
   revisorSelected: number;
+  /** O board mostra os épicos ocultos, em vez dos outros. */
+  showHidden?: boolean;
   /** Falas que saem sozinhas, em ordem, quando ele terminar. */
   queue: QueuedTurn[];
   /** A tela para onde o console volta. */
@@ -163,6 +167,8 @@ export interface KeyResult {
   browse?: string;
   /** Pausa ou religa a revisão automática. */
   toggleAuto?: boolean;
+  /** Épico a tirar da lista, ou a devolver. */
+  hide?: { key: string; hidden: boolean };
   /** Id do run a cancelar, já confirmado. */
   cancel?: string;
   /** Próxima mensagem da conversa de um agente (view de sessão); `live` = o run em execução que a recebe. */
@@ -591,6 +597,19 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
       next.selectedKey = undefined;
       break;
     }
+    case "h": {
+      const epic = epicKeys[next.selected];
+      if (next.view !== "board" || !epic) break;
+      next.notice = next.showHidden ? `${epic} voltou para a lista.` : `${epic} saiu da lista; o tracker não mudou. H mostra os ocultos, e h lá devolve.`;
+      next.selectedKey = epicKeys[next.selected + 1] ?? epicKeys[next.selected - 1];
+      return { state: next, refresh, hide: { key: epic, hidden: !next.showHidden } };
+    }
+    case "H":
+      if (next.view !== "board") break;
+      next.showHidden = !next.showHidden;
+      next.selected = 0;
+      next.selectedKey = undefined;
+      break;
     case "S":
       next.sortDir = next.sortDir === 1 ? -1 : 1;
       break;

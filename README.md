@@ -68,6 +68,10 @@ Sem configuração, o board mostra os épicos em andamento atribuídos a você. 
 - `jql`: troca o filtro padrão. O projeto continua valendo.
 - Na tela, **`b`** passa por Todos e por cada quadro. Um quadro que não pôde ser lido aparece com o motivo, e os outros seguem.
 
+## Tirar um épico da lista
+
+Na aba Épicos, **`h`** tira o épico escolhido da lista e **`H`** mostra os ocultos, onde `h` devolve. Só a tela muda: nada é apagado no tracker, os agentes em andamento seguem, e o Maestro deixa de cobrar o épico por conta própria. A lista fica em `.harness/ocultos.json`.
+
 ## Servidores MCP e logs
 
 O harness lê os servidores MCP dos plugins do Claude Code instalados (`.mcp.json`) e os oferece a **qualquer provider**. A aba **MCP** e o comando `mcp` conectam em cada um e mostram o estado medido.

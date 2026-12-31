@@ -22,19 +22,24 @@ export function allEpicKeys(records: RunRecord[], epics?: EpicProgress[]): strin
 
 /** As linhas do quadro escolhido, na ordem da tela. */
 function shownRows(data: TuiData, state: TuiState): BoardRow[] {
-  const rows = boardRows(data.records, data.epics);
+  const hidden = data.hidden ?? [];
+  const rows = boardRows(data.records, data.epics).filter((row) => hidden.includes(row.key) === Boolean(state.showHidden));
   return sortRows(state.board ? rows.filter((row) => boardOf(row.key) === state.board) : rows, state.sortKey, state.sortDir);
 }
 
 /** Os quadros com a contagem de abertos, e o motivo de quem não pôde ser lido. */
 function boardsLine(data: TuiData, state: TuiState): string | undefined {
-  if (!data.boards?.length) return undefined;
-  const epics = data.epics ?? [];
+  const hidden = data.hidden ?? [];
+  const away = hidden.length ? (state.showHidden ? accent(bold(`[Ocultos ${hidden.length}]`)) + muted(" h devolve à lista · H volta") : muted(` · Ocultos ${hidden.length} (H mostra)`)) : "";
+  if (state.showHidden) return away || muted("Nenhum épico oculto · H volta");
+  if (!data.boards?.length) return away || undefined;
+  const epics = (data.epics ?? []).filter((e) => !hidden.includes(e.epic.key));
   const tab = (id: string | undefined, text: string) => (state.board === id ? accent(bold(`[${text}]`)) : muted(` ${text} `));
   const broken = data.boards.find((b) => b.error);
   return (
     tab(undefined, `Todos ${epics.length}`) +
     data.boards.filter((b) => b.projeto).map((b) => tab(b.projeto, `${oneLine(b.nome)} ${b.error ? "⚠" : epics.filter((e) => boardOf(e.epic.key) === b.projeto).length}`)).join("") +
+    away +
     (broken ? warn(` · não li ${oneLine(broken.nome)}: ${oneLine(broken.error!)}`) : "")
   );
 }
@@ -101,7 +106,7 @@ function fitColumns(width: number): { columns: Column[]; nameWidth: number } {
 const cell = (text: string, width: number): string => padEndVisible(clip(text, Math.max(0, width - 1)), width);
 
 
-const SHORT_HELP = ["Tab: próxima aba", "Enter: abrir", "c: cobrar", "i: conversa com o Maestro", "/: menu", ": comando exato", "g: atenção", "s: ordenar", "?: ajuda", "q: sair"];
+const SHORT_HELP = ["Tab: próxima aba", "Enter: abrir", "c: cobrar", "i: conversa com o Maestro", "/: menu", ": comando exato", "g: atenção", "h: tirar da lista", "s: ordenar", "?: ajuda", "q: sair"];
 
 /** Cabeçalho da tabela + 1 épico + indicador de rolagem: o mínimo que ainda é um board. */
 const MIN_TABLE = 3;
@@ -162,7 +167,8 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
 
   const tableLines: string[] = [];
   if (!rows.length) {
-    if (state.board) tableLines.push("Nada aberto com você neste quadro. b mostra o próximo.");
+    if (state.showHidden) tableLines.push("Nenhum épico oculto. H volta para a lista.");
+    else if (state.board) tableLines.push("Nada aberto com você neste quadro. b mostra o próximo.");
     else tableLines.push("Nenhum épico ou run ainda. Despache com --epic <KEY> ou fale com o Maestro (i).");
   } else {
     const tableHeight = budget - panelsHeight;
