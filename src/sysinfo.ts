@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { cpus, freemem, loadavg, totalmem } from "node:os";
 import { danger, muted, ok, usageBar, warn } from "./theme.js";
 
@@ -11,6 +12,9 @@ export interface MachineInfo {
   load1: number;
   /** Uso de todos os núcleos somados, de 0 a 1; ausente até haver duas leituras. */
   cpu?: number;
+  /** Fração do último minuto com alguém esperando CPU, e com todos parados por disco. */
+  cpuWait?: number;
+  ioWait?: number;
   totalGb: number;
   usedGb: number;
 }
@@ -54,9 +58,43 @@ export function machineInfo(): MachineInfo {
     cores: cpus().length,
     load1: loadavg()[0],
     cpu: cpuUsage(),
+    cpuWait: pressure("cpu", "some"),
+    ioWait: pressure("io", "full"),
     totalGb: total / 1e9,
     usedGb: (total - freemem()) / 1e9,
   };
+}
+
+/** O quanto a máquina espera por CPU e por disco no último minuto, de 0 a 1 (PSI do Linux). */
+export function parsePressure(text: string, kind: "some" | "full"): number | undefined {
+  const match = new RegExp(`^${kind} .*avg60=([\\d.]+)`, "m").exec(text);
+  return match ? Number(match[1]) / 100 : undefined;
+}
+
+const pressure = (resource: "cpu" | "io", kind: "some" | "full"): number | undefined => {
+  try {
+    return parsePressure(readFileSync(`/proc/pressure/${resource}`, "utf8"), kind);
+  } catch {
+    return undefined; // fora do Linux, ou kernel sem PSI
+  }
+};
+
+/** Por que não cabe mais trabalho nesta máquina agora, se for o caso. */
+export function overload(info: MachineInfo): string | undefined {
+  const pct = (n: number) => `${Math.round(n * 100)}%`;
+  if ((info.ioWait ?? 0) >= 0.5) return `disco travado ${pct(info.ioWait!)} do tempo`;
+  if ((info.cpuWait ?? 0) >= 0.7) return `fila de CPU ${pct(info.cpuWait!)} do tempo`;
+  // A carga média conta quem espera disco e engana: só vale onde não há medida melhor.
+  if (info.cpuWait === undefined && info.load1 >= info.cores * 2) return `carga ${info.load1.toFixed(0)} para ${info.cores} núcleos`;
+  if (info.totalGb > 0 && info.usedGb / info.totalGb >= 0.9) return `memória em ${pct(info.usedGb / info.totalGb)}`;
+  return undefined;
+}
+
+/** A máquina em palavras, para quem distribui e para quem executa. */
+export function machineContext(info: MachineInfo): string {
+  const busy = overload(info);
+  if (!busy) return "";
+  return `\n\nMÁQUINA SOBRECARREGADA AGORA (${busy}): o harness segura a entrada de novos agentes até aliviar. Prefira sequência a paralelo, rode só os testes do que mudou e com poucos processos, e não suba contêiner nem build que não seja indispensável. Teste que estourou o tempo pode ser lentidão: repita sozinho antes de tratar como defeito.`;
 }
 
 export function ramBar(usedGb: number, totalGb: number, width = 12): string {

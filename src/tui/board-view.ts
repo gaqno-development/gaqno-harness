@@ -1,5 +1,6 @@
 import { wrapItems } from "./text.js";
 import { boardRows, groupRunsByEpic, sortRows, type BoardRow, type SortKey } from "../board.js";
+import { priorityMark } from "../priority.js";
 import { boardOf } from "../boards.js";
 import type { EpicProgress } from "../epics.js";
 import { accent, bold, dim, gradientText, muted, padEndVisible, progressBarColored, selected as selectedStyle, truncateVisible, visibleWidth, warn } from "../theme.js";
@@ -23,7 +24,9 @@ export function allEpicKeys(records: RunRecord[], epics?: EpicProgress[]): strin
 function shownRows(data: TuiData, state: TuiState): BoardRow[] {
   const hidden = data.hidden ?? [];
   const rows = boardRows(data.records, data.epics).filter((row) => hidden.includes(row.key) === Boolean(state.showHidden));
-  return sortRows(state.board ? rows.filter((row) => boardOf(row.key) === state.board) : rows, state.sortKey, state.sortDir);
+  const rank = (row: BoardRow) => data.priorities?.[row.key] ?? 0;
+  // A prioridade manda; a coluna escolhida ordena dentro de cada nível.
+  return sortRows(state.board ? rows.filter((row) => boardOf(row.key) === state.board) : rows, state.sortKey, state.sortDir).sort((a, b) => rank(b) - rank(a));
 }
 
 /** Os quadros com a contagem de abertos, e o motivo de quem não pôde ser lido. */
@@ -47,6 +50,8 @@ function boardsLine(data: TuiData, state: TuiState): string | undefined {
 export function boardKeys(data: TuiData, state: TuiState): string[] {
   return shownRows(data, state).map((row) => row.key);
 }
+
+const priorityTag = (n = 0): string => (n ? `${(n > 0 ? warn : muted)(priorityMark(n))} ` : "");
 
 interface Column {
   id: SortKey;
@@ -105,7 +110,7 @@ function fitColumns(width: number): { columns: Column[]; nameWidth: number } {
 const cell = (text: string, width: number): string => padEndVisible(clip(text, Math.max(0, width - 1)), width);
 
 
-const SHORT_HELP = ["Tab: próxima aba", "Enter: abrir", "c: cobrar", "i: conversa com o Maestro", "/: menu", ": comando exato", "g: atenção", "h: tirar da lista", "s: ordenar", "?: ajuda", "q: sair"];
+const SHORT_HELP = ["Tab: próxima aba", "Enter: abrir", "c: cobrar", "i: conversa com o Maestro", "/: menu", ": comando exato", "g: atenção", "+/-: prioridade", "h: tirar da lista", "s: ordenar", "?: ajuda", "q: sair"];
 
 /** Cabeçalho da tabela + 1 épico + indicador de rolagem: o mínimo que ainda é um board. */
 const MIN_TABLE = 3;
@@ -184,7 +189,7 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
     rows.slice(first, first + visible).forEach((row, i) => {
       const isSelected = first + i === selected;
       const text =
-        `${isSelected ? "❯" : " "} ${cell(bold(row.key), KEY_WIDTH)}${cell(row.name, nameWidth)}` +
+        `${isSelected ? "❯" : " "} ${cell(bold(row.key), KEY_WIDTH)}${cell(`${priorityTag(data.priorities?.[row.key])}${row.name}`, nameWidth)}` +
         columns.map((c) => (c.id === "activity" ? c.cell(row, { now, pulse }) : cell(c.cell(row, { now, pulse }), c.width))).join("");
       tableLines.push(isSelected ? selectedStyle(text) : text);
     });

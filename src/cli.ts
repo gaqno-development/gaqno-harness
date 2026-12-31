@@ -25,6 +25,8 @@ import type { Scheduler } from "./scheduler.js";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
+import { loadPriorities, priorityContext, setPriority, type Priorities } from "./priority.js";
+import { machineContext, machineInfo, overload } from "./sysinfo.js";
 import { hiddenContext, loadHidden, setHidden } from "./hidden.js";
 import { loadLessons, memoryBlock } from "./rolememory.js";
 import { dirname } from "node:path";
@@ -36,6 +38,7 @@ const RUNS_DIR = resolve(process.env.HARNESS_RUNS_DIR ?? join(process.cwd(), ".h
 /** As perguntas do Maestro que esperam o usuário. */
 const QUESTIONS_PATH = join(RUNS_DIR, "..", "perguntas.json");
 const HIDDEN_PATH = join(RUNS_DIR, "..", "ocultos.json");
+const PRIORITY_PATH = join(RUNS_DIR, "..", "prioridades.json");
 const PENDING_DIR = join(RUNS_DIR, "..", "pendentes");
 
 function usage(): string {
@@ -215,6 +218,7 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
   await refreshCodexLimits();
   data.waiting = liveTeam?.waiting();
   data.hidden = await loadHidden(HIDDEN_PATH);
+  data.priorities = await loadPriorities(PRIORITY_PATH);
   data.mcpUsers = (await loadAgents(join(HARNESS_DIR, "agents")).catch(() => [])).flatMap((a) => (a.mcp ? [{ agent: a.name, allow: a.mcp }] : []));
   data.questions = await (await import("./questions.js")).loadQuestions(QUESTIONS_PATH);
   data.ideias = (await import("./ideias.js")).parseIdeias(await readFile(join(HARNESS_DIR, "IDEIAS.md"), "utf8").catch(() => ""));
@@ -259,6 +263,9 @@ async function decide(request: import("./tui.js").RunDecision & { commitMessage?
   }
 }
 
+/** `HARNESS_HOLD=0`: a fila anda mesmo com a máquina sobrecarregada. */
+const machineNote = (): string => (process.env.HARNESS_HOLD === "0" ? "" : machineContext(machineInfo()));
+
 const foldersContext = (dirs: Record<string, string>): string =>
   `\n\nPASTA EM QUE OS AGENTES RODAM: ${Object.entries(dirs).map(([key, dir]) => `${key} em ${dir}`).join("; ") || "nenhuma por épico"}. Os demais rodam em ${process.cwd()}, a não ser que o despacho diga pasta=.`;
 
@@ -273,6 +280,8 @@ interface Team {
   waiting(): ReturnType<Scheduler["waiting"]>;
   /** Retoma quem o último fechamento interrompeu; devolve quem voltou. */
   reopen(): Promise<string[]>;
+  /** A importância dos épicos mudou: a fila se reordena. */
+  prioritize(next: Priorities): void;
   /** O harness vai sair: guarda a fila como está e não começa mais ninguém. */
   close(): void;
   idle(): Promise<void>;
@@ -307,7 +316,14 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       continueRun(RUNS_DIR, root, message, { getProvider, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, onDone: resolve, onFail: reject }).then(onStart, reject);
     });
 
+  let priorities: Priorities = await loadPriorities(PRIORITY_PATH);
+  // Nada avisa quando a máquina alivia: enquanto houver fila, confere de tempos em tempos.
+  setInterval(() => scheduler.poke(), 10_000).unref();
+
   const scheduler = new Scheduler({
+    priority: (epic) => priorities[epic ?? ""] ?? 0,
+    hold: () => (process.env.HARNESS_HOLD === "0" ? undefined : overload(machineInfo())),
+    note: machineNote,
     max: positive("HARNESS_MAX_AGENTS", DEFAULT_MAX_AGENTS),
     cwd: process.cwd(),
     run: async ({ action, dir, resume }, context, onStart) => {
@@ -354,7 +370,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
     turn: async (epic, message, root, onStart) => {
       let raw = "";
       const onRaw = (text: string) => void (raw = text);
-      const waiting = waitingContext(scheduler.waiting().filter((w) => w.epic === epic));
+      const waiting = waitingContext(scheduler.waiting().filter((w) => w.epic === epic)) + priorityContext(priorities) + machineNote();
       if (root) {
         const record = await new Promise<RunRecord>((resolve, reject) => {
           continueRun(RUNS_DIR, root, `${message}${waiting}`, { getProvider, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, clean, onRaw, onDone: resolve, onFail: reject }).then(onStart, reject);
@@ -437,6 +453,10 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       }
       return [...found.map(label), ...woken.filter((epic) => !leads.has(epic)).map((epic) => `${COORDINATOR} no ${epic}`)];
     },
+    prioritize(next) {
+      priorities = next;
+      scheduler.poke();
+    },
     close() {
       pending?.freeze();
       scheduler.close();
@@ -481,7 +501,7 @@ async function maestroAnswer(
   const names = agents.map((a) => a.name);
   context += agentsContext(names);
   const dirs = await loadWorkdirs();
-  context += foldersContext(dirs) + waitingContext(opts?.team?.waiting() ?? []);
+  context += foldersContext(dirs) + waitingContext(opts?.team?.waiting() ?? []) + priorityContext(data.priorities ?? {}) + machineNote();
   try {
     const { loadTeams, teamsContext } = await import("./teams.js");
     const { loadPreset } = await import("./preset.js");
@@ -774,6 +794,11 @@ async function openDashboard(): Promise<void> {
       loadInfo,
       loadFiles,
       onAnswered: async (id) => void (await (await import("./questions.js")).updateQuestions(QUESTIONS_PATH, { solved: [id] })),
+      onPriority: async (key, level) => {
+        const next = await setPriority(PRIORITY_PATH, key, level);
+        team.prioritize(next);
+        return next;
+      },
       onHide: (key, hidden) => setHidden(HIDDEN_PATH, key, hidden),
       onIdeia: async ({ index, titulo, estado }) => {
         const { setIdeiaEstado } = await import("./ideias.js");

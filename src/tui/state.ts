@@ -34,6 +34,8 @@ export interface TuiData {
   logs?: LogsData;
   /** Épicos que a pessoa tirou da lista. */
   hidden?: string[];
+  /** Importância de cada épico, de -2 a 2; ausente é normal. */
+  priorities?: Record<string, number>;
   revisor?: RevisorData;
   deps?: import("../deps.js").DepStatus[];
   /** Servidores MCP com o estado medido; ausente até a primeira medida. */
@@ -169,6 +171,8 @@ export interface KeyResult {
   toggleAuto?: boolean;
   /** Épico a tirar da lista, ou a devolver. */
   hide?: { key: string; hidden: boolean };
+  /** Épico a subir ou descer um nível de prioridade. */
+  rank?: { key: string; step: 1 | -1 };
   /** Id do run a cancelar, já confirmado. */
   cancel?: string;
   /** Próxima mensagem da conversa de um agente (view de sessão); `live` = o run em execução que a recebe. */
@@ -596,6 +600,14 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
       next.selected = 0;
       next.selectedKey = undefined;
       break;
+    }
+    case "+":
+    case "=":
+    case "-": {
+      const epic = epicKeys[next.selected];
+      if (next.view !== "board" || !epic) break;
+      next.selectedKey = epic; // a linha muda de lugar e a seleção vai junto
+      return { state: next, refresh, rank: { key: epic, step: key === "-" ? -1 : 1 } };
     }
     case "h": {
       const epic = epicKeys[next.selected];

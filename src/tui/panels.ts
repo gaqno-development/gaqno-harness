@@ -46,6 +46,7 @@ export const HELP_SECTIONS: { title: string; items: [keys: string, text: string]
       ["g", "o que precisa de você: aprovação, empacado, falha (de qualquer tela)"],
       ["Ctrl+P", "ver o pedido de permissão de um agente (aparece no topo; de qualquer tela)"],
       ["b", "trocar de quadro, quando há mais de um (boards.json)"],
+      ["+ / -", "subir ou baixar a prioridade do épico: ela ordena a lista e decide quem entra na próxima vaga"],
       ["h / H", "tirar o épico da lista, sem mexer no tracker / ver os ocultos, onde h devolve"],
       ["s / S", "ordenar por outra coluna / inverter a ordem"],
       ["r / p", "atualizar agora / pausar a atualização"],
