@@ -23,6 +23,10 @@ export interface TuiData {
   sessions?: SessionsData;
   /** O texto das abas Ideias, Memória e Agentes. */
   info?: Partial<Record<InfoView, string>>;
+  /** A árvore de arquivos do agente escolhido no épico. */
+  files?: import("../filetree.js").AgentFiles;
+  /** As etapas do time (fluxo.json), para o diagrama. */
+  flow?: import("../flow.js").FlowStage[];
   /** O que o autocompletar da conversa conhece. */
   completion?: import("./complete.js").CompletionSource;
 }
@@ -30,6 +34,21 @@ export interface TuiData {
 export interface ChatEntry {
   role: "user" | "maestro";
   text: string;
+}
+
+/** Uma fala esperando o Maestro terminar a atual. */
+export interface QueuedTurn {
+  text: string;
+  /** O texto curto da conversa, quando quem fala é o harness. */
+  shown?: string;
+  /** Passo automático (agente que terminou): conta no limite e cede a vez a quem está na tela. */
+  auto?: boolean;
+}
+
+/** Põe a fala na fila: a da pessoa passa na frente das automáticas. */
+export function enqueueTurn(queue: QueuedTurn[], turn: QueuedTurn): QueuedTurn[] {
+  const at = turn.auto ? -1 : queue.findIndex((t) => t.auto);
+  return at < 0 ? [...queue, turn] : [...queue.slice(0, at), turn, ...queue.slice(at)];
 }
 
 export interface TuiState {
@@ -68,6 +87,8 @@ export interface TuiState {
   session: SessionUiState;
   /** Perguntas ao Maestro ainda sem resposta. */
   maestroPending: number;
+  /** Falas que saem sozinhas, em ordem, quando ele terminar. */
+  queue: QueuedTurn[];
   /** A tela para onde o console volta. */
   consoleFrom?: TuiState["view"];
 }
@@ -119,6 +140,7 @@ export const initialTuiState = (): TuiState => ({
   attentionFrom: "board",
   session: initialSessionState(),
   maestroPending: 0,
+  queue: [],
 });
 
 /**
@@ -190,6 +212,18 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
   let submit: string | undefined;
   let command: string | undefined;
 
+  /** Fala com o Maestro agora, ou entra na fila se ele estiver ocupado (aí não há o que enviar). */
+  const say = (text: string): string | undefined => {
+    if (next.maestroPending || next.queue.length) {
+      next.queue = enqueueTurn(next.queue, { text });
+      next.mode = "nav";
+      return undefined;
+    }
+    next.chat.push({ role: "user", text });
+    next.mode = "thinking";
+    return text;
+  };
+
   if (key === "\u0003") {
     // Com agente trabalhando, o primeiro Ctrl+C pergunta e o segundo sai.
     if (ctx.liveRuns && next.confirm?.kind !== "quit") next.confirm = { kind: "quit", count: ctx.liveRuns };
@@ -250,10 +284,8 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
         if (command) {
           next.mode = "executing";
           next.consoleFrom = next.view;
-        } else if (submit) {
-          next.chat.push({ role: "user", text: submit });
-          next.mode = "thinking";
-        } else next.mode = "nav";
+        } else if (submit) submit = say(submit);
+        else next.mode = "nav";
       } else {
         command = text || undefined;
         next.mode = command ? "executing" : "nav";
@@ -371,13 +403,16 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     case "c": {
       const epic = next.view === "detail" ? next.detailKey : next.view === "board" ? epicKeys[next.selected] : undefined;
       if (!epic) break;
-      if (next.maestroPending) {
-        next.notice = "O Maestro ainda está respondendo: cobre de novo quando ele terminar.";
-        break;
-      }
-      submit = chargeMessage(epic);
-      next.chat.push({ role: "user", text: submit });
-      next.mode = "thinking";
+      const message = chargeMessage(epic);
+      if (next.queue.some((t) => t.text === message)) next.notice = `A cobrança do ${epic} já está na fila.`;
+      else submit = say(message);
+      break;
+    }
+    case "d": {
+      const at = next.queue.map((t) => !t.auto).lastIndexOf(true);
+      if (at < 0) break;
+      next.notice = `Tirei da fila: ${next.queue[at].text}`;
+      next.queue = next.queue.filter((_, i) => i !== at);
       break;
     }
     case "j":

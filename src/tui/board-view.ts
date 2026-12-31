@@ -1,3 +1,4 @@
+import { wrapItems } from "./text.js";
 import { boardRows, groupRunsByEpic, sortRows, type BoardRow, type SortKey } from "../board.js";
 import type { EpicProgress } from "../epics.js";
 import { machineText } from "../sysinfo.js";
@@ -78,16 +79,6 @@ function fitColumns(width: number): { columns: Column[]; nameWidth: number } {
 /** Uma célula: corta com um espaço de folga e completa até a largura da coluna. */
 const cell = (text: string, width: number): string => padEndVisible(clip(text, Math.max(0, width - 1)), width);
 
-/** Quebra o rodapé entre atalhos, nunca no meio de um. */
-function wrapItems(items: string[], width: number): string[] {
-  const lines: string[] = [];
-  for (const item of items) {
-    const last = lines[lines.length - 1];
-    if (last !== undefined && visibleWidth(last) + 3 + visibleWidth(item) <= width) lines[lines.length - 1] = `${last} · ${item}`;
-    else lines.push(item);
-  }
-  return lines;
-}
 
 const SHORT_HELP = ["Tab: próxima aba", "Enter: abrir", "c: cobrar", "i: conversa com o Maestro", "/: menu", ": comando exato", "g: atenção", "s: ordenar", "?: ajuda", "q: sair"];
 

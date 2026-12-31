@@ -11,6 +11,9 @@ import { detailScroll } from "./detail-view.js";
 import { attentionItems, cancelTargets } from "./attention.js";
 import type { CompletionSource } from "./complete.js";
 import { renderTui } from "./render.js";
+import type { AgentFiles } from "../filetree.js";
+import { selectedAgent } from "./detail-view.js";
+import { enqueueTurn } from "./state.js";
 import { isInfoView, type InfoView } from "./tabs.js";
 import type { SessionsData } from "./session-data.js";
 import { sessionKeyContext } from "./session-view.js";
@@ -67,6 +70,8 @@ export async function runTui(
     /** Avisa quando termina um agente que o Maestro despachou. */
     onAgentDone?: (listener: (record: RunRecord) => void) => void;
     /** O texto das abas Ideias, Memória e Agentes. */
+    /** Os arquivos em que um agente mexeu, para a árvore do épico. */
+    loadFiles?: (run: RunRecord) => Promise<AgentFiles>;
     loadInfo?: (view: InfoView) => Promise<string>;
     /** Passos que o Maestro dá sozinho por mensagem do usuário; 0 desliga. */
     autoSteps?: number;
@@ -134,7 +139,7 @@ export async function runTui(
     // TUI: mantém o último quadro bom e tenta de novo no próximo tick.
     try {
       const loaded = await load({ detailKey: state.view === "detail" || state.view === "thinking" ? state.detailKey : undefined });
-      data = { ...loaded, sessions: data.sessions, completion: data.completion, info: data.info };
+      data = { ...loaded, sessions: data.sessions, completion: data.completion, info: data.info, files: data.files };
     } catch {
       // quadro anterior preservado
     }
@@ -206,21 +211,43 @@ export async function runTui(
   // cada vez e com limite, para a entrega andar sem gastar sem dono.
   const autoSteps = Number.isFinite(opts?.autoSteps) ? Math.max(0, opts!.autoSteps!) : DEFAULT_AUTO_STEPS;
   let autoLeft = autoSteps;
-  let turns = Promise.resolve();
+  /** Tira as falas da fila, uma de cada vez, enquanto o Maestro estiver livre. */
+  const drain = async () => {
+    while (!state.quit && !state.maestroPending && state.queue.length) {
+      const [turn, ...queue] = state.queue;
+      state = { ...state, queue };
+      if (turn.auto && autoLeft <= 0) {
+        state = { ...state, chat: [...state.chat, { role: "maestro", text: `${turn.shown}. Parei depois de ${autoSteps} passos automáticos: responda "continue" para eu seguir.` }] };
+        continue;
+      }
+      if (turn.auto) autoLeft--;
+      else {
+        autoLeft = autoSteps;
+        state = { ...state, chat: [...state.chat, { role: "user", text: turn.text }] };
+      }
+      await talk(turn.text, turn.shown);
+    }
+    draw();
+  };
   opts?.onAgentDone?.((record) => {
     if (runOutcome(record) === "cancelled" || autoSteps === 0) return;
-    turns = turns.then(async () => {
-      if (state.quit) return;
-      const what = `${record.agent} ${runOutcome(record) === "ok" ? "terminou" : "falhou"} no ${record.card ?? record.epic ?? "trabalho sem épico"}`;
-      if (autoLeft <= 0) {
-        state = { ...state, chat: [...state.chat, { role: "maestro", text: `${what}. Parei depois de ${autoSteps} passos automáticos: responda "continue" para eu seguir.` }] };
-      } else {
-        autoLeft--;
-        await talk(agentDoneMessage(record), `↻ ${what}`);
-      }
-      draw();
-    }).catch(() => {});
+    const shown = `↻ ${record.agent} ${runOutcome(record) === "ok" ? "terminou" : "falhou"} no ${record.card ?? record.epic ?? "trabalho sem épico"}`;
+    state = { ...state, queue: enqueueTurn(state.queue, { text: agentDoneMessage(record), shown, auto: true }) };
+    void drain().catch(() => {});
   });
+
+  // A árvore de arquivos do agente escolhido no épico: relida a cada 2 s, e na hora em que a escolha muda.
+  let filesAt = { id: "", at: 0 };
+  const refreshFiles = async () => {
+    const run = state.view === "detail" ? selectedAgent(data, state) : undefined;
+    if (!opts?.loadFiles || !run || (filesAt.id === run.id && Date.now() - filesAt.at < 2_000)) return;
+    filesAt = { id: run.id, at: Date.now() };
+    const files = await opts.loadFiles(run).catch(() => ({ runId: run.id, root: run.cwd ?? "", files: [] }));
+    if (filesAt.id !== run.id) return; // a escolha mudou durante a leitura
+    data = { ...data, files };
+    draw();
+  };
+  const filesTimer = setInterval(() => void refreshFiles(), 1_000);
 
   await new Promise<void>((resolve) => {
     stdin.on("keypress", async (_str, key: { sequence?: string; name?: string; ctrl?: boolean }) => {
@@ -236,7 +263,9 @@ export async function runTui(
       const detail = applyDetailKey(state, seq, data, state.view === "detail" ? detailScroll(data, state, Date.now(), size.cols, size.rows) : { max: 0, page: 1 });
       if (detail) {
         state = detail.state;
+        if (state.view === "session") refreshSessions();
         draw();
+        void refreshFiles();
         if (detail.decide) {
           await decide(detail.decide);
           draw();
@@ -261,6 +290,7 @@ export async function runTui(
       if (result.submit) {
         autoLeft = autoSteps;
         await talk(result.submit);
+        await drain();
       } else if (result.session) {
         const { runId, message, live } = result.session;
         draw();
@@ -321,6 +351,7 @@ export async function runTui(
   clearInterval(timer);
   offLive?.();
   clearInterval(sessionTimer);
+  clearInterval(filesTimer);
   process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
   stdin.pause(); // solta o teclado: com o stdin aberto, o processo não encerra depois do q

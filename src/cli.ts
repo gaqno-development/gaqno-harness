@@ -170,7 +170,7 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
   const { boardV2Runs } = await import("./tui/attention.js");
   const v2runs = boardV2Runs(allV2runs, Date.now());
   const { loadConfig } = await import("./config.js");
-  const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()).catch(() => [] as string[]), epics, v2runs, budgets: (await loadConfig()).budgets };
+  const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()).catch(() => [] as string[]), epics, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
   if (view?.detailKey) {
     let children: import("./tracker.js").TrackerIssue[] = [];
     const cached = childrenCache.get(view.detailKey);
@@ -368,6 +368,22 @@ async function loadCompletion(): Promise<import("./tui/complete.js").CompletionS
   return { files, agents };
 }
 
+/** Os arquivos do run para a árvore do épico; sem commit só entra se ninguém trabalhou na pasta depois dele. */
+async function loadFiles(run: RunRecord): Promise<import("./filetree.js").AgentFiles> {
+  const { loadAgentFiles } = await import("./filetree.js");
+  const { TranscriptReader } = await import("./transcript.js");
+  const later = (await readAllRuns()).some((r) => r.cwd === run.cwd && r.startedAt > run.startedAt);
+  return loadAgentFiles(run, new TranscriptReader(join(RUNS_DIR, `${run.id}.jsonl`)).read(), run.status === "running" || !later);
+}
+
+/** As etapas do time para o diagrama; sem o arquivo, o diagrama segue a ordem em que os agentes apareceram. */
+async function loadFlow(): Promise<import("./flow.js").FlowStage[] | undefined> {
+  const text = await readFile(join(HARNESS_DIR, "fluxo.json"), "utf8").catch(() => undefined);
+  if (text === undefined) return undefined;
+  const { parseFlow } = await import("./flow.js");
+  return parseFlow(text);
+}
+
 let sharedMemory: { at: number; ok: boolean } | undefined;
 
 /** O texto das abas Ideias, Memória e Agentes da TUI. */
@@ -427,6 +443,7 @@ async function openDashboard(): Promise<void> {
       onMaestro: (message, history, shown) => withMaestroTranscript(mainLog, shown ?? message, (onEvents) => maestroAnswer(message, history, { background: true, live, onEvents, onDone: (record) => agentDone(record) }), shown !== undefined),
       onAgentDone: (listener) => void (agentDone = listener),
       loadInfo,
+      loadFiles,
       autoSteps: Number(process.env.HARNESS_AUTO_STEPS ?? NaN),
       onCommand: tuiCommand,
       onCancel: cancelRun,
