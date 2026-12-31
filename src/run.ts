@@ -6,7 +6,8 @@ import { join } from "node:path";
 import type { LiveHub } from "./live.js";
 import { killSurvivor, processStart, stopAllChildren } from "./children.js";
 import { openTranscript } from "./transcript.js";
-import type { Provider, RunRecord, PlanLimits } from "./types.js";
+import { runOutcome, type Provider, type RunRecord, type PlanLimits } from "./types.js";
+import { deliverySummary, parseVerdict } from "./verdict.js";
 
 /**
  * Execução com record: grava o run como "running", roda o provedor e
@@ -29,6 +30,12 @@ export const liveRunCount = (): number => liveRuns.size;
 
 /** O fim do texto: num run ao vivo o que interessa é o mais novo. 500 linhas (V12), com teto de tamanho porque a TUI relê os records a cada segundo. */
 const tail = (text: string): string => text.split("\n").slice(-500).join("\n").slice(-60_000);
+
+/** O que a resposta final entregou. Run que falhou ou foi cancelado não chegou à resposta final, então não tem veredito. */
+const delivery = (record: RunRecord): Pick<RunRecord, "verdict" | "summary"> => ({
+  verdict: runOutcome(record) === "ok" ? parseVerdict(record.output) : "sem veredito",
+  summary: deliverySummary(record.output),
+});
 
 export async function runAndRecord(
   runsDir: string,
@@ -149,6 +156,7 @@ export async function runAndRecord(
       interrupted: live.closing || undefined,
       status: live.cancelled ? ("cancelled" as const) : ("done" as const),
     });
+    Object.assign(record, delivery(record));
     if (!streamed) {
       if (result.thinking) transcript.write([{ t: "thinking", text: result.thinking }]);
       if (result.text) transcript.write([{ t: "text", text: result.text }]);
@@ -176,6 +184,7 @@ export async function runAndRecord(
       interrupted: live.closing || undefined,
       status: live.cancelled ? ("cancelled" as const) : ("done" as const),
     });
+    Object.assign(record, delivery(record));
     await writeRecord(recordPath, record).catch(() => {});
     transcript.write([{ t: "end", ok: false, cancelled: live.cancelled || undefined, error: live.cancelled ? undefined : (err as Error).message }]);
     if (!live.cancelled) throw err;
@@ -259,6 +268,7 @@ export async function cancelRunById(runsDir: string, id: string): Promise<Cancel
   record.exitCode = record.exitCode || -2;
   record.updatedAt = new Date().toISOString();
   record.output = `${record.output}\n[cancelado: run órfão, o processo dono não existe mais]`.trim();
+  Object.assign(record, delivery(record));
   await writeRecord(path, record);
   return "orphan-cleaned";
 }

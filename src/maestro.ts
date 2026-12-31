@@ -90,7 +90,7 @@ export function buildMaestroContext(data: {
   const recent = [...data.records].filter((r) => r.status !== "running").slice(-5).reverse();
   if (recent.length) {
     lines.push(``, `RUNS RECENTES:`);
-    for (const r of recent) lines.push(`- ${r.agent} via ${r.provider} · ${{ ok: "ok", cancelled: "cancelado pelo usuário", failed: `exit ${r.exitCode}`, running: "rodando" }[runOutcome(r)]} · épico ${r.epic ?? "—"}${r.card ? ` · card ${r.card}` : ""} · ${r.task.slice(0, 80)}`);
+    for (const r of recent) lines.push(`- ${r.agent} via ${r.provider} · ${{ ok: "ok", cancelled: "cancelado pelo usuário", failed: `exit ${r.exitCode}`, running: "rodando" }[runOutcome(r)]} · épico ${r.epic ?? "—"}${r.card ? ` · card ${r.card}` : ""} · ${r.task.slice(0, 80)}`, `    veredito: ${r.verdict ?? "não registrado"} · worktree: ${r.cwd ?? "não registrada"} · resumo: ${r.summary === undefined ? "não registrado" : r.summary || "sem texto"}`);
     // Sem o que o agente respondeu, o Maestro pede de novo um trabalho já feito.
     lines.push(``, `O QUE OS ÚLTIMOS AGENTES RESPONDERAM:`);
     for (const r of recent.slice(0, 3)) lines.push(`--- ${r.agent} · ${r.card ?? r.epic ?? "—"} · ${r.startedAt}`, excerpt(r.output, 1_500));

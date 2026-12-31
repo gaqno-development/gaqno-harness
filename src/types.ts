@@ -1,4 +1,5 @@
 import type { TranscriptEvent } from "./transcript.js";
+import type { Verdict } from "./verdict.js";
 
 /** Tipos centrais do harness. Um Provider executa um prompt; um Agent declara quem executa e com que papel. */
 
@@ -137,6 +138,10 @@ export interface RunRecord {
   cpuMs?: number;
   peakMemMb?: number;
   output: string;
+  /** O parecer declarado na resposta final; gravado quando o run fecha. Ausente nos records antigos. */
+  verdict?: Verdict;
+  /** A entrega em uma linha. Ausente nos records antigos. */
+  summary?: string;
 }
 
 export type RunOutcome = "running" | "ok" | "failed" | "cancelled";
