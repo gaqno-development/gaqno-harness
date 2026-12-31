@@ -4,7 +4,7 @@ import { attentionItems } from "./attention.js";
 import { dockLines } from "./dock.js";
 import { SPINNER } from "./format.js";
 import type { TuiData, TuiState } from "./state.js";
-import { tabBar } from "./tabs.js";
+import { header } from "./header.js";
 import { clip, fit, oneLine, sanitizeTerminal, wrapCells, wrapItems } from "./text.js";
 
 /** O que a aba Logs mostra; os filtros moram no estado, os dados chegam do Grafana. */
@@ -113,7 +113,7 @@ export function renderLogs(data: TuiData, state: TuiState, now: number, fullWidt
     if (filters.at(-1) && clip(joined, width) !== joined) filters.push(chip);
     else filters[filters.length - 1] = joined;
   }
-  const lines = [tabBar("logs", width, attentionItems(data, now).length), ``, ...filters.map((f) => clip(f, width)), clip(search, width), muted(fit(logs?.loading ? "consultando o Grafana…" : count || "sem leitura ainda", width)), ``];
+  const lines = [...header("logs", data, width, height, attentionItems(data, now).length, "", false), ...filters.map((f) => clip(f, width)), clip(search, width), muted(fit(logs?.loading ? "consultando o Grafana…" : count || "sem leitura ainda", width)), ``];
   const hints = wrapItems("←/→: filtro · espaço/b: próximo/anterior valor · /: buscar · ↑/↓: linha · Enter: abrir · m: mandar ao Maestro · x: limpar · r: reler · Tab: próxima aba".split(" · "), width);
   const dock = dockLines(state, SPINNER[state.frame % SPINNER.length], width, hints, Math.max(2, height - lines.length - 3), 4);
   const body: string[] = [];

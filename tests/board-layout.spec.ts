@@ -37,7 +37,7 @@ describe("altura do board", () => {
     for (const key of ["EP-1", "EP-30", "EP-60"]) {
       const lines = renderTui(data, at(data, key), NOW, width, height).split("\n");
       expect(lines.length).toBeLessThanOrEqual(height);
-      expect(lines[0]).toContain("[Épicos]");
+      expect(lines.slice(0, 5).join("\n")).toContain("[Épicos]");
       expect(lines.some((l) => l.startsWith(`❯ ${key} `))).toBe(true);
       expect(lines[lines.length - 1]).toContain("q: sair");
       for (const line of lines) expect(visibleWidth(line)).toBeLessThan(width);
@@ -190,24 +190,24 @@ describe("masthead com sparkbars de provider", () => {
 
   it("provider que não reporta token vira contagem de runs, dita como runs", () => {
     const data: TuiData = { records: [record({ epic: "A" }), record({ epic: "A" })], commits: [] };
-    const line = renderTui(data, initialTuiState(), NOW).split("\n")[1];
+    const line = renderTui(data, initialTuiState(), NOW, 100, 24).split("\n")[1];
     expect(line).toMatch(/fake ▁+█ 2 runs/);
   });
 
   it("a segunda linha traz a tendência; percentual só com limite configurado", () => {
     const records = [record({ epic: "A", tokensUsed: 500 })];
-    const plain = renderTui({ records, commits: [] }, initialTuiState(), NOW).split("\n")[1];
+    const plain = renderTui({ records, commits: [] }, initialTuiState(), NOW, 100, 24).split("\n")[1];
     expect(plain).toMatch(/fake ▁+█ 500 tok/);
     expect(plain).not.toContain("%");
-    const capped = renderTui({ records, commits: [], budgets: { fake: { tokens: 1000 } } }, initialTuiState(), NOW).split("\n")[1];
+    const capped = renderTui({ records, commits: [], budgets: { fake: { tokens: 1000 } } }, initialTuiState(), NOW, 100, 24).split("\n")[1];
     expect(capped).toContain("50% do limite");
   });
 
   it("provider que não cabe vira contagem, nunca texto pela metade", () => {
     const records = Array.from({ length: 8 }, (_, i) => record({ provider: `provider-${i}`, epic: "A", tokensUsed: 10 }));
-    const line = renderTui({ records, commits: [] }, initialTuiState(), NOW, 80).split("\n")[1];
+    const line = renderTui({ records, commits: [] }, initialTuiState(), NOW, 80, 24).split("\n")[1];
     expect(visibleWidth(line)).toBeLessThan(80);
     expect(line).toMatch(/\+\d+$/);
-    expect(renderTui({ records, commits: [] }, initialTuiState(), NOW, 18).split("\n")[1]).toContain("8 providers");
+    expect(renderTui({ records, commits: [] }, initialTuiState(), NOW, 18, 24).split("\n")[1]).toContain("8 providers");
   });
 });

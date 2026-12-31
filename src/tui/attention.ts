@@ -4,7 +4,7 @@ import { lastMessage } from "../tree.js";
 import { runOutcome, STEP_TIMEOUT_MS, type RunRecord } from "../types.js";
 import { fmtDuration, heartbeat, heartbeatLabel, SPINNER } from "./format.js";
 import { dockLines, workingLine } from "./dock.js";
-import { tabBar } from "./tabs.js";
+import { header } from "./header.js";
 import { markdownLines } from "./markdown.js";
 import { clip, fit, oneLine } from "./text.js";
 import type { CancelTarget, TuiData, TuiState } from "./state.js";
@@ -93,7 +93,7 @@ export function renderAttention(data: TuiData, state: TuiState, now: number, ful
   const width = Math.max(20, fullWidth - 1);
   const items = attentionItems(data, now);
   const at = Math.min(state.attentionSelected, Math.max(0, items.length - 1));
-  const lines = [tabBar("attention", width, items.length), ``];
+  const lines = header("attention", data, width, height, items.length, "", false);
   if (!items.length) lines.push(muted("Nada precisa de você agora."), ``);
   // Janela em volta da seleção: fila longa não empurra o item escolhido pra fora da tela.
   const from = Math.max(0, Math.min(at - VISIBLE + 1, items.length - VISIBLE));

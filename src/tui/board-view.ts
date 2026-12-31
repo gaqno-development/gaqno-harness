@@ -2,14 +2,13 @@ import { wrapItems } from "./text.js";
 import { boardRows, groupRunsByEpic, sortRows, type BoardRow, type SortKey } from "../board.js";
 import { boardOf } from "../boards.js";
 import type { EpicProgress } from "../epics.js";
-import { machineText } from "../sysinfo.js";
 import { accent, bold, dim, gradientText, muted, padEndVisible, progressBarColored, selected as selectedStyle, truncateVisible, visibleWidth, warn } from "../theme.js";
 import type { RunRecord } from "../types.js";
 import { latestLimits, providerUsage, renderProviderSparks, renderProviderUsage } from "../usage.js";
 import { attentionItems } from "./attention.js";
 import { fmtActivity, PULSE, SPINNER } from "./format.js";
 import { dockLines, workingLine } from "./dock.js";
-import { tabBar } from "./tabs.js";
+import { header, roomyHeader } from "./header.js";
 import { clip, oneLine, spread } from "./text.js";
 import { anchorSelection, type TuiData, type TuiState } from "./state.js";
 
@@ -131,7 +130,9 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   const twoColumns = width >= 120 && usage.size + limits.size + commits.length > 0;
   const tableWidth = twoColumns ? inner - SIDE_WIDTH - 2 : inner;
   const { columns, nameWidth } = fitColumns(tableWidth);
-  let providerLines: string[] = usage.size + limits.size
+  // O consumo aparece uma vez só: no painel, ou numa linha do topo quando a tela não tem lugar para ele.
+  const summarized = !twoColumns && height < 32;
+  let providerLines: string[] = !summarized && usage.size + limits.size
     ? [muted(`PROVIDERS · JANELA DE 5H`), ...renderProviderUsage(usage, data.budgets, twoColumns ? SIDE_WIDTH : inner, limits, now).split("\n")]
     : [];
   let commitLines: string[] = commits.length ? [muted(`COMMITS RECENTES`), ...commits.slice(0, 5).map((c) => `  ${dim(clip(c, (twoColumns ? SIDE_WIDTH : inner) - 2))}`)] : [];
@@ -144,8 +145,9 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   const notes =
     `${hiddenSort ? muted(` · por ${hiddenSort.label}${arrow}`) : ""}` +
     `${state.paused ? ` ${muted("· ⏸ pausado (p retoma)")}` : ""}`;
-  const brand = `${tabBar("board", inner - visibleWidth(notes), attention)}${notes}`;
-  const masthead = [spread(brand, machineText(), inner), renderProviderSparks(records, now, data.budgets, inner)];
+  const top = header("board", data, inner, height, attention, notes);
+  const masthead = roomyHeader(inner, height) ? top : top.slice(0, 1); // na tela pequena, o respiro é o `gap`
+  if (summarized) masthead.push(renderProviderSparks(records, now, data.budgets, inner));
   const quadros = boardsLine(data, state);
   if (quadros && height >= 16) masthead.push(clip(quadros, inner));
 
@@ -157,7 +159,7 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   const budget = Math.max(1, room - gap.length);
 
   if (!twoColumns) {
-    // Faltou altura: saem os commits, depois o painel de providers (o masthead já resume o consumo).
+    // Faltou altura: saem os commits, depois o painel de providers.
     const table = rows.length + 1;
     const providers = providerLines.length && providerLines.length + 1;
     if (table + providers + commitLines.length + 1 > budget) commitLines = [];
