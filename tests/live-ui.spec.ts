@@ -29,16 +29,16 @@ describe("foco do cartão", () => {
     for (const mode of ["input", "command"] as const) {
       const t = setup({ mode });
       t.ask("a");
-      expect(t.type(["v", "1", "\r"]).taken).toBe(0);
+      expect(t.type(["v", "m", "1", "\r"]).taken).toBe(0);
       expect(t.hub.pending()).toHaveLength(1);
     }
   });
 
-  it("v abre o cartão, 1 e Enter aprovam, e a tela volta sozinha quando a fila acaba", () => {
+  it("Ctrl+P abre o cartão, 1 e Enter aprovam, e a tela volta sozinha quando a fila acaba", () => {
     const t = setup();
     t.ask("a");
     expect(t.type(["1", "\r"]).taken).toBe(0); // sem foco, as teclas seguem para a tela
-    const { ui } = t.type(["v", "1", "\r"]);
+    const { ui } = t.type(["\u0010", "1", "\r"]);
     expect(t.written[1].response.response.behavior).toBe("allow");
     expect(decorateScreen("TELA", ui, t.ctx)).toBe("TELA");
   });
@@ -46,7 +46,7 @@ describe("foco do cartão", () => {
   it("Ctrl+C nunca é tomado, nem com o cartão aberto", () => {
     const t = setup();
     t.ask("a");
-    const { ui } = t.type(["v"]);
+    const { ui } = t.type(["\u0010"]);
     expect(liveKey(ui, "\u0003", t.ctx)).toBeUndefined();
   });
 });
@@ -96,7 +96,7 @@ describe("nada decide por acidente", () => {
   it("texto colado não responde o cartão", () => {
     const t = setup();
     t.ask("a");
-    const { ui } = t.type(["v", ...paste("1\r")]);
+    const { ui } = t.type(["\u0010", ...paste("1\r")]);
     expect(t.hub.pending()).toHaveLength(1);
     expect(ui.permission.choice).toBeUndefined();
     t.type(["1", "\r"], ui); // depois da colagem, a mão volta a valer
@@ -107,7 +107,7 @@ describe("nada decide por acidente", () => {
     const t = setup({ view: "detail", detailKey: "DEMO-1" }, [run({})]);
     expect(t.type(["m", ...paste("um\rdois")]).ui.message?.text).toBe("um dois");
     t.ask("a");
-    expect(t.type(["v", "3", "\r", ...paste("fora\rdo escopo")]).ui.permission.reason).toBe("fora do escopo");
+    expect(t.type(["\u0010", "3", "\r", ...paste("fora\rdo escopo")]).ui.permission.reason).toBe("fora do escopo");
     expect(t.hub.pending()).toHaveLength(1);
   });
 
@@ -116,7 +116,7 @@ describe("nada decide por acidente", () => {
     for (const state of [{ detailUi: { key: "DEMO-1", tab: 2, scroll: 0, prompt } }, { confirm: { kind: "quit", count: 1 } }] as Partial<TuiState>[]) {
       const t = setup({ view: "detail", detailKey: "DEMO-1", ...state }, [run({})]);
       t.ask("a");
-      expect(t.type(["v", "m"]).taken).toBe(0);
+      expect(t.type(["\u0010", "v", "m"]).taken).toBe(0);
     }
   });
 });

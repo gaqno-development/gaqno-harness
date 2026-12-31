@@ -1,0 +1,14 @@
+{"type":"system","subtype":"init","session_id":"sess-0001"}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"","signature":"x"},{"type":"thinking","thinking":"vou delegar a leitura"}]},"parent_tool_use_id":null,"session_id":"sess-0001"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_agent1","name":"Agent","input":{"description":"Ler a.txt","prompt":"Leia a.txt","subagent_type":"general-purpose"}}]},"parent_tool_use_id":null,"session_id":"sess-0001"}
+{"type":"system","subtype":"task_started","task_id":"t1","tool_use_id":"toolu_agent1","description":"Ler a.txt","subagent_type":"general-purpose","is_backgrounded":false,"task_type":"local_agent"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Leia a.txt"}]},"parent_tool_use_id":"toolu_agent1","subagent_type":"general-purpose","task_description":"Ler a.txt"}
+{"type":"system","subtype":"task_progress","task_id":"t1","tool_use_id":"toolu_agent1","description":"Reading a.txt","usage":{"total_tokens":900,"tool_uses":1,"duration_ms":300},"last_tool_name":"Read"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_read1","name":"Read","input":{"file_path":"a.txt"}}]},"parent_tool_use_id":"toolu_agent1","subagent_type":"general-purpose","task_description":"Ler a.txt"}
+{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_read1","type":"tool_result","content":"1\tola mundo"}]},"parent_tool_use_id":"toolu_agent1"}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"raciocinio do subagente"}]},"parent_tool_use_id":"toolu_agent1"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"texto do subagente"}]},"parent_tool_use_id":"toolu_agent1"}
+{"type":"system","subtype":"task_notification","task_id":"t1","tool_use_id":"toolu_agent1","status":"completed","summary":"texto do subagente","usage":{"total_tokens":1200,"tool_uses":1,"duration_ms":1870}}
+{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_agent1","type":"tool_result","content":[{"type":"text","text":"relatorio do subagente"}]}]},"parent_tool_use_id":null}
+{"type":"assistant","message":{"content":[{"type":"text","text":"O arquivo diz ola mundo."}]},"parent_tool_use_id":null}
+{"type":"result","subtype":"success","is_error":false,"result":"O arquivo diz ola mundo.","session_id":"sess-0001","total_cost_usd":0.0042,"usage":{"input_tokens":4,"output_tokens":238}}

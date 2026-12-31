@@ -7,6 +7,8 @@ import { commitInput, editInput, PASTE_START, recallHistory, type InputEditor } 
 import { initialScroll, scrollKey, type ScrollState } from "./scroll.js";
 import type { WorkDiff } from "./detail-data.js";
 import type { DetailUi } from "./detail-state.js";
+import type { SessionsData } from "./session-data.js";
+import { applySessionKey, initialSessionState, type SessionKeyContext, type SessionUiState } from "./session-keys.js";
 
 export interface TuiData {
   records: RunRecord[];
@@ -15,6 +17,8 @@ export interface TuiData {
   v2runs?: HarnessRun[];
   budgets?: import("../usage.js").Budgets;
   detail?: { children: TrackerIssue[]; v2runs: HarnessRun[]; diff?: WorkDiff; events?: TraceEvent[] };
+  /** Dados da view de sessão (lidos à parte, sem esperar o tracker). */
+  sessions?: SessionsData;
 }
 
 export interface ChatEntry {
@@ -26,7 +30,7 @@ export interface TuiState {
   /** Posição na lista ordenada; quem manda é `selectedKey`, e a posição só vale quando a chave não está na lista. */
   selected: number;
   selectedKey?: string;
-  view: "board" | "detail" | "console" | "thinking" | "attention";
+  view: "board" | "detail" | "console" | "thinking" | "attention" | "session";
   detailKey?: string;
   /** Aba, rolagem e aprovação do épico aberto (detail-state.ts). */
   detailUi?: DetailUi;
@@ -55,6 +59,9 @@ export interface TuiState {
   confirm?: { kind: "quit"; count: number } | { kind: "cancel"; targets: CancelTarget[]; index: number };
   /** Aviso de uma linha no rodapé; some na próxima tecla. */
   notice?: string;
+  session: SessionUiState;
+  /** Perguntas ao Maestro ainda sem resposta. */
+  maestroPending: number;
 }
 
 /** Um run que a tecla x pode cancelar, com o nome que o usuário vê na pergunta. */
@@ -70,6 +77,19 @@ export interface KeyContext {
   attentionApprovals?: (string | undefined)[];
   cancelTargets?: CancelTarget[];
   liveRuns?: number;
+  /** A lista e a transcrição, quando a view de sessão está na tela. */
+  session?: SessionKeyContext;
+}
+
+export interface KeyResult {
+  state: TuiState;
+  refresh: boolean;
+  submit?: string;
+  command?: string;
+  /** Id do run a cancelar, já confirmado. */
+  cancel?: string;
+  /** Próxima mensagem da conversa de um agente (view de sessão); `live` = o run em execução que a recebe. */
+  session?: { runId: string; message: string; live?: string };
 }
 
 export const initialTuiState = (): TuiState => ({
@@ -89,6 +109,8 @@ export const initialTuiState = (): TuiState => ({
   frame: 0,
   attentionSelected: 0,
   attentionFrom: "board",
+  session: initialSessionState(),
+  maestroPending: 0,
 });
 
 /**
@@ -147,7 +169,7 @@ export function normalizeKey(sequence: string, key?: { name?: string; ctrl?: boo
 }
 
 /** Redutor puro de teclas: testável sem TTY. `submit` = mensagem pro Maestro; `command` = comando pra executar sem sair da TUI. */
-export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ctx: KeyContext = {}): { state: TuiState; refresh: boolean; submit?: string; command?: string; cancel?: string } {
+export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ctx: KeyContext = {}): KeyResult {
   const key = SS3_TO_CSI[rawKey] ?? rawKey;
   const next: TuiState = { ...anchorSelection(state, epicKeys), chat: [...state.chat], notice: undefined };
   let refresh = false;
@@ -157,6 +179,19 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
   if (key === "\u0003") {
     next.quit = true;
     return { state: next, refresh, submit, command };
+  }
+
+  if (next.confirm) {
+    const asked = next.confirm;
+    next.confirm = undefined;
+    if (key === "s" && asked.kind === "quit") next.quit = true;
+    else if (key === "s" && asked.kind === "cancel") return { state: next, refresh, cancel: asked.targets[asked.index].id };
+    else if (key === "x" && asked.kind === "cancel") next.confirm = { ...asked, index: (asked.index + 1) % asked.targets.length };
+    return { state: next, refresh };
+  }
+
+  if (next.view === "session" && next.mode === "nav" && !next.help) {
+    return applySessionKey(next, key, ctx.session ?? { items: [], total: 0, viewport: 1 }, (s, k) => applyKey(s, k, epicKeys, ctx));
   }
 
   const typing = next.mode === "input" || next.mode === "command" ? next.mode : undefined;
@@ -171,15 +206,6 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     const { editor } = editInput(inputEditor(next), key);
     next.edit = editor.paste === undefined ? {} : { paste: editor.paste };
     return { state: next, refresh, submit, command };
-  }
-
-  if (next.confirm) {
-    const asked = next.confirm;
-    next.confirm = undefined;
-    if (key === "s" && asked.kind === "quit") next.quit = true;
-    else if (key === "s" && asked.kind === "cancel") return { state: next, refresh, cancel: asked.targets[asked.index].id };
-    else if (key === "x" && asked.kind === "cancel") next.confirm = { ...asked, index: (asked.index + 1) % asked.targets.length };
-    return { state: next, refresh };
   }
 
   if (typing) {
@@ -297,6 +323,13 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
   }
 
   switch (key) {
+    case "\t":
+      if (next.view === "board") {
+        next.view = "session";
+        next.input = next.session.draft;
+        next.edit = {};
+      }
+      break;
     case "q":
       // Sair encerra os agentes desta TUI: com trabalho em curso, pergunta antes.
       if (ctx.liveRuns) next.confirm = { kind: "quit", count: ctx.liveRuns };

@@ -11,7 +11,8 @@ import type { TuiState } from "./state.js";
  * focado e a linha de mensagem para um agente em execução. O loop entrega
  * cada tecla aqui primeiro; `undefined` devolve a tecla para a tela.
  */
-export const PERMISSION_KEY = "v";
+/** Ctrl+P: não é letra, então abre o cartão até com o input em foco. */
+export const PERMISSION_KEY = "\u0010";
 export const MESSAGE_KEY = "m";
 
 export interface LiveUi {
@@ -31,8 +32,9 @@ export interface LiveScreen {
 
 export const initialLiveUi = (): LiveUi => ({ permission: initialPermissionUi() });
 
-/** Alguém está escrevendo ou respondendo uma pergunta na tela de baixo: nenhuma tecla é desviada. */
-const typing = (s: TuiState) => s.mode === "input" || s.mode === "command" || Boolean(s.confirm || s.detailUi?.prompt) || s.edit.paste !== undefined;
+/** Pergunta aberta ou colagem em curso na tela de baixo: nenhuma tecla é desviada. */
+const answering = (s: TuiState) => Boolean(s.confirm || s.detailUi?.prompt) || s.edit.paste !== undefined;
+const typing = (s: TuiState) => s.mode === "input" || s.mode === "command";
 const inEpic = (s: TuiState) => (s.view === "detail" || s.view === "thinking") && Boolean(s.detailKey);
 
 /** Abre a linha de mensagem para um run. É o ponto de entrada de outra tela (a view de sessão). */
@@ -66,8 +68,9 @@ export function liveKey(ui: LiveUi, key: string, ctx: LiveScreen): LiveUi | unde
     if (result.answer) hub.respond(result.answer.key, result.answer.decision);
     return { ...ui, permission: syncPermission(result.ui, hub.pending()) };
   }
-  if (typing(state)) return undefined;
+  if (answering(state)) return undefined;
   if (key === PERMISSION_KEY && hub.pending().length) return { ...ui, notice: undefined, permission: openPermission(hub.pending()) };
+  if (typing(state)) return undefined;
   if (key === MESSAGE_KEY && state.mode === "nav" && inEpic(state)) {
     const target = hub.sessions().filter((s) => s.epic === state.detailKey).pop();
     if (target) return openMessage(ui, target);
@@ -85,7 +88,7 @@ export function bannerLines(ui: LiveUi, ctx: LiveScreen): string[] {
   if (pending.length) {
     const label = pending.length === 1 ? "1 pedido de permissão" : `${pending.length} pedidos de permissão`;
     const who = [...new Set(pending.map((p) => cleanLine(p.agent)))].join(", ");
-    lines.push(`${warn(bold(`▲ ${label}`))} ${typing(state) || ui.message ? muted(`· termine de digitar e aperte ${PERMISSION_KEY}`) : `· ${PERMISSION_KEY}: ver`} ${muted(`· ${who}`)}`);
+    lines.push(`${warn(bold(`▲ ${label}`))} · Ctrl+P: ver ${muted(`· ${who}`)}`);
   }
   if (ui.message) lines.push(`${bold(`mensagem para ${cleanLine(ui.message.agent)}`)} ${muted(">")} ${tail(cleanLine(ui.message.text), Math.floor(size.width / 2))}▌ ${dim("Enter envia · Esc cancela")}`);
   if (ui.notice) lines.push(muted(ui.notice));

@@ -195,7 +195,7 @@ async function decide(request: import("./tui.js").RunDecision & { commitMessage?
 async function maestroAnswer(
   message: string,
   history: import("./tui.js").ChatEntry[],
-  opts?: { background?: boolean; live?: LiveHub },
+  opts?: { background?: boolean; live?: LiveHub; onEvents?: (events: import("./transcript.js").TranscriptEvent[]) => void },
 ): Promise<string> {
   const { askMaestro, buildMaestroContext, logMaestro } = await import("./maestro.js");
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), "maestro");
@@ -223,7 +223,7 @@ async function maestroAnswer(
   }
   const logPath = join(RUNS_DIR, "..", "maestro.jsonl");
   await logMaestro(logPath, { role: "user", text: message });
-  const { reply, actions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts });
+  const { reply, actions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts, onEvents: opts?.onEvents });
   if (opts?.live?.closed) return reply; // a TUI fechou enquanto o Maestro pensava: despacho sem tela não sai
   const notes: string[] = [];
   for (const action of actions.slice(0, 2)) {
@@ -305,19 +305,35 @@ function stopAgentsOnSignals(): void {
   }
 }
 
+/** Os plugins que o agente do run declara, para a continuação carregar os mesmos. */
+async function agentPluginDirs(record: RunRecord): Promise<string[] | undefined> {
+  const agent = await loadAgent(join(HARNESS_DIR, "agents"), record.agent).catch(() => undefined);
+  if (!agent?.plugins?.length) return undefined;
+  const { discoverPlugins, resolvePluginDirs } = await import("./plugins.js");
+  return resolvePluginDirs(await discoverPlugins(), agent.plugins).dirs;
+}
+
 /** O destino de quem abre o harness: o dashboard TUI (ou o board estático sem TTY). */
 async function openDashboard(): Promise<void> {
   if (process.stdout.isTTY) {
     const { runTui } = await import("./tui.js");
     const { LiveHub } = await import("./live.js");
+    const { SessionStore, continueRun, withMaestroTranscript } = await import("./tui/session-data.js");
+    const { openTranscript } = await import("./transcript.js");
     const live = (liveHub = new LiveHub());
+    // Uma transcrição do main por abertura da TUI: é o que o Maestro também lembra da conversa.
+    const mainPath = join(RUNS_DIR, "..", "maestro", `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}.jsonl`);
+    const mainLog = openTranscript(mainPath);
+    const store = new SessionStore(RUNS_DIR, mainPath);
     await runTui(loadBoardData, {
-      onMaestro: (message, history) => maestroAnswer(message, history, { background: true, live }),
+      onMaestro: (message, history) => withMaestroTranscript(mainLog, message, (onEvents) => maestroAnswer(message, history, { background: true, live, onEvents })),
       onCommand: tuiCommand,
       onCancel: cancelRun,
       onDecide: decide,
       liveRuns: () => liveRunCount() + capturedCount(),
       live,
+      loadSessions: (open) => store.load(open),
+      onSessionMessage: (id, message) => continueRun(RUNS_DIR, id, message, { getProvider, pluginDirs: agentPluginDirs, live }),
     });
     const stopped = await shutdown();
     if (stopped) console.log(`[harness] ${stopped} agente(s) cancelado(s) na saída.`);

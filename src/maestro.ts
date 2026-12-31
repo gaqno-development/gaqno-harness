@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { fmtDay } from "./epics.js";
 import type { EpicProgress } from "./epics.js";
 import type { HarnessRun } from "./contract.js";
+import type { TranscriptEvent } from "./transcript.js";
 import { runOutcome, type Provider, type RunRecord } from "./types.js";
 
 /**
@@ -103,7 +104,7 @@ export async function askMaestro(
   message: string,
   history: { role: "user" | "maestro"; text: string }[],
   context: string,
-  deps: { provider: Provider; agentPrompt: string; skills: string[] },
+  deps: { provider: Provider; agentPrompt: string; skills: string[]; onEvents?: (events: TranscriptEvent[]) => void },
 ): Promise<{ reply: string; actions: MaestroAction[] }> {
   const historyText = history
     .slice(-6)
@@ -121,7 +122,7 @@ export async function askMaestro(
     ``,
     `Responda como o Maestro: curto, direto, com os dados do retrato (nunca invente número que não está nele). Se a ação certa for despachar trabalho, emita ao final uma linha por despacho no formato EXATO: [[dispatch: agente=<nome>, epico=<KEY>, tarefa=<o que fazer>]] — o harness executa e registra. Sem despacho necessário, não emita a linha.`,
   ].join("\n");
-  const result = await deps.provider.run({ prompt, cwd: process.cwd() });
+  const result = await deps.provider.run({ prompt, cwd: process.cwd(), onEvents: deps.onEvents });
   if (result.exitCode !== 0) throw new Error(`o provedor do Maestro respondeu exit ${result.exitCode}: ${result.text.slice(0, 200)}`);
   return { reply: stripActions(result.text), actions: parseMaestroActions(result.text) };
 }

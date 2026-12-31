@@ -87,7 +87,7 @@ function wrapItems(items: string[], width: number): string[] {
   return lines;
 }
 
-const SHORT_HELP = ["Enter: abrir", ": comando exato", "i: conversa com o Maestro", "g: atenção", "s: ordenar", "?: ajuda", "q: sair"];
+const SHORT_HELP = ["Tab: agentes", "Enter: abrir", ": comando exato", "i: conversa com o Maestro", "g: atenção", "s: ordenar", "?: ajuda", "q: sair"];
 
 /** Cabeçalho da tabela + 1 épico + indicador de rolagem: o mínimo que ainda é um board. */
 const MIN_TABLE = 3;

@@ -155,7 +155,7 @@ describe("cancelamento de run de outro processo", () => {
     await writeFile(join(dir, `${id}.cancel`), "");
     expect(await waitClosed(dir, id, 3_000)).toBe(true);
     expect((await promise).status).toBe("cancelled");
-    expect(await readdir(dir)).toEqual([`${id}.json`]);
+    expect((await readdir(dir)).sort()).toEqual([`${id}.json`, `${id}.jsonl`]); // record e transcrição ficam; o pedido some
   });
 });
 

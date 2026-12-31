@@ -8,7 +8,9 @@ import { applyDetailKey, detailUi, type RunDecision } from "./detail-state.js";
 import { detailScroll } from "./detail-view.js";
 import { attentionItems, cancelTargets } from "./attention.js";
 import { renderTui } from "./render.js";
-import { anchorSelection, applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData } from "./state.js";
+import type { SessionsData } from "./session-data.js";
+import { sessionKeyContext } from "./session-view.js";
+import { anchorSelection, applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData, type TuiState } from "./state.js";
 
 /** Os índices das linhas que mudaram entre dois frames — o redraw escreve só elas. */
 export function diffLines(prev: string[], next: string[]): number[] {
@@ -25,12 +27,13 @@ export function diffLines(prev: string[], next: string[]): number[] {
  * ESC[K, quando a linha nova é mais curta que a do frame anterior, o
  * resto da antiga fica vazando na tela — foi o que o print do Gabriel
  * mostrou ("desenvolvimentoto", cabeçalhos sobrepostos). Tab e outros
- * controles saem: moveriam o cursor sem entrar na conta da largura.
+ * controles saem: moveriam o cursor sem entrar na conta da largura. Escape
+ * só passa se for cor: o resto viria da saída de um agente.
  */
 export function frameLines(content: string, cols: number): string {
   return content
     .split("\n")
-    .map((line) => truncateVisible(line.replace(/\t/g, "  ").replace(/[\x00-\x1a\x1c-\x1f\x7f]/g, ""), cols) + "\x1b[K")
+    .map((line) => truncateVisible(line.replace(/\t/g, "  ").replace(/[\x00-\x1a\x1c-\x1f\x7f]/g, "").replace(/\x1b(?!\[[0-9;]*m)/g, ""), cols) + "\x1b[K")
     .join("\n");
 }
 
@@ -64,9 +67,13 @@ export async function runTui(
     liveRuns?: () => number;
     /** Permissões e mensagens dos agentes que rodam neste processo. */
     live?: LiveHub;
+    /** Leitura local da view de sessão, chamada a cada meio segundo com ela na tela. */
+    loadSessions?: (open: string) => SessionsData;
+    /** Continua a conversa de um run terminado; resolve quando o run nasceu. */
+    onSessionMessage?: (runId: string, message: string) => Promise<void>;
   },
 ): Promise<void> {
-  let state = initialTuiState();
+  let state: TuiState = { ...initialTuiState(), view: "session" }; // a conversa é a entrada; Tab leva ao board
   const stdin = process.stdin;
   process.stdout.write(ENTER_SCREEN);
   const { splashFrames } = await import("../ascii.js");
@@ -110,10 +117,14 @@ export async function runTui(
     // Um tick ruim (spawn que falha, tracker que cai) nunca derruba a
     // TUI: mantém o último quadro bom e tenta de novo no próximo tick.
     try {
-      data = await load({ detailKey: state.view === "detail" || state.view === "thinking" ? state.detailKey : undefined });
+      const loaded = await load({ detailKey: state.view === "detail" || state.view === "thinking" ? state.detailKey : undefined });
+      data = { ...loaded, sessions: data.sessions };
     } catch {
       // quadro anterior preservado
     }
+  };
+  const refreshSessions = () => {
+    if (opts?.loadSessions) data = { ...data, sessions: { ...opts.loadSessions(state.session.open), live: hub?.sessions().map((s) => s.runId) } };
   };
   const onResize = () => {
     forceFull = true;
@@ -124,6 +135,11 @@ export async function runTui(
     if (!state.paused && state.mode !== "input" && state.mode !== "command") await reload();
     draw();
   }, 1_000);
+  const sessionTimer = setInterval(() => {
+    if (state.view !== "session") return;
+    refreshSessions();
+    draw();
+  }, 500);
 
   let suspended = false;
   const offLive = hub?.onChange(() => {
@@ -161,24 +177,44 @@ export async function runTui(
         }
         return;
       }
+      const inSession = state.view === "session";
+      const before = state.session.open;
       const queue = attentionItems(data, Date.now());
       const result = applyKey(state, seq, boardKeys(data, state), {
         attentionKeys: queue.map((item) => item.epicKey),
         attentionApprovals: queue.map((item) => (item.kind === "approval" ? item.id : undefined)),
         cancelTargets: cancelTargets(data.records, state.detailKey, Date.now()),
         liveRuns: opts?.liveRuns?.(),
+        session: inSession ? sessionKeyContext(data, state, Date.now(), size.cols, size.rows) : undefined,
       });
       state = result.state;
+      if (state.view === "session" && (!inSession || state.session.open !== before)) refreshSessions();
       if (state.edit.paste !== undefined && !state.quit) return; // redesenha uma vez, no fim da colagem
       if (result.submit) {
         const message = result.submit;
-        draw();
-        const reply = opts?.onMaestro
-          ? await opts.onMaestro(message, state.chat).catch((err) => `⚠ ${(err as Error).message}`)
+        state = { ...state, maestroPending: state.maestroPending + 1 };
+        const answer = opts?.onMaestro
+          ? opts.onMaestro(message, state.chat).catch((err) => `⚠ ${(err as Error).message}`)
           : "O Maestro não está ligado neste contexto.";
-        // Só sai de "thinking": quem já digita outra coisa não perde o input, nem vê o resto do texto virar atalho.
-        state = { ...state, mode: state.mode === "thinking" ? "nav" : state.mode, chat: [...state.chat, { role: "maestro", text: reply }] };
+        refreshSessions();
+        draw();
+        const reply = await answer;
+        refreshSessions();
+        // Só sai da espera do board; quem já está digitando em outro lugar não perde o modo.
+        state = { ...state, maestroPending: state.maestroPending - 1, mode: state.mode === "thinking" ? "nav" : state.mode, chat: [...state.chat, { role: "maestro", text: reply }] };
         await reload();
+      } else if (result.session) {
+        const { runId, message, live } = result.session;
+        draw();
+        const failure = live
+          ? (hub?.send(live, message) ? undefined : "o agente acabou de encerrar; Enter de novo continua a conversa")
+          : opts?.onSessionMessage
+          ? await opts.onSessionMessage(runId, message).then(() => undefined, (err) => (err as Error).message)
+          : "a continuação não está ligada neste contexto";
+        refreshSessions();
+        // Falhou: o texto volta pro input (se a pessoa não começou outro) e o motivo aparece.
+        const restore = failure && !state.input && state.view === "session" && state.session.open === runId;
+        state = { ...state, input: restore ? message : state.input, edit: restore ? {} : state.edit, session: { ...state.session, sending: undefined, notice: failure ? `não enviado · ${failure}` : undefined } };
       } else if (result.command) {
         const line = result.command;
         draw();
@@ -211,7 +247,8 @@ export async function runTui(
         const message = opts?.onCancel
           ? await opts.onCancel(result.cancel).catch((err) => `⚠ ${(err as Error).message}`)
           : "Cancelamento não está ligado neste contexto.";
-        state = { ...state, view: "console", output: { title: "⛔ cancelar run", lines: message.split("\n") } };
+        if (state.view === "session") state = { ...state, session: { ...state.session, notice: message.split("\n")[0] } };
+        else state = { ...state, view: "console", output: { title: "⛔ cancelar run", lines: message.split("\n") } };
         await reload();
       } else if (result.refresh) {
         await reload();
@@ -224,6 +261,7 @@ export async function runTui(
 
   clearInterval(timer);
   offLive?.();
+  clearInterval(sessionTimer);
   process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
   stdin.pause(); // solta o teclado: com o stdin aberto, o processo não encerra depois do q

@@ -1,3 +1,5 @@
+import type { TranscriptEvent } from "./transcript.js";
+
 /** Tipos centrais do harness. Um Provider executa um prompt; um Agent declara quem executa e com que papel. */
 
 /** Quanto uma etapa pode durar antes de o harness encerrar o agente. */
@@ -17,7 +19,11 @@ export interface ProviderRunInput {
   pluginDirs?: string[];
   timeoutMs?: number;
   /** Progresso ao vivo: o provider chama com o texto/thinking/atividade parciais conforme o stream chega. */
-  onProgress?: (partial: { text?: string; thinking?: string; activity?: string }) => void | Promise<void>;
+  onProgress?: (partial: { text?: string; thinking?: string; activity?: string; sessionId?: string }) => void | Promise<void>;
+  /** Eventos da transcrição conforme o stream chega (provider sem stream não chama). */
+  onEvents?: (events: TranscriptEvent[]) => void;
+  /** Sessão do provider a retomar: o prompt vira a próxima mensagem dela. Só vale com `resumable`. */
+  resume?: string;
   /** O provider registra aqui como encerrar o trabalho (e o processo, quando há um): é o que permite cancelar o run. */
   onChild?: (kill: () => void, child?: ProcessRef) => void;
   /** Canal vivo com a TUI (permissões e mensagens). Só existe quando há tela neste processo para responder. */
@@ -35,6 +41,8 @@ export interface ProviderRunResult {
   costUsd?: number;
   /** Tokens consumidos (input+output) quando o provedor reporta; alimenta o circuit breaker de orçamento do v2. */
   tokensUsed?: number;
+  /** A sessão do provider, para continuar a conversa depois. */
+  sessionId?: string;
   /** CPU do processo filho (ms de usuário+sistema, via /proc no Linux). Ausente em provedor via API. */
   cpuMs?: number;
   /** Pico de memória residente do processo filho em MB (VmHWM do /proc). Ausente em provedor via API. */
@@ -43,6 +51,8 @@ export interface ProviderRunResult {
 
 export interface Provider {
   id: string;
+  /** O provider sabe retomar uma sessão pelo id (ProviderRunInput.resume). */
+  resumable?: boolean;
   /** Checagem barata de disponibilidade (binário no PATH ou chave no ambiente). */
   available(): Promise<{ ok: boolean; detail: string }>;
   run(input: ProviderRunInput): Promise<ProviderRunResult>;
@@ -80,6 +90,12 @@ export interface RunRecord {
   /** Calculado na leitura, nunca gravado: o run está em running e o processo dono morreu. */
   orphan?: boolean;
   task: string;
+  /** Sessão do provider; com ela a conversa deste run pode continuar. */
+  sessionId?: string;
+  /** Id do run que este continua (a mesma conversa, uma mensagem depois). */
+  continues?: string;
+  /** Onde o run executou: a retomada precisa ser no mesmo diretório. */
+  cwd?: string;
   startedAt: string;
   /** Último sinal de vida: regravado a cada progresso do provider (o "heartbeat" do run). */
   updatedAt?: string;

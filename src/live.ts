@@ -96,6 +96,8 @@ export interface LiveContext {
   agent: string;
   epic?: string;
   task?: string;
+  /** A pessoa falou com o agente no meio do trabalho: o CLI não ecoa isso no stream. */
+  onMessage?: (text: string) => void;
 }
 
 interface Pipe {
@@ -198,6 +200,7 @@ export class LiveSession {
     clearTimeout(this.drain);
     this.turnOpen = true;
     this.extraMessage = true;
+    this.ctx.onMessage?.(text);
     return true;
   }
 
