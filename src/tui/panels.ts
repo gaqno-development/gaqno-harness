@@ -1,6 +1,7 @@
 import { machineLine } from "../sysinfo.js";
-import { accent, bold, dim, muted, warn } from "../theme.js";
-import { elapsed, fmtDuration, heartbeat } from "./format.js";
+import { accent, bold, dim, muted } from "../theme.js";
+import { elapsed, heartbeatLabel } from "./format.js";
+import { runOutcome } from "../types.js";
 import type { TuiData, TuiState } from "./state.js";
 
 export function chatLines(state: TuiState, spin: string): string[] {
@@ -44,12 +45,9 @@ export function renderThinking(data: TuiData, state: TuiState, now: number): str
   if (!run) {
     lines.push(muted(`nenhum run neste épico ainda — sem thinking pra mostrar`));
   } else {
-    const status = run.status === "running" ? accent(`rodando há ${elapsed(run, now)}`) : run.exitCode === 0 ? "concluído" : `exit ${run.exitCode}`;
+    const status = run.status === "running" ? accent(`rodando há ${elapsed(run, now)}`) : runOutcome(run) === "cancelled" ? "⛔ cancelado" : run.exitCode === 0 ? "concluído" : `exit ${run.exitCode}`;
     lines.push(`${bold(run.agent)} ${muted(`via ${run.provider} · ${status}`)}`);
-    if (run.status === "running") {
-      const hb = heartbeat(run, now);
-      lines.push(hb.stale ? warn(`⚠ sem sinal há ${fmtDuration(hb.ageMs)} — pode estar empacado (uma ferramenta longa também fica quieta; confira o processo)`) : muted(`último sinal há ${fmtDuration(hb.ageMs)}`));
-    }
+    if (run.status === "running") lines.push(heartbeatLabel(run, now));
     lines.push(muted(run.task.slice(0, 100)), ``);
     if (run.activity) lines.push(`🔧 ${muted("agora:")} ${run.activity}`, ``);
     if (run.thinking) {

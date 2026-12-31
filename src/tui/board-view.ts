@@ -81,8 +81,8 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
     ``,
     dim(
       state.help
-        ? "↑/↓ ou j/k: navegar · Enter/→: abrir o épico (agentes ao vivo) · s: ordenar por outra coluna · S: inverter a ordem · i: falar com o Maestro · :: rodar um comando sem sair (roster, preset install, dispatch…) · r: atualizar · p: pausar · q: sair"
-        : "Enter: abrir épico · s: ordenar · i: Maestro · :: comando · ?: ajuda · q: sair",
+        ? "↑/↓ ou j/k: navegar · Enter/→: abrir o épico (agentes ao vivo) · s: ordenar por outra coluna · S: inverter a ordem · g: o que precisa de você (aprovação, empacado, falha) · i: falar com o Maestro · :: rodar um comando sem sair (roster, preset install, dispatch…) · r: atualizar · p: pausar · q: sair"
+        : "Enter: abrir épico · s: ordenar · g: atenção · i: Maestro · :: comando · ?: ajuda · q: sair",
     ),
   );
   return lines.join("\n");

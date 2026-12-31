@@ -1,5 +1,14 @@
 /** Tipos centrais do harness. Um Provider executa um prompt; um Agent declara quem executa e com que papel. */
 
+/** Quanto uma etapa pode durar antes de o harness encerrar o agente. */
+export const STEP_TIMEOUT_MS = 30 * 60_000;
+
+/** Um processo identificado de verdade: o PID e o instante em que nasceu (o número sozinho é reaproveitado). */
+export interface ProcessRef {
+  pid: number;
+  start: string;
+}
+
 export interface ProviderRunInput {
   prompt: string;
   model?: string;
@@ -9,8 +18,8 @@ export interface ProviderRunInput {
   timeoutMs?: number;
   /** Progresso ao vivo: o provider chama com o texto/thinking/atividade parciais conforme o stream chega. */
   onProgress?: (partial: { text?: string; thinking?: string; activity?: string }) => void | Promise<void>;
-  /** O provider registra aqui a função que mata o processo filho — é o que permite cancelar o run. */
-  onChild?: (kill: () => void) => void;
+  /** O provider registra aqui como encerrar o trabalho (e o processo, quando há um): é o que permite cancelar o run. */
+  onChild?: (kill: () => void, child?: ProcessRef) => void;
 }
 
 export interface ProviderRunResult {
@@ -57,10 +66,17 @@ export interface RunRecord {
   mode: "run" | "dispatch" | "improve";
   /** Chave do épico no tracker (ex.: GAQ-123) quando o run nasce de um despacho de épico. */
   epic?: string;
-  /** "running" enquanto o provedor executa (record gravado no início e regravado no fim); ausente = done (records antigos). */
-  status?: "running" | "done";
-  /** O run foi cancelado pelo usuário (processo morto ou órfão limpo). */
+  /** "running" enquanto o provedor executa (record gravado no início e regravado no fim); ausente = done (records antigos). Leia pelo `runOutcome`. */
+  status?: "running" | "done" | "cancelled";
+  /** O run foi cancelado pelo usuário. Nos records antigos é a única marca, com status "done". */
   cancelled?: boolean;
+  /** O processo do harness dono do run, e quando ele nasceu. */
+  pid?: number;
+  pidStart?: string;
+  /** O processo do agente, quando o provider roda um. */
+  child?: ProcessRef;
+  /** Calculado na leitura, nunca gravado: o run está em running e o processo dono morreu. */
+  orphan?: boolean;
   task: string;
   startedAt: string;
   /** Último sinal de vida: regravado a cada progresso do provider (o "heartbeat" do run). */
@@ -76,4 +92,13 @@ export interface RunRecord {
   cpuMs?: number;
   peakMemMb?: number;
   output: string;
+}
+
+export type RunOutcome = "running" | "ok" | "failed" | "cancelled";
+
+/** O desfecho do run. Cancelado não é falha nem entrega, seja qual for o exit code do agente interrompido. */
+export function runOutcome(r: RunRecord): RunOutcome {
+  if (r.status === "running") return "running";
+  if (r.status === "cancelled" || r.cancelled) return "cancelled";
+  return r.exitCode === 0 ? "ok" : "failed";
 }

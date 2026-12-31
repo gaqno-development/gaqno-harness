@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { isStopping, processStart, supervise } from "./children.js";
 import { parseCpuTicks, parseVmHwmKb } from "./sysinfo.js";
-import type { Provider, ProviderRunInput, ProviderRunResult } from "./types.js";
+import { STEP_TIMEOUT_MS, type Provider, type ProviderRunInput, type ProviderRunResult } from "./types.js";
 
 interface CaptureResult {
   stdout: string;
@@ -16,11 +17,16 @@ interface CaptureResult {
  * VmHWM (pico de RAM) a cada 200ms e lê utime+stime no fim. Fora do
  * Linux, os campos voltam ausentes — nunca estimados.
  */
-function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = 1_800_000, onStdoutChunk?: (chunk: string) => void, env?: NodeJS.ProcessEnv, onChild?: (kill: () => void) => void): Promise<CaptureResult> {
+function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = STEP_TIMEOUT_MS, onStdoutChunk?: (chunk: string) => void, env?: NodeJS.ProcessEnv, onChild?: ProviderRunInput["onChild"]): Promise<CaptureResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: env ?? process.env });
-    onChild?.(() => child.kill("SIGTERM"));
-    const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
+    if (isStopping()) return reject(new Error("o harness está encerrando: nenhum agente novo começa."));
+    // Grupo próprio: o Ctrl+C do terminal chega só ao harness, que encerra
+    // o agente e os filhos dele em ordem (ver children.ts).
+    const child = spawn(cmd, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: env ?? process.env, detached: process.platform !== "win32" });
+    const terminate = supervise(child);
+    const start = child.pid ? processStart(child.pid) : undefined;
+    onChild?.(() => terminate("SIGINT"), child.pid && start ? { pid: child.pid, start } : undefined);
+    const timer = setTimeout(() => terminate("SIGTERM"), timeoutMs);
     let stdout = "";
     let stderr = "";
     let peakKb = 0;
@@ -215,7 +221,10 @@ export const openRouterProvider: Provider = {
     const key = process.env.OPENROUTER_API_KEY;
     if (!key) throw new Error("OPENROUTER_API_KEY não definida no ambiente.");
     const model = input.model ?? "deepseek/deepseek-chat";
+    const abort = new AbortController();
+    input.onChild?.(() => abort.abort());
     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      signal: abort.signal,
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({ model, messages: [{ role: "user", content: input.prompt }], usage: { include: true } }),
@@ -273,11 +282,13 @@ export const ollamaProvider: Provider = {
     const host = process.env.OLLAMA_HOST ?? "http://localhost:11434";
     const model = input.model ?? process.env.OLLAMA_MODEL ?? "llama3.1";
     const started = Date.now();
+    const abort = new AbortController();
+    input.onChild?.(() => abort.abort());
     const res = await fetch(`${host}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model, messages: [{ role: "user", content: input.prompt }], stream: false }),
-      signal: AbortSignal.timeout(input.timeoutMs ?? 1_800_000),
+      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(input.timeoutMs ?? STEP_TIMEOUT_MS)]),
     });
     if (!res.ok) {
       return { text: `Ollama respondeu ${res.status}: ${(await res.text()).slice(0, 300)}`, exitCode: 1, durationMs: Date.now() - started, costUsd: 0 };

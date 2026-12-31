@@ -20,7 +20,7 @@ export interface ChatEntry {
 
 export interface TuiState {
   selected: number;
-  view: "board" | "detail" | "console" | "thinking";
+  view: "board" | "detail" | "console" | "thinking" | "attention";
   detailKey?: string;
   mode: "nav" | "input" | "thinking" | "command" | "executing";
   input: string;
@@ -32,6 +32,26 @@ export interface TuiState {
   help: boolean;
   quit: boolean;
   frame: number;
+  /** A posição na fila de atenção e a tela pra onde o Esc volta. */
+  attentionSelected: number;
+  attentionFrom: Exclude<TuiState["view"], "attention">;
+  /** Pergunta aberta: só `s` confirma. O alvo é congelado aqui, então o que o usuário leu é o que será cancelado. */
+  confirm?: { kind: "quit"; count: number } | { kind: "cancel"; targets: CancelTarget[]; index: number };
+  /** Aviso de uma linha no rodapé; some na próxima tecla. */
+  notice?: string;
+}
+
+/** Um run que a tecla x pode cancelar, com o nome que o usuário vê na pergunta. */
+export interface CancelTarget {
+  id: string;
+  label: string;
+}
+
+/** O que o redutor precisa saber dos dados, calculado por quem chama. */
+export interface KeyContext {
+  attentionKeys?: (string | undefined)[];
+  cancelTargets?: CancelTarget[];
+  liveRuns?: number;
 }
 
 export const initialTuiState = (): TuiState => ({
@@ -46,6 +66,8 @@ export const initialTuiState = (): TuiState => ({
   help: false,
   quit: false,
   frame: 0,
+  attentionSelected: 0,
+  attentionFrom: "board",
 });
 
 const SS3_TO_CSI: Record<string, string> = {
@@ -82,17 +104,25 @@ export function normalizeKey(sequence: string, key?: { name?: string; ctrl?: boo
 }
 
 /** Redutor puro de teclas: testável sem TTY. `submit` = mensagem pro Maestro; `command` = comando pra executar sem sair da TUI. */
-export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): { state: TuiState; refresh: boolean; submit?: string; command?: string; cancel?: boolean } {
+export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ctx: KeyContext = {}): { state: TuiState; refresh: boolean; submit?: string; command?: string; cancel?: string } {
   const key = SS3_TO_CSI[rawKey] ?? rawKey;
-  const next: TuiState = { ...state, chat: [...state.chat] };
+  const next: TuiState = { ...state, chat: [...state.chat], notice: undefined };
   let refresh = false;
-  let cancel = false;
   let submit: string | undefined;
   let command: string | undefined;
 
   if (key === "\u0003") {
     next.quit = true;
     return { state: next, refresh, submit, command };
+  }
+
+  if (next.confirm) {
+    const asked = next.confirm;
+    next.confirm = undefined;
+    if (key === "s" && asked.kind === "quit") next.quit = true;
+    else if (key === "s" && asked.kind === "cancel") return { state: next, refresh, cancel: asked.targets[asked.index].id };
+    else if (key === "x" && asked.kind === "cancel") next.confirm = { ...asked, index: (asked.index + 1) % asked.targets.length };
+    return { state: next, refresh };
   }
 
   if (next.mode === "input" || next.mode === "command") {
@@ -127,6 +157,35 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
     return { state: next, refresh, submit, command };
   }
 
+  if (key === "g" && next.view !== "attention") {
+    next.attentionFrom = next.view;
+    next.attentionSelected = 0;
+    next.view = "attention";
+    return { state: next, refresh: true };
+  }
+
+  if (next.view === "attention") {
+    const queue = ctx.attentionKeys ?? [];
+    const last = Math.max(0, queue.length - 1);
+    const at = Math.min(next.attentionSelected, last);
+    if (key === "\u001b" || key === "\u001b[D") {
+      next.view = next.attentionFrom;
+      return { state: next, refresh: true };
+    }
+    if (key === "j" || key === "\u001b[B") next.attentionSelected = Math.min(at + 1, last);
+    if (key === "k" || key === "\u001b[A") next.attentionSelected = Math.max(at - 1, 0);
+    if (key === "\r" || key === "\u001b[C") {
+      const epic = queue[at];
+      if (epic) {
+        next.view = "detail";
+        next.detailKey = epic;
+        return { state: next, refresh: true };
+      }
+      if (queue.length) next.notice = "Este run não tem épico: não há tela pra abrir.";
+      return { state: next, refresh };
+    }
+  }
+
   if (next.view === "console") {
     if (key === "\u001b" || key === "\u001b[D" || key === "\r" || key === "q") {
       next.view = "board";
@@ -150,13 +209,17 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
   }
 
   if (next.view === "detail" && key === "x") {
-    cancel = true;
-    return { state: next, refresh, submit, command, cancel };
+    const targets = ctx.cancelTargets ?? [];
+    if (targets.length) next.confirm = { kind: "cancel", targets, index: 0 };
+    else next.notice = `Nenhum run rodando em ${next.detailKey}: nada pra cancelar.`;
+    return { state: next, refresh };
   }
 
   switch (key) {
     case "q":
-      next.quit = true;
+      // Sair encerra os agentes desta TUI: com trabalho em curso, pergunta antes.
+      if (ctx.liveRuns) next.confirm = { kind: "quit", count: ctx.liveRuns };
+      else next.quit = true;
       break;
     case "i":
       next.mode = "input";

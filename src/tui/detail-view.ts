@@ -1,10 +1,10 @@
 import type { HarnessRun } from "../contract.js";
 import { fmtDayFull } from "../epics.js";
 import { machineLine } from "../sysinfo.js";
-import { accent, bold, dim, muted, progressBarColored, statusDot, warn } from "../theme.js";
+import { accent, bold, dim, muted, progressBarColored, statusDot } from "../theme.js";
 import { epicTree, lastMessage } from "../tree.js";
-import type { RunRecord } from "../types.js";
-import { elapsed, fmtDuration, heartbeat, SPINNER } from "./format.js";
+import { runOutcome, type RunRecord } from "../types.js";
+import { elapsed, heartbeatLabel, SPINNER } from "./format.js";
 import { chatLines } from "./panels.js";
 import type { TuiData, TuiState } from "./state.js";
 
@@ -40,11 +40,10 @@ export function renderEpicDetail(data: TuiData, state: TuiState, now: number): s
   const runLine = (r: RunRecord): string[] => {
     const out: string[] = [];
     if (r.status === "running") {
-      const hb = heartbeat(r, now);
-      const beat = hb.stale ? warn(`⚠ sem sinal há ${fmtDuration(hb.ageMs)} — pode estar empacado`) : muted(`sinal há ${fmtDuration(hb.ageMs)}`);
-      out.push(`${accent(spin)} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${beat} ${muted("·")} ${r.task.slice(0, 44)}`);
+      out.push(`${accent(spin)} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${accent(`rodando há ${elapsed(r, now)}`)} ${muted("·")} ${heartbeatLabel(r, now)} ${muted("·")} ${r.task.slice(0, 44)}`);
     } else {
-      const mark = r.cancelled ? "⛔" : r.exitCode === 0 ? "✓" : "✗";
+      const outcome = runOutcome(r);
+      const mark = outcome === "cancelled" ? "⛔" : outcome === "ok" ? "✓" : "✗";
       const message = lastMessage(r.output);
       out.push(`${mark} ${bold(r.agent)} ${muted(`via ${r.provider}`)} · ${elapsed(r, now)}${message ? ` ${muted("·")} "${message}"` : ` ${muted("·")} ${r.task.slice(0, 56)}`}`);
     }
@@ -89,6 +88,6 @@ export function renderEpicDetail(data: TuiData, state: TuiState, now: number): s
     lines.push(`  ${first}`, ...rest.map((l) => `  ${l}`));
   }
   for (const v2 of tree.unassignedV2.slice(0, 3)) lines.push(...v2Lines(v2, "  "));
-  lines.push(``, dim("←/Esc: voltar · t: thinking do agente · x: cancelar o run · i: falar com o Maestro · :: comando · q: sair"));
+  lines.push(``, dim("←/Esc: voltar · t: thinking do agente · x: cancelar o run · g: atenção · i: falar com o Maestro · :: comando · q: sair"));
   return lines.join("\n");
 }

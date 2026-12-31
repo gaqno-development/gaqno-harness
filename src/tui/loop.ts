@@ -1,6 +1,7 @@
 import { emitKeypressEvents } from "node:readline";
 import { boardRows, sortRows } from "../board.js";
 import { truncateVisible } from "../theme.js";
+import { attentionItems, cancelTargets } from "./attention.js";
 import { renderTui } from "./render.js";
 import { applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData } from "./state.js";
 
@@ -35,7 +36,9 @@ export async function runTui(
   opts?: {
     onMaestro?: (message: string, history: ChatEntry[]) => Promise<string>;
     onCommand?: (line: string) => Promise<CommandResult>;
-    onCancel?: (epicKey: string) => Promise<string>;
+    onCancel?: (runId: string) => Promise<string>;
+    /** Quantos agentes morrem se a TUI sair agora. */
+    liveRuns?: () => number;
   },
 ): Promise<void> {
   let state = initialTuiState();
@@ -94,7 +97,11 @@ export async function runTui(
     stdin.on("keypress", async (_str, key: { sequence?: string; name?: string; ctrl?: boolean }) => {
       const seq = normalizeKey(key.sequence ?? "", key);
       const sortedKeys = sortRows(boardRows(data.records, data.epics), state.sortKey, state.sortDir).map((r) => r.key);
-      const result = applyKey(state, seq, sortedKeys);
+      const result = applyKey(state, seq, sortedKeys, {
+        attentionKeys: attentionItems(data, Date.now()).map((item) => item.epicKey),
+        cancelTargets: cancelTargets(data.records, state.detailKey, Date.now()),
+        liveRuns: opts?.liveRuns?.(),
+      });
       state = result.state;
       if (result.submit) {
         const message = result.submit;
@@ -132,7 +139,7 @@ export async function runTui(
         await reload();
       } else if (result.cancel) {
         const message = opts?.onCancel
-          ? await opts.onCancel(state.detailKey ?? "").catch((err) => `⚠ ${(err as Error).message}`)
+          ? await opts.onCancel(result.cancel).catch((err) => `⚠ ${(err as Error).message}`)
           : "Cancelamento não está ligado neste contexto.";
         state = { ...state, view: "console", output: { title: "⛔ cancelar run", lines: message.split("\n") } };
         await reload();
@@ -148,5 +155,6 @@ export async function runTui(
   clearInterval(timer);
   process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
+  stdin.pause(); // sem isso o stdin segura o processo vivo depois do q
   process.stdout.write("\x1b[?25h\x1b[?1049l");
 }

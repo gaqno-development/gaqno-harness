@@ -56,7 +56,7 @@ describe("cancelamento de runs", () => {
     expect(await cancelRunById(dir, id)).toBe("killed");
     const record = await promise;
     expect(record.cancelled).toBe(true);
-    expect(record.status).toBe("done");
+    expect(record.status).toBe("cancelled");
   });
 
   it("run órfão (processo morto, record preso em running) é limpo pelo cancelamento", async () => {
@@ -65,7 +65,7 @@ describe("cancelamento de runs", () => {
     await writeFile(join(dir, "orfao-1.json"), JSON.stringify(orphan));
     expect(await cancelRunById(dir, "orfao-1")).toBe("orphan-cleaned");
     const after = JSON.parse(await readFile(join(dir, "orfao-1.json"), "utf8")) as { status: string; cancelled?: boolean };
-    expect(after.status).toBe("done");
+    expect(after.status).toBe("cancelled");
     expect(after.cancelled).toBe(true);
     expect(await cancelRunById(dir, "nao-existe")).toBe("not-found");
   });
