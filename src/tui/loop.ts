@@ -78,6 +78,8 @@ export async function runTui(
     /** O usuário respondeu uma pergunta do Maestro. */
     onAnswered?: (id: string) => Promise<void>;
     onIdeia?: (decision: { index: number; titulo: string; estado: string }) => Promise<void>;
+    /** Tira um épico da lista ou devolve; resolve com a lista de ocultos. */
+    onHide?: (key: string, hidden: boolean) => Promise<string[]>;
     /** Os arquivos em que um agente mexeu, para a árvore do épico. */
     loadFiles?: (run: RunRecord) => Promise<AgentFiles>;
     /** Logs do Grafana com os filtros da aba, e os valores que cada filtro oferece. */
@@ -395,6 +397,13 @@ export async function runTui(
         const { answered } = result;
         data = { ...data, questions: data.questions?.filter((q) => q.id !== answered) };
         void opts?.onAnswered?.(answered).catch(() => {});
+      }
+      if (result.hide && opts?.onHide) {
+        try {
+          data = { ...data, hidden: await opts.onHide(result.hide.key, result.hide.hidden) };
+        } catch (err) {
+          state = { ...state, notice: `não gravei: ${(err as Error).message}` };
+        }
       }
       if (result.ideia) {
         const failure = await opts?.onIdeia?.(result.ideia).then(() => undefined, (err) => (err as Error).message);

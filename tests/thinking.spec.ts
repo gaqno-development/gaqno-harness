@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseClaudeStream, parseCodexStream } from "../src/providers.js";
 import { cancelRunById, runAndRecord } from "../src/run.js";
 import type { Provider } from "../src/types.js";
@@ -50,8 +50,12 @@ describe("cancelamento de runs", () => {
         }),
     };
     const promise = runAndRecord(dir, { agent: "dev", provider: hanging, mode: "run", task: "tarefa longa" });
-    await new Promise((r) => setTimeout(r, 30));
-    const listed = await readdir(dir);
+    // Espera o record nascer e o provider entregar o cancelamento: prazo fixo falha com a máquina ocupada.
+    const listed = await vi.waitFor(async () => {
+      const files = await readdir(dir);
+      if (!files.length || !kill) throw new Error("ainda não começou");
+      return files;
+    });
     const id = listed[0].replace(/\.json$/, "");
     expect(await cancelRunById(dir, id)).toBe("killed");
     const record = await promise;

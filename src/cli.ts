@@ -23,6 +23,7 @@ import type { Scheduler } from "./scheduler.js";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
+import { hiddenContext, loadHidden, setHidden } from "./hidden.js";
 import { loadLessons, memoryBlock } from "./rolememory.js";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +33,7 @@ const HARNESS_DIR = resolve(process.env.HARNESS_DIR ?? (existsSync(LOCAL_HARNESS
 const RUNS_DIR = resolve(process.env.HARNESS_RUNS_DIR ?? join(process.cwd(), ".harness", "runs"));
 /** As perguntas do Maestro que esperam o usuário. */
 const QUESTIONS_PATH = join(RUNS_DIR, "..", "perguntas.json");
+const HIDDEN_PATH = join(RUNS_DIR, "..", "ocultos.json");
 
 function usage(): string {
   return [
@@ -197,6 +199,7 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
   const { loadConfig } = await import("./config.js");
   const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()).catch(() => [] as string[]), epics, boards, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
   data.waiting = liveTeam?.waiting();
+  data.hidden = await loadHidden(HIDDEN_PATH);
   data.mcpUsers = (await loadAgents(join(HARNESS_DIR, "agents")).catch(() => [])).flatMap((a) => (a.mcp ? [{ agent: a.name, allow: a.mcp }] : []));
   data.questions = await (await import("./questions.js")).loadQuestions(QUESTIONS_PATH);
   data.ideias = (await import("./ideias.js")).parseIdeias(await readFile(join(HARNESS_DIR, "IDEIAS.md"), "utf8").catch(() => ""));
@@ -374,7 +377,10 @@ async function maestroAnswer(
   const availability = await provider.available();
   if (!availability.ok) throw new Error(`Maestro indisponível: provedor ${provider.id} — ${availability.detail}`);
   const data = await loadBoardData();
-  let context = buildMaestroContext({ epics: data.epics, records: data.records, v2runs: data.v2runs });
+  // Épico oculto sai do retrato, a não ser que ainda tenha agente trabalhando nele.
+  const hidden = (data.hidden ?? []).filter((key) => !data.records.some((r) => r.epic === key && r.status === "running" && !r.orphan));
+  data.epics = data.epics?.filter((e) => !hidden.includes(e.epic.key));
+  let context = buildMaestroContext({ epics: data.epics, records: data.records.filter((r) => !hidden.includes(r.epic ?? "")), v2runs: data.v2runs }) + hiddenContext(data.hidden ?? []);
   const agents = (await loadAgents(join(HARNESS_DIR, "agents"))).filter((a) => a.name !== agent.name);
   const hasCoordinator = agents.some((a) => a.name === COORDINATOR);
   const names = agents.map((a) => a.name);
@@ -667,6 +673,7 @@ async function openDashboard(): Promise<void> {
       loadInfo,
       loadFiles,
       onAnswered: async (id) => void (await (await import("./questions.js")).updateQuestions(QUESTIONS_PATH, { solved: [id] })),
+      onHide: (key, hidden) => setHidden(HIDDEN_PATH, key, hidden),
       onIdeia: async ({ index, titulo, estado }) => {
         const { setIdeiaEstado } = await import("./ideias.js");
         const path = join(HARNESS_DIR, "IDEIAS.md");
