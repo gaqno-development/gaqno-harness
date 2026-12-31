@@ -82,6 +82,8 @@ export async function runTui(
     /** Retoma quem o último fechamento interrompeu; resolve com o que dizer na tela. */
     onOpen?: () => Promise<string | undefined>;
     /** Tira um épico da lista ou devolve; resolve com a lista de ocultos. */
+    /** Religa um servidor MCP; `onPage` avisa que o login abriu no navegador. */
+    onMcp?: (name: string, onPage: () => void) => Promise<McpStatus>;
     /** Grava a prioridade de um épico; resolve com todas. */
     onPriority?: (key: string, level: number) => Promise<Record<string, number>>;
     onHide?: (key: string, hidden: boolean) => Promise<string[]>;
@@ -244,6 +246,24 @@ export async function runTui(
     }).catch((err) => (state = { ...state, notice: `não medi os servidores: ${(err as Error).message}` }));
     measuring = false;
   };
+  const connectMcp = async () => {
+    const target = data.mcp?.[Math.min(state.mcpSelected, data.mcp.length - 1)];
+    if (!target || !opts?.onMcp || target.state === "checking") return;
+    const { name } = target;
+    const put = (status: McpStatus) => {
+      data = { ...data, mcp: data.mcp?.map((s) => (s.name === name ? status : s)) };
+      draw();
+    };
+    put({ ...target, state: "checking", detail: "conectando…" });
+    try {
+      const status = await opts.onMcp(name, () => put({ ...target, state: "checking", detail: "conclua o login no navegador" }));
+      state = { ...state, notice: status.state === "ok" ? `${name} conectado, com ${status.tools.length} ferramentas.` : `${name}: ${status.detail}` };
+      put(status);
+    } catch (err) {
+      state = { ...state, notice: `${name}: ${(err as Error).message}` };
+      put(target);
+    }
+  };
   const onResize = () => {
     forceFull = true;
     draw();
@@ -395,6 +415,7 @@ export async function runTui(
         state = { ...state, notice: note.replace(/\*\*/g, "").split("\n")[0] };
         await reload();
       }
+      if (result.connect) void connectMcp();
       if (state.view === "mcp" && (result.remeasure || !data.mcp)) void measureMcp();
       if (state.view === "session" && (seq === "@" || seq === "/")) void refreshCompletion();
       if (isInfoView(state.view) && !data.info?.[state.view]) void refreshInfo().then(draw);

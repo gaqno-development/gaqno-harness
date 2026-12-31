@@ -13,8 +13,8 @@ const PAINT: Record<McpState, (t: string) => string> = { ok, checking: muted, mi
 /** O que fazer em cada estado, para a tela não parar no diagnóstico. */
 const FIX: Partial<Record<McpState, string>> = {
   missing: "Defina essas variáveis no ambiente em que você abre o harness e aperte r.",
-  auth: "O login deste servidor é feito no Claude Code (/mcp). Por aqui ele ainda não autentica.",
-  failed: "Corrija o motivo acima e aperte r para medir de novo.",
+  auth: "Aperte Enter: o login abre no navegador e vale para os agentes de qualquer provider.",
+  failed: "Corrija o motivo acima e aperte Enter para reconectar.",
 };
 
 /** A aba MCP: cada servidor com o estado medido, e o escolhido aberto. */
@@ -32,7 +32,7 @@ export function renderMcpView(data: TuiData, state: TuiState, now: number, fullW
     const broken = deps.find((d) => d.state === "falta" || d.state === "problema");
     if (broken) lines.splice(top + 1, 0, warn(fit(`${oneLine(broken.name)}: ${oneLine(broken.detail)}`, width)));
   }
-  const dock = dockLines(state, SPINNER[state.frame % SPINNER.length], width, wrapItems("↑/↓: escolher · r: medir de novo · Tab: próxima aba · Esc: épicos".split(" · "), width), Math.max(2, height - lines.length - 3), 4);
+  const dock = dockLines(state, SPINNER[state.frame % SPINNER.length], width, wrapItems("↑/↓: escolher · Enter: entrar ou reconectar · r: medir todos · Tab: próxima aba · Esc: épicos".split(" · "), width), Math.max(2, height - lines.length - 3), 4);
   const body: string[] = [];
   let from = 0;
   let to = 0;

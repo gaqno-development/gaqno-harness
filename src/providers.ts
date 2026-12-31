@@ -117,8 +117,8 @@ export const claudeCodeProvider: Provider = {
     // Mensagem começando com "-" seria lida como opção pelo CLI: o espaço na frente evita.
     const prompt = input.prompt.startsWith("-") ? ` ${input.prompt}` : input.prompt;
     // No modo -p o CLI só oferece a lista de tarefas quando ela é pedida pelo nome; ela não toca em nada fora da sessão.
-    const args = [...(live ? LIVE_ARGS : ["-p", prompt, "--output-format", "stream-json", "--verbose"]), "--forward-subagent-text", "--allowedTools", [...TASK_TOOLS, ...(input.mcp ? ["mcp__harness"] : [])].join(",")];
-    if (input.mcp) args.push("--mcp-config", claudeGatewayConfig(input.mcp.gateway));
+    const args = [...(live ? LIVE_ARGS : ["-p", prompt, "--output-format", "stream-json", "--verbose"]), "--forward-subagent-text", "--allowedTools", [...TASK_TOOLS, ...(input.mcp?.gateway ? ["mcp__harness"] : [])].join(",")];
+    if (input.mcp) args.push("--mcp-config", claudeGatewayConfig(input.mcp.gateway), ...(input.mcp.only ? ["--strict-mcp-config"] : []));
     if (input.resume) args.unshift("--resume", input.resume);
     if (input.model) args.push("--model", input.model);
     for (const dir of input.pluginDirs ?? []) args.push("--plugin-dir", dir);
@@ -155,7 +155,7 @@ export const codexProvider: Provider = {
   },
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
     const started = Date.now();
-    const args = ["exec", "--json", ...(input.mcp ? codexGatewayArgs(input.mcp.gateway) : []), input.prompt];
+    const args = ["exec", "--json", ...(input.mcp?.gateway ? codexGatewayArgs(input.mcp.gateway) : []), input.prompt];
     if (input.model) args.push("--model", input.model);
     const feed = streamFeed(input, codexParser());
     const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("codex", args, input.cwd, input.timeoutMs, feed.chunk, undefined, input.onChild);
@@ -179,7 +179,7 @@ export const openRouterProvider: Provider = {
     const model = input.model ?? "deepseek/deepseek-chat";
     const abort = new AbortController();
     input.onChild?.(() => abort.abort());
-    const gateway = input.mcp?.open();
+    const gateway = input.mcp?.gateway && input.mcp.open();
     let status = 0;
     let costUsd: number | undefined;
     let tokensUsed: number | undefined;
@@ -252,7 +252,7 @@ export const ollamaProvider: Provider = {
     const abort = new AbortController();
     input.onChild?.(() => abort.abort());
     const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(input.timeoutMs ?? STEP_TIMEOUT_MS)]);
-    const gateway = input.mcp?.open();
+    const gateway = input.mcp?.gateway && input.mcp.open();
     let failed = false;
     try {
       const reply = await chatWithTools(

@@ -96,6 +96,9 @@ mcp: grafana, banco/execute_sql
 
 - `servidor` libera só as ferramentas que ele declara como leitura; o resto precisa ser citado como `servidor/ferramenta`.
 - Claude Code e Codex recebem um servidor único (`mcp serve`); OpenRouter e Ollama chamam as ferramentas pelo próprio harness. A linha de comando leva nomes de variável, nunca credencial. Com OpenRouter, o resultado da ferramenta é enviado ao modelo remoto.
+- **Central.** Com o harness aberto, há uma conexão por servidor, dividida por todos os agentes através de um canal local (socket só do seu usuário). Servidor parado há 15 minutos é desligado e volta no próximo uso. Sem o harness aberto, cada agente abre os servidores que declarou.
+- **Login e reconexão.** Na aba MCP, `Enter` reconecta o servidor escolhido e, se ele pedir login (OAuth), abre o navegador. No terminal: `mcp login <servidor>` e `mcp logout <servidor>`. O token fica em `~/.config/gaqno-harness/mcp-tokens.json`, legível só por você, e se renova sozinho.
+- `"soCentral": true` no `mcp.json` impede o Claude Code dos agentes de subir os servidores dele: vale só o que o campo `mcp:` do agente liberou. Sem isso, cada rodada abre de novo todos os servidores globais.
 - `mcp.json` no diretório do harness declara servidores próprios em `mcpServers`. Com `"usarClaudeCode": true`, o harness também usa os do `~/.claude.json`, com as credenciais que estão lá.
 
 A aba **Logs** e o comando `logs` consultam o Loki pelo servidor `grafana`:
