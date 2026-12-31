@@ -1,8 +1,8 @@
 import { emitKeypressEvents } from "node:readline";
-import { boardRows, sortRows } from "../board.js";
 import { truncateVisible } from "../theme.js";
+import { boardKeys } from "./board-view.js";
 import { renderTui } from "./render.js";
-import { applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData } from "./state.js";
+import { anchorSelection, applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData } from "./state.js";
 
 /** Os índices das linhas que mudaram entre dois frames — o redraw escreve só elas. */
 export function diffLines(prev: string[], next: string[]): number[] {
@@ -18,14 +18,29 @@ export function diffLines(prev: string[], next: string[]): number[] {
  * do terminal e fecha com ESC[K (apaga até o fim da linha). Sem o
  * ESC[K, quando a linha nova é mais curta que a do frame anterior, o
  * resto da antiga fica vazando na tela — foi o que o print do Gabriel
- * mostrou ("desenvolvimentoto", cabeçalhos sobrepostos).
+ * mostrou ("desenvolvimentoto", cabeçalhos sobrepostos). Tab e outros
+ * controles saem: moveriam o cursor sem entrar na conta da largura.
  */
 export function frameLines(content: string, cols: number): string {
   return content
     .split("\n")
-    .map((line) => truncateVisible(line, cols) + "\x1b[K")
+    .map((line) => truncateVisible(line.replace(/\t/g, "  ").replace(/[\x00-\x1a\x1c-\x1f\x7f]/g, ""), cols) + "\x1b[K")
     .join("\n");
 }
+
+/**
+ * Corte de segurança de TODA view: nunca mais linhas que a tela, senão o
+ * terminal rola e o redraw por diferença (posição absoluta) erra a linha.
+ * A última linha, o rodapé, sempre fica.
+ */
+export function fitRows(lines: string[], rows: number): string[] {
+  return lines.length <= rows ? lines : [...lines.slice(0, rows - 1), lines[lines.length - 1]];
+}
+
+// Tela alternativa, sem cursor e sem quebra automática: se o terminal medir
+// um caractere mais largo que nós, a sobra some em vez de virar linha nova.
+const ENTER_SCREEN = "\x1b[?1049h\x1b[?25l\x1b[?7l";
+const LEAVE_SCREEN = "\x1b[?7h\x1b[?25h\x1b[?1049l";
 
 /** Loop da TUI: só roda com TTY de verdade; quem chama decide o fallback. */
 export type CommandResult = { output: string } | { interactive: true; run: () => Promise<string> };
@@ -40,7 +55,7 @@ export async function runTui(
 ): Promise<void> {
   let state = initialTuiState();
   const stdin = process.stdin;
-  process.stdout.write("\x1b[?1049h\x1b[?25l");
+  process.stdout.write(ENTER_SCREEN);
   const { splashFrames } = await import("../ascii.js");
   let data = await splashFrames("carregando épicos, agentes e tracker…", () => load({}));
   stdin.setRawMode?.(true);
@@ -51,13 +66,13 @@ export async function runTui(
   let forceFull = true;
   let lastViewKey = "";
   const draw = () => {
-    state = { ...state, frame: state.frame + 1 };
+    state = { ...anchorSelection(state, boardKeys(data, state)), frame: state.frame + 1 };
     const cols = process.stdout.columns || 120; // 0 (PTY sem tamanho) também cai no padrão — senão toda linha trunca pra ""
-    const content = frameLines(renderTui(data, state, Date.now(), cols), cols);
-    const lines = content.split("\n");
+    const rows = process.stdout.rows || 24;
+    const lines = fitRows(frameLines(renderTui(data, state, Date.now(), cols, rows), cols).split("\n"), rows);
     const viewKey = `${state.view}:${state.detailKey ?? ""}`;
     if (forceFull || !lastFrame || viewKey !== lastViewKey) {
-      process.stdout.write("\x1b[2J\x1b[H" + content + "\x1b[J");
+      process.stdout.write("\x1b[2J\x1b[H" + lines.join("\n"));
       forceFull = false;
     } else {
       // Redraw por diferença: só as linhas que mudaram são reescritas —
@@ -66,7 +81,7 @@ export async function runTui(
       for (const i of diffLines(lastFrame, lines)) {
         out += `\x1b[${i + 1};1H` + (lines[i] ?? "\x1b[K");
       }
-      if (out) process.stdout.write(out + `\x1b[${lines.length + 1};1H`);
+      if (out) process.stdout.write(out);
     }
     lastFrame = lines;
     lastViewKey = viewKey;
@@ -93,8 +108,7 @@ export async function runTui(
   await new Promise<void>((resolve) => {
     stdin.on("keypress", async (_str, key: { sequence?: string; name?: string; ctrl?: boolean }) => {
       const seq = normalizeKey(key.sequence ?? "", key);
-      const sortedKeys = sortRows(boardRows(data.records, data.epics), state.sortKey, state.sortDir).map((r) => r.key);
-      const result = applyKey(state, seq, sortedKeys);
+      const result = applyKey(state, seq, boardKeys(data, state));
       state = result.state;
       if (result.submit) {
         const message = result.submit;
@@ -112,10 +126,10 @@ export async function runTui(
           const res = await opts.onCommand(line).catch((err) => ({ output: `⚠ ${(err as Error).message}` }) as CommandResult);
           if ("interactive" in res) {
             // O comando precisa do terminal de verdade: suspende a TUI, roda, retoma.
-            process.stdout.write("\x1b[?25h\x1b[?1049l");
+            process.stdout.write(LEAVE_SCREEN);
             stdin.setRawMode?.(false);
             output = await res.run().catch((err) => `⚠ ${(err as Error).message}`);
-            process.stdout.write("\x1b[?1049h\x1b[?25l");
+            process.stdout.write(ENTER_SCREEN);
             stdin.setRawMode?.(true);
             forceFull = true;
           } else {
@@ -148,5 +162,6 @@ export async function runTui(
   clearInterval(timer);
   process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
-  process.stdout.write("\x1b[?25h\x1b[?1049l");
+  stdin.pause(); // solta o teclado: com o stdin aberto, o processo não encerra depois do q
+  process.stdout.write(LEAVE_SCREEN);
 }

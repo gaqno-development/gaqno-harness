@@ -19,7 +19,9 @@ export interface ChatEntry {
 }
 
 export interface TuiState {
+  /** Posição na lista ordenada; quem manda é `selectedKey`, e a posição só vale quando a chave não está na lista. */
   selected: number;
+  selectedKey?: string;
   view: "board" | "detail" | "console" | "thinking";
   detailKey?: string;
   mode: "nav" | "input" | "thinking" | "command" | "executing";
@@ -47,6 +49,19 @@ export const initialTuiState = (): TuiState => ({
   quit: false,
   frame: 0,
 });
+
+/**
+ * Prende a seleção na CHAVE do épico: o board reordena a cada segundo, e o
+ * cursor tem que continuar no mesmo épico. Chave ausente não é esquecida (uma
+ * recarga pode vir vazia por um tick); até ela voltar, vale a posição.
+ */
+export function anchorSelection(state: TuiState, keys: string[]): TuiState {
+  const i = state.selectedKey === undefined ? -1 : keys.indexOf(state.selectedKey);
+  if (i >= 0) return { ...state, selected: i };
+  if (!keys.length) return state;
+  const selected = Math.max(0, Math.min(state.selected, keys.length - 1));
+  return { ...state, selected, selectedKey: state.selectedKey ?? keys[selected] };
+}
 
 const SS3_TO_CSI: Record<string, string> = {
   "\u001bOA": "\u001b[A",
@@ -84,7 +99,7 @@ export function normalizeKey(sequence: string, key?: { name?: string; ctrl?: boo
 /** Redutor puro de teclas: testável sem TTY. `submit` = mensagem pro Maestro; `command` = comando pra executar sem sair da TUI. */
 export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): { state: TuiState; refresh: boolean; submit?: string; command?: string; cancel?: boolean } {
   const key = SS3_TO_CSI[rawKey] ?? rawKey;
-  const next: TuiState = { ...state, chat: [...state.chat] };
+  const next: TuiState = { ...anchorSelection(state, epicKeys), chat: [...state.chat] };
   let refresh = false;
   let cancel = false;
   let submit: string | undefined;
@@ -166,17 +181,24 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[]): {
       break;
     case "j":
     case "\u001b[B":
-      if (next.view === "board") next.selected = Math.min(next.selected + 1, Math.max(0, epicKeys.length - 1));
+      if (next.view === "board") {
+        next.selected = Math.min(next.selected + 1, Math.max(0, epicKeys.length - 1));
+        next.selectedKey = epicKeys[next.selected] ?? next.selectedKey;
+      }
       break;
     case "k":
     case "\u001b[A":
-      if (next.view === "board") next.selected = Math.max(next.selected - 1, 0);
+      if (next.view === "board") {
+        next.selected = Math.max(next.selected - 1, 0);
+        next.selectedKey = epicKeys[next.selected] ?? next.selectedKey;
+      }
       break;
     case "\r":
     case "\u001b[C": {
       const epic = epicKeys[next.selected];
       if (epic && next.view === "board") {
         next.view = "detail";
+        next.selectedKey = epic;
         next.detailKey = epic;
         refresh = true;
       }
