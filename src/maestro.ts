@@ -1,3 +1,4 @@
+import { rememberLimits } from "./usage.js";
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { fmtDay } from "./epics.js";
@@ -209,6 +210,7 @@ export async function askMaestro(
     `Responda como o Maestro: curto, direto, com os dados do retrato (nunca invente número que não está nele). Se a ação certa for despachar trabalho, emita ao final uma linha por despacho no formato EXATO: [[dispatch: agente=<nome>, epico=<KEY do épico>, card=<KEY da filha aberta>, tarefa=<o que fazer>]] — o harness executa e registra. Todo trabalho de uma filha leva o card dela. Quando o agente terminar, o resultado volta para você sozinho: não peça para o usuário colar parecer nem avisar. Sem despacho necessário, não emita a linha. Se surgir uma ideia que vale guardar (melhoria observada, não tarefa imediata), emita [[ideia: <título> | <observação com a evidência>]] — o harness registra no IDEIAS.md.`,
   ].join("\n");
   const result = await deps.provider.run({ prompt, cwd: process.cwd(), onEvents: deps.onEvents });
+  rememberLimits(deps.provider.id, result.limits);
   if (result.exitCode !== 0) throw new Error(`o provedor do Maestro respondeu exit ${result.exitCode}: ${result.text.slice(0, 200)}`);
   return { reply: stripActions(result.text), actions: parseMaestroActions(result.text), ideias: parseIdeiaActions(result.text) };
 }

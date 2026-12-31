@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { LiveHub } from "./live.js";
 import { killSurvivor, processStart, stopAllChildren } from "./children.js";
 import { openTranscript } from "./transcript.js";
-import type { Provider, RunRecord } from "./types.js";
+import type { Provider, RunRecord, PlanLimits } from "./types.js";
 
 /**
  * Execução com record: grava o run como "running", roda o provedor e
@@ -81,7 +81,8 @@ export async function runAndRecord(
   // Thinking/texto ao vivo: o provider streama, o record regrava (com
   // throttle) e o board mostra o agente pensando enquanto ele trabalha.
   let lastWrite = 0;
-  const onProgress = async (partial: { text?: string; thinking?: string; activity?: string; sessionId?: string }) => {
+  const onProgress = async (partial: { text?: string; thinking?: string; activity?: string; sessionId?: string; limits?: PlanLimits }) => {
+    if (partial.limits) record.limits = partial.limits;
     if (partial.sessionId) record.sessionId = partial.sessionId;
     const now = Date.now();
     if (now - lastWrite < 1_500 && lastWrite !== 0) return;
@@ -126,6 +127,7 @@ export async function runAndRecord(
       exitCode: result.exitCode,
       costUsd: result.costUsd,
       tokensUsed: result.tokensUsed,
+      limits: result.limits ?? record.limits,
       thinking: result.thinking && tail(result.thinking),
       activity: result.activity,
       sessionId: result.sessionId ?? record.sessionId,
