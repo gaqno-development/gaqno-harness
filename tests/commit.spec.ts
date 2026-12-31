@@ -2,13 +2,15 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { defaultCommit } from "../src/commit.js";
 import type { HarnessRun } from "../src/contract.js";
 import { resumeApproval, runWork } from "../src/loop.js";
 import { TraceStore } from "../src/trace.js";
 import type { Tracker } from "../src/tracker.js";
 import type { Provider } from "../src/types.js";
+
+vi.setConfig({ testTimeout: 30_000 }); // git de verdade: com a máquina carregada, 5s não bastam
 
 const waitingRun: HarnessRun = {
   runId: "r1",

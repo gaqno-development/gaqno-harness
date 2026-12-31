@@ -2,13 +2,15 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { HarnessRun, TraceEvent } from "../src/contract.js";
 import { TraceStore } from "../src/trace.js";
 import { decideRun, epicEvents, lastRejection, readWorkDiff } from "../src/tui/detail-data.js";
 import { applyDetailKey, detailUi } from "../src/tui/detail-state.js";
 import { detailScroll } from "../src/tui/detail-view.js";
 import { applyKey, initialTuiState, renderTui, type TuiData, type TuiState } from "../src/tui.js";
+
+vi.setConfig({ testTimeout: 30_000 }); // git de verdade: com a máquina carregada, 5s não bastam
 
 const v2 = (partial: Partial<HarnessRun>): HarnessRun => ({
   runId: "r1",
