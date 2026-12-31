@@ -60,7 +60,7 @@ export function transcriptLines(events: TranscriptEvent[], scope: string | undef
     else if (e.t === "note") block(warn("!"), e.text, muted);
     else if (e.t === "end") {
       const word = e.cancelled ? "cancelado" : e.ok ? "concluído" : "falhou";
-      const cost = e.costUsd ? ` · US$ ${e.costUsd.toFixed(4)}` : "";
+      const cost = e.costUsd ? ` · conversa US$ ${e.costUsd.toFixed(4)}` : "";
       const detail = metrics(e.ms, e.tokens);
       block(e.ok ? ok("✓") : danger("✗"), `${word}${detail ? ` · ${detail}` : ""}${cost}${e.error ? `\n${e.error}` : ""}`, e.ok ? muted : danger, 8);
     } else if (e.t === "tool") {

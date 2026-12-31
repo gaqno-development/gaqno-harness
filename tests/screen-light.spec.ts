@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { splashFrames } from "../src/ascii.js";
-import { RunFiles } from "../src/run-files.js";
+import { asSaved, ownCosts, RunFiles } from "../src/run-files.js";
 import { SlowValue } from "../src/slow-value.js";
 import { accent, setColorEnabled, truncateVisible, visibleWidth } from "../src/theme.js";
 import { animateLines, clockFrame, pulseAt, spinnerAt } from "../src/tui/animate.js";
@@ -41,6 +41,17 @@ describe("leitura dos registros", () => {
     expect(again[1].task).toBe("outra tarefa, maior");
     rmSync(join(dir, "a.json"));
     expect(files.read().map((r) => r.id)).toEqual(["b"]);
+  });
+
+  it("conversa retomada: cada run fica só com o que acrescentou ao custo", () => {
+    const at = (id: string, costUsd?: number, over = {}) => run({ id, sessionId: "s1", costUsd, ...over });
+    const list = [at("a", 1), at("x", 5, { sessionId: "s2" }), at("b", 1.5), at("c"), at("d", 4)];
+    expect(ownCosts(list).map((r) => r.costUsd)).toEqual([1, 5, 0.5, undefined, 2.5]);
+    // Regravar o que foi lido não pode trocar o acumulado pela diferença.
+    expect(ownCosts(list).map(asSaved)).toEqual(list);
+    // Quem não acumula vale como veio.
+    expect(ownCosts([at("a", 2), at("b", 1)]).map((r) => r.costUsd)).toEqual([2, 1]);
+    expect(ownCosts([at("a", 1, { provider: "openai" }), at("b", 3, { provider: "openai" })]).map((r) => r.costUsd)).toEqual([1, 3]);
   });
 
   it("arquivo pela metade mantém o último bom", () => {
