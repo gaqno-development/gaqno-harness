@@ -1,6 +1,8 @@
 import { emitKeypressEvents } from "node:readline";
 import { boardRows, sortRows } from "../board.js";
 import { truncateVisible } from "../theme.js";
+import { applyDetailKey, detailUi, type RunDecision } from "./detail-state.js";
+import { detailScroll } from "./detail-view.js";
 import { renderTui } from "./render.js";
 import { applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData } from "./state.js";
 
@@ -36,6 +38,8 @@ export async function runTui(
     onMaestro?: (message: string, history: ChatEntry[]) => Promise<string>;
     onCommand?: (line: string) => Promise<CommandResult>;
     onCancel?: (epicKey: string) => Promise<string>;
+    /** Aprova ou rejeita o run confirmado na aba [2] do detalhe. */
+    onDecide?: (decision: RunDecision) => Promise<string>;
   },
 ): Promise<void> {
   let state = initialTuiState();
@@ -53,7 +57,7 @@ export async function runTui(
   const draw = () => {
     state = { ...state, frame: state.frame + 1 };
     const cols = process.stdout.columns || 120; // 0 (PTY sem tamanho) também cai no padrão — senão toda linha trunca pra ""
-    const content = frameLines(renderTui(data, state, Date.now(), cols), cols);
+    const content = frameLines(renderTui(data, state, Date.now(), cols, process.stdout.rows || 40), cols);
     const lines = content.split("\n");
     const viewKey = `${state.view}:${state.detailKey ?? ""}`;
     if (forceFull || !lastFrame || viewKey !== lastViewKey) {
@@ -90,9 +94,31 @@ export async function runTui(
     draw();
   }, 1_000);
 
+  const decide = async (decision: RunDecision) => {
+    const epicKey = state.detailKey;
+    const notice = opts?.onDecide
+      ? await opts.onDecide(decision).catch((err) => `⚠ ${(err as Error).message}`)
+      : "Aprovação não está ligada neste contexto.";
+    await reload();
+    // Quem saiu do épico durante o commit recebe o resultado na conversa.
+    if (state.detailKey === epicKey) state = { ...state, detailUi: { ...detailUi(state), busy: undefined, notice } };
+    else state = { ...state, detailUi: state.detailUi?.key === epicKey ? undefined : state.detailUi, chat: [...state.chat, { role: "maestro", text: notice }] };
+  };
+
   await new Promise<void>((resolve) => {
     stdin.on("keypress", async (_str, key: { sequence?: string; name?: string; ctrl?: boolean }) => {
       const seq = normalizeKey(key.sequence ?? "", key);
+      const size = { cols: process.stdout.columns || 120, rows: process.stdout.rows || 40 };
+      const detail = applyDetailKey(state, seq, data, state.view === "detail" ? detailScroll(data, state, Date.now(), size.cols, size.rows) : { max: 0, page: 1 });
+      if (detail) {
+        state = detail.state;
+        draw();
+        if (detail.decide) {
+          await decide(detail.decide);
+          draw();
+        }
+        return;
+      }
       const sortedKeys = sortRows(boardRows(data.records, data.epics), state.sortKey, state.sortDir).map((r) => r.key);
       const result = applyKey(state, seq, sortedKeys);
       state = result.state;
@@ -147,6 +173,7 @@ export async function runTui(
 
   clearInterval(timer);
   process.stdout.off("resize", onResize);
+  stdin.pause(); // stdin aberto segura o processo vivo depois do q
   stdin.setRawMode?.(false);
   process.stdout.write("\x1b[?25h\x1b[?1049l");
 }

@@ -1,26 +1,55 @@
 import type { HarnessRun } from "../contract.js";
 import { fmtDayFull } from "../epics.js";
 import { machineLine } from "../sysinfo.js";
-import { accent, bold, dim, muted, progressBarColored, statusDot, warn } from "../theme.js";
+import { accent, bold, muted, progressBarColored, statusDot, warn } from "../theme.js";
 import { epicTree, lastMessage } from "../tree.js";
 import type { RunRecord } from "../types.js";
+import { detailUi, waitingRuns } from "./detail-state.js";
+import { approvalBody, detailFooter, logBody, tabsLine } from "./detail-tabs.js";
 import { elapsed, fmtDuration, heartbeat, SPINNER } from "./format.js";
 import { chatLines } from "./panels.js";
 import type { TuiData, TuiState } from "./state.js";
 
-/** A tela do épico: metadados, filhas e os agentes trabalhando AO VIVO (runs v1 + passos dos runs v2). */
-export function renderEpicDetail(data: TuiData, state: TuiState, now: number): string {
+/** A tela do épico em três faixas: cabeçalho e rodapé fixos, corpo da aba rolável na altura que sobra. */
+function detailLayout(data: TuiData, state: TuiState, now: number, width: number, height: number) {
+  const ui = detailUi(state);
+  const header = [...detailHeader(data, state, ui.tab === 1), tabsLine(ui, waitingRuns(data).length), ``].join("\n").split("\n");
+  const content =
+    ui.tab === 2 ? approvalBody(data, ui) : ui.tab === 3 ? logBody(data.detail?.events, data.detail?.v2runs ?? []) : treeBody(data, state, now);
+  const body = content.join("\n").split("\n");
+  const footer = [``, ...detailFooter(data, ui, width)];
+  const page = Math.max(3, height - header.length - footer.length);
+  const max = Math.max(0, body.length - page);
+  const scroll = Math.min(ui.scroll, max);
+  return { header, body, footer, page, max, start: ui.tab === 3 ? max - scroll : scroll };
+}
+
+/** O quanto a aba aberta rola: o applyDetailKey usa pra não passar das pontas. */
+export function detailScroll(data: TuiData, state: TuiState, now: number, width = 100, height = Infinity): { max: number; page: number } {
+  const { max, page } = detailLayout(data, state, now, width, height);
+  return { max, page };
+}
+
+export function renderEpicDetail(data: TuiData, state: TuiState, now: number, width = 100, height = Infinity): string {
+  const { header, body, footer, page, max, start } = detailLayout(data, state, now, width, height);
+  if (max > 0) header[header.length - 2] += muted(`  linhas ${start + 1} a ${start + page} de ${body.length}`);
+  return [...header, ...body.slice(start, start + page), ...footer].join("\n");
+}
+
+/** Identidade do épico; `full` traz datas e progresso, que nas abas [2] e [3] dariam lugar ao conteúdo. */
+function detailHeader(data: TuiData, state: TuiState, full: boolean): string[] {
   const key = state.detailKey!;
   const spin = SPINNER[state.frame % SPINNER.length];
   const epicProgress = data.epics?.find((e) => e.epic.key === key);
-  const runs = data.records.filter((r) => r.epic === key);
   const lines: string[] = [
     `${accent("◆")} ${bold("GAQNO HARNESS")} ${muted("· ÉPICO")}`,
     machineLine(),
     ``,
     ...chatLines(state, spin),
   ];
-  if (epicProgress) {
+  if (epicProgress && !full) {
+    lines.push(`${accent("◆")} ${bold(key)} ${muted("·")} ${epicProgress.epic.summary}`);
+  } else if (epicProgress) {
     const { epic, childrenTotal, childrenDone, eta } = epicProgress;
     lines.push(`${accent("◆")} ${bold(epic.key)} ${muted(`· ${epic.status}`)}`);
     lines.push(epic.summary);
@@ -34,8 +63,17 @@ export function renderEpicDetail(data: TuiData, state: TuiState, now: number): s
       ``,
     );
   } else {
-    lines.push(`${accent("◆")} ${bold(key)} ${muted("· épico só local (sem dados do tracker)")}`, ``);
+    lines.push(`${accent("◆")} ${bold(key)} ${muted("· épico só local (sem dados do tracker)")}`, ...(full ? [``] : []));
   }
+  return lines;
+}
+
+/** Aba [1]: filhas e os agentes trabalhando AO VIVO (runs v1 + passos dos runs v2). */
+function treeBody(data: TuiData, state: TuiState, now: number): string[] {
+  const key = state.detailKey!;
+  const spin = SPINNER[state.frame % SPINNER.length];
+  const runs = data.records.filter((r) => r.epic === key);
+  const lines: string[] = [];
   const tree = epicTree(data.detail?.children ?? [], runs, data.detail?.v2runs ?? [], key);
   const runLine = (r: RunRecord): string[] => {
     const out: string[] = [];
@@ -63,7 +101,7 @@ export function renderEpicDetail(data: TuiData, state: TuiState, now: number): s
   };
   if (tree.children.length) {
     lines.push(bold("FILHAS"));
-    for (const node of tree.children.slice(0, 8)) {
+    for (const node of tree.children) {
       const child = node.issue;
       const dot = child.category === "done" ? statusDot("ok") : child.category === "indeterminate" ? statusDot("running") : statusDot("fail");
       lines.push(`${dot} ${bold(child.key)} ${muted(`· ${child.status} ·`)} ${child.summary.slice(0, 64)}`);
@@ -89,6 +127,5 @@ export function renderEpicDetail(data: TuiData, state: TuiState, now: number): s
     lines.push(`  ${first}`, ...rest.map((l) => `  ${l}`));
   }
   for (const v2 of tree.unassignedV2.slice(0, 3)) lines.push(...v2Lines(v2, "  "));
-  lines.push(``, dim("←/Esc: voltar · t: thinking do agente · x: cancelar o run · i: falar com o Maestro · :: comando · q: sair"));
-  return lines.join("\n");
+  return lines;
 }

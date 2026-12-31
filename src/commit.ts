@@ -54,7 +54,7 @@ export async function defaultCommit(
     await store.save(run);
     await store.emit({ runId: run.runId, type: "note", detail: `${refusal}: ${output}` });
     throw new Error(
-      `${refusal}:\n${output}\nO run segue em waiting_approval. Corrija a causa e aprove de novo: gaqno-harness approve ${run.runId} [--message "<mensagem do commit>"]`,
+      `${refusal}:\n${output}\nO run segue em waiting_approval. Corrija a causa e aprove de novo. Para trocar a mensagem do commit:\n  approve ${run.runId} --message "<mensagem>"`,
     );
   };
 

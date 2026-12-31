@@ -137,7 +137,8 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
   }
   const { TraceStore } = await import("./trace.js");
   const v2store = new TraceStore(join(RUNS_DIR, "..", "v2-runs"), join(RUNS_DIR, "..", "traces"));
-  const v2runs = (await v2store.list()).slice(0, 10);
+  const allV2runs = await v2store.list();
+  const v2runs = allV2runs.slice(0, 10);
   const { loadConfig } = await import("./config.js");
   const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()).catch(() => [] as string[]), epics, v2runs, budgets: (await loadConfig()).budgets };
   if (view?.detailKey) {
@@ -149,9 +150,36 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
       children = await tracker.listEpicChildren(view.detailKey).catch(() => []);
       childrenCache.set(view.detailKey, { at: Date.now(), children });
     }
-    data.detail = { children, v2runs: v2runs.filter((r) => r.itemKey === view.detailKey) };
+    const { epicEvents } = await import("./tui/detail-data.js");
+    const keys = new Set([view.detailKey, ...children.map((c) => c.key)]);
+    const epicV2 = allV2runs.filter((r) => keys.has(r.itemKey));
+    const diff = epicV2.some((r) => r.state === "waiting_approval") ? await workDiff() : undefined;
+    data.detail = { children, v2runs: epicV2, diff, events: await epicEvents(v2store, epicV2) };
   }
   return data;
+}
+
+let diffCache: { at: number; diff: Promise<import("./tui/detail-data.js").WorkDiff> } | undefined;
+
+/** O diff do diretório de trabalho pra aba [2]; o quadro recarrega a cada 1s e o git não precisa. */
+async function workDiff(): Promise<import("./tui/detail-data.js").WorkDiff> {
+  const { readWorkDiff } = await import("./tui/detail-data.js");
+  if (!diffCache || Date.now() - diffCache.at > 3_000) diffCache = { at: Date.now(), diff: readWorkDiff(process.cwd()) };
+  return diffCache.diff;
+}
+
+/** Aprova ou rejeita um run parado no gate: o caminho único dos comandos approve/reject e da aba [2] da TUI. */
+async function decide(request: import("./tui.js").RunDecision & { commitMessage?: string }): Promise<string> {
+  const { TraceStore } = await import("./trace.js");
+  const { defaultCommit } = await import("./commit.js");
+  const { decideRun } = await import("./tui/detail-data.js");
+  const store = new TraceStore(join(RUNS_DIR, "..", "v2-runs"), join(RUNS_DIR, "..", "traces"));
+  const tracker = new JiraRestTracker(jiraConfigFromEnv());
+  try {
+    return await decideRun(request, { store, commit: (r, s) => defaultCommit(r, s, { cwd: process.cwd(), tracker: tracker.configured().ok ? tracker : null }) });
+  } finally {
+    diffCache = undefined;
+  }
 }
 
 /**
@@ -254,7 +282,7 @@ async function cancelEpicRun(epicKey: string): Promise<string> {
 async function openDashboard(): Promise<void> {
   if (process.stdout.isTTY) {
     const { runTui } = await import("./tui.js");
-    await runTui(loadBoardData, { onMaestro: (message, history) => maestroAnswer(message, history, { background: true }), onCommand: tuiCommand, onCancel: cancelEpicRun });
+    await runTui(loadBoardData, { onMaestro: (message, history) => maestroAnswer(message, history, { background: true }), onCommand: tuiCommand, onCancel: cancelEpicRun, onDecide: decide });
   } else {
     const data = await loadBoardData();
     console.log(renderBoard(data.records, data.commits, data.epics));
@@ -412,6 +440,15 @@ async function main() {
       const agent = await loadAgent(join(HARNESS_DIR, "agents"), agentName);
       const skillTexts: string[] = [];
       for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
+      // Item rejeitado no gate: o motivo do humano entra no plano e em cada passo da nova tentativa.
+      const { lastRejection } = await import("./tui/detail-data.js");
+      const rejection = isKey ? await lastRejection(store, itemKey) : undefined;
+      if (rejection) {
+        const note = `A entrega anterior deste item foi REJEITADA pelo humano. Motivo: ${rejection}\nCorrija isso nesta tentativa.`;
+        context += `\n${note}`;
+        skillTexts.push(note);
+        console.error(`[harness] motivo da última rejeição incluído no brief: ${rejection}`);
+      }
       const provider = getProvider(optValue("--provider") ?? agent.provider);
       const availability = await provider.available();
       if (!availability.ok) throw new Error(`Provider ${provider.id} indisponível: ${availability.detail}`);
@@ -514,20 +551,9 @@ async function main() {
     }
     case "approve":
     case "reject": {
-      const { TraceStore } = await import("./trace.js");
-      const { resumeApproval } = await import("./loop.js");
-      const { defaultCommit } = await import("./commit.js");
       const runId = positional[0];
       if (!runId) throw new Error(`Uso: gaqno-harness ${cmd} <runId>`);
-      const store = new TraceStore(join(RUNS_DIR, "..", "v2-runs"), join(RUNS_DIR, "..", "traces"));
-      const tracker = new JiraRestTracker(jiraConfigFromEnv());
-      const run = await resumeApproval(
-        runId,
-        { decision: cmd === "approve" ? "approve" : "reject", commitMessage: optValue("--message") },
-        { store, commit: (r, s) => defaultCommit(r, s, { cwd: process.cwd(), tracker: tracker.configured().ok ? tracker : null }) },
-      );
-      if (!run) throw new Error(`Run ${runId} não está em waiting_approval (ou não existe).`);
-      console.log(`[harness] run ${run.runId} → ${run.state}${run.diff ? ` · ${run.diff}` : ""}`);
+      console.log(`[harness] ${await decide({ runId, decision: cmd, commitMessage: optValue("--message") })}`);
       break;
     }
     case "plugins": {
