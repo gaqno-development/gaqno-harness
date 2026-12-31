@@ -138,6 +138,18 @@ describe("resumo da conversa e fronteira : × i", () => {
     expect(chatLines({ ...initialTuiState(), mode: "input" }, "", 80).join("\n")).toMatch(/conversa com a IA/);
   });
 
+  it("o input é a última linha não vazia: é o contrato com o corte de altura do board", () => {
+    for (const mode of ["input", "command"] as const) {
+      const lines = chatLines({ ...initialTuiState(), mode, input: "a\nb" }, "", 80).filter(Boolean);
+      expect(lines.at(-1)).toMatch(/b▌$/);
+    }
+  });
+
+  it("sem altura, o painel mostra tudo", () => {
+    const state: TuiState = { ...initialTuiState(), view: "console", output: { title: "x", lines: numbered(100).split("\n") } };
+    expect(renderTui(empty, measurePanel(empty, state, Date.now(), 80), Date.now(), 80)).toContain("linha 100.");
+  });
+
   it("o rodapé do board distingue os dois", () => {
     const out = renderTui(empty, initialTuiState(), Date.now(), 80);
     expect(out).toContain(": comando exato");

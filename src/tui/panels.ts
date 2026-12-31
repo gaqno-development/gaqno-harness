@@ -9,7 +9,7 @@ import { inputEditor, type TuiData, type TuiState } from "./state.js";
 /** Linhas de thinking que a tela guarda (V12). */
 const THINKING_WINDOW = 500;
 
-/** O resumo da conversa (uma linha por fala) e o input, que ficam no topo do board e do detalhe. */
+/** O resumo da conversa (uma linha por fala) e o input, que ficam no topo do board e do detalhe. O input é sempre a última linha não vazia: o corte de altura do board conta com isso. */
 export function chatLines(state: TuiState, spin: string, width = 100): string[] {
   const lines: string[] = [];
   for (const entry of state.chat.slice(-4)) {
@@ -19,12 +19,12 @@ export function chatLines(state: TuiState, spin: string, width = 100): string[] 
     lines.push(`${user ? bold("Você") : `${accent("🎼")} ${bold("Maestro")}`} ${muted("·")} ${first}${rest.length ? "…" : ""}`);
   }
   if (state.mode === "input") {
-    lines.push(...inputLines(`${accent("🎼")} ${bold("Maestro")} ${muted(">")} `, inputEditor(state), width - 1));
     lines.push(dim("conversa com a IA · Enter envia · ↑ histórico · Esc cancela"));
+    lines.push(...inputLines(`${accent("🎼")} ${bold("Maestro")} ${muted(">")} `, inputEditor(state), width - 1));
   } else if (state.mode === "thinking") lines.push(`${accent(spin)} ${muted("Maestro pensando… (Esc devolve a navegação)")}`);
   else if (state.mode === "command") {
-    lines.push(...inputLines(`${accent(":")} `, inputEditor(state), width));
     lines.push(dim("comando exato, nenhuma IA interpreta · Enter roda · ↑ histórico · Esc cancela"));
+    lines.push(...inputLines(`${accent(":")} `, inputEditor(state), width));
   } else if (state.mode === "executing") lines.push(`${accent(spin)} ${muted("executando comando… (Esc devolve a navegação)")}`);
   else if (!state.chat.length) lines.push(dim("🎼 Maestro · aperte i e converse: ele gere e acompanha todos os épicos"));
   if (lines.length) lines.push(``);
@@ -151,7 +151,7 @@ const pageSize = (panel: Panel, height: number): number => Math.max(3, height - 
  * precisa (página e limite da rolagem). Pausar o thinking congela o texto:
  * o run continua gravando, mas quem está lendo não perde o lugar.
  */
-export function measurePanel(data: TuiData, state: TuiState, now: number, width = 100, height = 40): TuiState {
+export function measurePanel(data: TuiData, state: TuiState, now: number, width = 100, height = Infinity): TuiState {
   let next = state;
   if (state.view === "thinking") {
     const run = thinkingRun(data, state);
@@ -164,7 +164,7 @@ export function measurePanel(data: TuiData, state: TuiState, now: number, width 
 }
 
 /** Desenha o painel de tela cheia (ajuda, console, thinking), ou undefined quando a tela é o board ou o épico. */
-export function renderPanel(data: TuiData, state: TuiState, now: number, width = 100, height = 40): string | undefined {
+export function renderPanel(data: TuiData, state: TuiState, now: number, width = 100, height = Infinity): string | undefined {
   const panel = currentPanel(data, state, now, width);
   if (!panel) return undefined;
   const { visible, paused, position } = scrollWindow(panel.body, state.scroll, pageSize(panel, height), panel.follow);
