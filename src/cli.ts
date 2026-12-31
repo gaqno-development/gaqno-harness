@@ -3,7 +3,7 @@ import { maskSecrets } from "./secrets.js";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { loadAgent, loadAgents, loadSkill } from "./agents.js";
-import { RunFiles } from "./run-files.js";
+import { asSaved, RunFiles } from "./run-files.js";
 import { SlowValue } from "./slow-value.js";
 import { renderBoard, recentCommits } from "./board.js";
 import { applyConfigToEnv } from "./config.js";
@@ -465,7 +465,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       for (const item of found) {
         // Dono morto à força: o agente pode ter sobrado, e dois não podem mexer na mesma pasta.
         if (item.last.status === "running") await cancelRunById(RUNS_DIR, item.last.id);
-        const { orphan: _, ...saved } = item.last;
+        const saved = asSaved(item.last);
         item.last = { ...saved, status: saved.status === "running" ? "cancelled" : saved.status, retry: undefined, interrupted: true, resumer: me };
         await saveRun(item.last);
       }
@@ -1377,15 +1377,9 @@ async function main() {
       break;
     }
     case "status": {
-      let files: string[] = [];
-      try {
-        files = (await readdir(RUNS_DIR)).filter((f) => f.endsWith(".json")).sort().reverse();
-      } catch {
-        console.log("Nenhum run registrado ainda.");
-        break;
-      }
-      for (const f of files.slice(0, 10)) {
-        const r = JSON.parse(await readFile(join(RUNS_DIR, f), "utf8")) as RunRecord;
+      const runs = (await readAllRuns()).reverse();
+      if (!runs.length) console.log("Nenhum run registrado ainda.");
+      for (const r of runs.slice(0, 10)) {
         const cost = r.costUsd !== undefined ? ` · US$ ${r.costUsd.toFixed(4)}` : "";
         const outcome = runOutcome(r);
         const dot = outcome === "cancelled" ? "⛔" : statusDot(outcome === "running" ? "running" : outcome === "ok" ? "ok" : "fail");
