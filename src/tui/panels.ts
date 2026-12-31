@@ -26,7 +26,7 @@ export const HELP_SECTIONS: { title: string; items: [keys: string, text: string]
   {
     title: "CONVERSA (a tela de entrada)",
     items: [
-      ["Tab", "próxima aba: Conversa, Épicos, Atenção, Ideias, Memória, Agentes (Shift+Tab volta)"],
+      ["Tab", "próxima aba: Conversa, Épicos, Atenção, Ideias, Memória, Agentes, Logs, MCP (Shift+Tab volta)"],
       ["↓ / ↑", "ir para a lista de agentes e subagentes / voltar"],
       ["Enter", "abrir o agente da lista; no texto, enviar"],
       ["x", "na lista: cancelar o agente (pede confirmação)"],
@@ -47,6 +47,15 @@ export const HELP_SECTIONS: { title: string; items: [keys: string, text: string]
       ["s / S", "ordenar por outra coluna / inverter a ordem"],
       ["r / p", "atualizar agora / pausar a atualização"],
       ["q", "sair (Ctrl+C sai de qualquer tela)"],
+    ],
+  },
+  {
+    title: "LOGS E MCP",
+    items: [
+      ["←/→", "nos logs: escolher o filtro; espaço e b trocam o valor"],
+      ["/", "nos logs: buscar no texto (x limpa tudo)"],
+      ["Enter / m", "nos logs: abrir a linha / mandar ao Maestro para investigar"],
+      ["r", "reler os logs, ou medir de novo os servidores MCP"],
     ],
   },
   {

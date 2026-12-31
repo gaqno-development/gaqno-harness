@@ -53,6 +53,28 @@ O dashboard é a casa: você não sai do programa pra rodar comando nenhum. Aper
 
 **Tab** alterna entre o board e as **sessões**: em cima, a transcrição aberta (mensagens, ferramentas, thinking) acompanhando ao vivo; embaixo, o input e a lista com o `main` (Maestro), os agentes e os subagentes deles. **↓** com o input vazio desce para a lista, **Enter** abre, **Esc** volta ao main, **PgUp/PgDn** rolam. Escrever num agente terminado continua a conversa dele (Claude Code); em execução, a tela avisa que ainda não aceita mensagem. A transcrição fica em `.harness/runs/<id>.jsonl`, com permissão 0600.
 
+## Servidores MCP e logs
+
+O harness lê os servidores MCP dos plugins do Claude Code instalados (`.mcp.json`) e os oferece a **qualquer provider**. A aba **MCP** e o comando `mcp` conectam em cada um e mostram o estado medido.
+
+No arquivo do agente, `mcp:` libera o acesso:
+
+```
+mcp: grafana, banco/execute_sql
+```
+
+- `servidor` libera só as ferramentas que ele declara como leitura; o resto precisa ser citado como `servidor/ferramenta`.
+- Claude Code e Codex recebem um servidor único (`mcp serve`); OpenRouter e Ollama chamam as ferramentas pelo próprio harness. A linha de comando leva nomes de variável, nunca credencial. Com OpenRouter, o resultado da ferramenta é enviado ao modelo remoto.
+- `mcp.json` no diretório do harness declara servidores próprios em `mcpServers`. Com `"usarClaudeCode": true`, o harness também usa os do `~/.claude.json`, com as credenciais que estão lá.
+
+A aba **Logs** e o comando `logs` consultam o Loki pelo servidor `grafana`:
+
+```bash
+node dist/cli.js logs --filtro app=api --nivel error --desde 1h --texto "timeout"
+```
+
+`logs.json` ajusta os filtros: `{ "filtros": ["namespace", "app"], "inicial": { "namespace": "dev" }, "opcoes": { "namespace": ["dev", "prod"] } }`.
+
 ## Presets de times
 
 O harness traz um preset no molde de um escritório de verdade (Maestro no topo, um lead por time, membros executores, protocolos como skills), com **times de exemplo** genéricos — UX, Marketing, Financeiro, Produto, Engenharia, Dados, Comercial e Atendimento:

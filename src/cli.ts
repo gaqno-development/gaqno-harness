@@ -63,6 +63,8 @@ function usage(): string {
     `  preset list                  os presets disponíveis (pacotes de times/agentes/skills)`,
     `  preset install <nome>        instala um preset no diretório do harness (nunca sobrescreve suas edições)`,
     `  roster                       o prestígio dos agentes, derivado dos runs (10 pts por entrega verificada)`,
+    `  mcp                          os servidores MCP desta máquina, com o estado medido (mcp serve: o portão que os agentes usam)`,
+    `  logs [--filtro app=x] [--nivel error] [--desde 1h] [--texto "…"] [--limite 50] [--json]   logs do Grafana`,
     `  boards                       os BoardProviders (Jira, GitHub Projects, …), o ativo e o estado de cada um`,
     `  items                        itens do board ativo, agrupados por status`,
     ``,
@@ -89,6 +91,8 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     if (resolved.missing.length && !opts.quiet) console.error(`[harness] plugin(s) não instalado(s), seguindo sem: ${resolved.missing.join(", ")}`);
   }
 
+  const mcp = await mcpAccess(agent.mcp);
+
   if (opts.dryRun) {
     console.log(`[dry-run] agente=${agent.name} provider=${provider.id} modelo=${model ?? "(default do provedor)"}\n`);
     console.log(prompt);
@@ -113,6 +117,7 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     prompt,
     cwd: opts.cwd ?? process.cwd(),
     pluginDirs,
+    mcp,
     live: opts.live,
     onStart: opts.onStart,
     clean: opts.clean,
@@ -179,6 +184,7 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
   const { loadConfig } = await import("./config.js");
   const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()).catch(() => [] as string[]), epics, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
   data.waiting = liveTeam?.waiting();
+  data.mcpUsers = (await loadAgents(join(HARNESS_DIR, "agents")).catch(() => [])).flatMap((a) => (a.mcp ? [{ agent: a.name, allow: a.mcp }] : []));
   data.questions = await (await import("./questions.js")).loadQuestions(QUESTIONS_PATH);
   data.ideias = (await import("./ideias.js")).parseIdeias(await readFile(join(HARNESS_DIR, "IDEIAS.md"), "utf8").catch(() => ""));
   if (view?.detailKey) {
@@ -285,7 +291,7 @@ async function createTeam(opts: { live?: LiveHub; report: (event: { record: RunR
       const waiting = waitingContext(scheduler.waiting().filter((w) => w.epic === epic));
       if (root) {
         const record = await new Promise<RunRecord>((resolve, reject) => {
-          continueRun(RUNS_DIR, root, `${message}${waiting}`, { getProvider, pluginDirs: agentPluginDirs, live: opts.live, clean, onRaw, onDone: resolve }).then(onStart, reject);
+          continueRun(RUNS_DIR, root, `${message}${waiting}`, { getProvider, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, clean, onRaw, onDone: resolve }).then(onStart, reject);
         });
         return { record, raw };
       }
@@ -544,6 +550,32 @@ async function agentPluginDirs(record: RunRecord): Promise<string[] | undefined>
   return resolvePluginDirs(await discoverPlugins(), agent.plugins).dirs;
 }
 
+/** O acesso MCP declarado por um agente, igual para qualquer provider. O comando do portão leva só nomes, nunca credencial. */
+async function mcpAccess(allow: string[] | undefined): Promise<import("./mcp.js").McpAccess | undefined> {
+  if (!allow?.length) return undefined;
+  const { discoverMcp, McpGateway } = await import("./mcp.js");
+  const defs = await discoverMcp({ harnessDir: HARNESS_DIR });
+  const used = new Set(allow.map((a) => a.split("/")[0]));
+  const vars = new Set(["HARNESS_DIR", "DOCKER_HOST", "XDG_RUNTIME_DIR", ...defs.filter((d) => used.has(d.name)).flatMap((d) => d.vars)]);
+  return {
+    gateway: { command: process.execPath, args: [fileURLToPath(import.meta.url), "mcp", "serve", "--allow", allow.join(","), "--harness", resolve(HARNESS_DIR)], vars: [...vars].filter((v) => process.env[v] !== undefined) },
+    open: () => new McpGateway(defs, allow),
+  };
+}
+
+async function agentMcp(record: RunRecord): Promise<import("./mcp.js").McpAccess | undefined> {
+  return mcpAccess((await loadAgent(join(HARNESS_DIR, "agents"), record.agent).catch(() => undefined))?.mcp);
+}
+
+/** O leitor de logs, com o servidor do Grafana conectado só no primeiro uso. */
+async function openLogs(): Promise<{ reader: import("./logs.js").LogReader; close: () => void }> {
+  const { DEFAULT_LOGS, LogReader } = await import("./logs.js");
+  const { discoverMcp, McpGateway } = await import("./mcp.js");
+  const config = { ...DEFAULT_LOGS, ...(JSON.parse(await readFile(join(HARNESS_DIR, "logs.json"), "utf8").catch(() => "{}")) as object) };
+  const gateway = new McpGateway(await discoverMcp({ harnessDir: HARNESS_DIR }), []);
+  return { reader: new LogReader(() => gateway.client(config.servidor), config), close: () => gateway.close() };
+}
+
 /** O destino de quem abre o harness: o dashboard TUI (ou o board estático sem TTY). */
 async function openDashboard(): Promise<void> {
   if (process.stdout.isTTY) {
@@ -558,7 +590,18 @@ async function openDashboard(): Promise<void> {
     const store = new SessionStore(RUNS_DIR, mainPath);
     let agentDone: (record: RunRecord, extra?: string) => void = () => {};
     const team = (liveTeam = await createTeam({ live, report: ({ record, extra }) => agentDone(record, extra) }));
+    const logs = await openLogs();
     await runTui(loadBoardData, {
+      logsConfig: logs.reader.config,
+      loadLogs: async (filter) => {
+        const [page, ...values] = await Promise.all([logs.reader.read(filter), ...logs.reader.config.filtros.map((l) => logs.reader.options(l, filter).catch(() => undefined))]);
+        const options = Object.fromEntries(logs.reader.config.filtros.flatMap((l, i) => (values[i] ? [[l, values[i]]] : [])));
+        return { page, options };
+      },
+      loadMcp: async (onUpdate) => {
+        const { discoverMcp, probeAll } = await import("./mcp.js");
+        return probeAll(await discoverMcp({ harnessDir: HARNESS_DIR }), onUpdate);
+      },
       onMaestro: (message, history, shown) => withMaestroTranscript(mainLog, shown ?? message, (onEvents) => maestroAnswer(message, history, { live, onEvents, team }), shown !== undefined),
       onAgentDone: (listener) => void (agentDone = listener),
       loadInfo,
@@ -580,9 +623,10 @@ async function openDashboard(): Promise<void> {
       onSessionMessage: async (id, message) => {
         const first = (await readAllRuns()).find((r) => r.id === id);
         if (first?.agent === COORDINATOR && first.epic) return team.order(first.epic, message, id);
-        return continueRun(RUNS_DIR, id, message, { getProvider, pluginDirs: agentPluginDirs, live });
+        return continueRun(RUNS_DIR, id, message, { getProvider, pluginDirs: agentPluginDirs, mcp: agentMcp, live });
       },
     });
+    logs.close();
     const stopped = await shutdown();
     if (stopped) console.log(`[harness] ${stopped} agente(s) cancelado(s) na saída.`);
   } else {
@@ -601,7 +645,7 @@ async function main() {
   const positional = rest.filter(
     (a, i) =>
       !a.startsWith("--") &&
-      !["--provider", "--model", "--epic", "--k", "--agent", "--verify", "--max-attempts", "--budget", "--message"].includes(rest[i - 1]),
+      !["--provider", "--model", "--epic", "--k", "--agent", "--verify", "--max-attempts", "--budget", "--message", "--allow", "--harness", "--nivel", "--desde", "--texto", "--limite", "--filtro"].includes(rest[i - 1]),
   );
 
   // Sem comando: wizard primeiro (só o ESSENCIAL — uma IA + o board),
@@ -861,6 +905,33 @@ async function main() {
       const runId = positional[0];
       if (!runId) throw new Error(`Uso: gaqno-harness ${cmd} <runId>`);
       console.log(`[harness] ${await decide({ runId, decision: cmd, commitMessage: optValue("--message") })}`);
+      break;
+    }
+    case "mcp": {
+      const { discoverMcp, McpGateway, probeAll, renderMcp, serveGateway } = await import("./mcp.js");
+      const defs = await discoverMcp({ harnessDir: optValue("--harness") ?? HARNESS_DIR });
+      if (rest[0] === "serve") {
+        const allow = (optValue("--allow") ?? "").split(",").filter(Boolean);
+        if (!allow.length) throw new Error("Uso: gaqno-harness mcp serve --allow servidor,servidor/ferramenta");
+        await serveGateway(new McpGateway(defs, allow));
+        process.exit(0);
+      }
+      console.log(renderMcp(await probeAll(defs)));
+      break;
+    }
+    case "logs": {
+      const { formatLogLine } = await import("./logs.js");
+      const { reader, close } = await openLogs();
+      const pairs = rest.filter((_, i) => rest[i - 1] === "--filtro").map((p) => [p.slice(0, p.indexOf("=")), p.slice(p.indexOf("=") + 1)] as const);
+      if (pairs.some(([k, v]) => !/^[A-Za-z_]\w*$/.test(k) || !v)) throw new Error("--filtro espera label=valor");
+      const since = optValue("--desde") ?? "1h";
+      if (!/^\d+[smhd]$/.test(since)) throw new Error("--desde espera um período como 15m, 1h ou 2d");
+      const page = await reader.read({ labels: { ...reader.config.inicial, ...Object.fromEntries(pairs) }, level: optValue("--nivel"), text: optValue("--texto"), since }, Math.min(100, Number(optValue("--limite")) || 50));
+      close();
+      if (page.error) throw new Error(`não consegui ler os logs: ${page.error}`);
+      const { sanitizeTerminal } = await import("./tui/text.js");
+      for (const l of [...page.lines].reverse()) console.log(rest.includes("--json") ? JSON.stringify(l) : sanitizeTerminal(formatLogLine(l, reader.config.filtros)).replace(/\n/g, " "));
+      console.error(`[harness] ${page.lines.length} linhas · ${page.query} · últimos ${since}`);
       break;
     }
     case "plugins": {

@@ -4,6 +4,8 @@ import { LIVE_ARGS, LiveSession } from "./live.js";
 import { isStopping, processStart, supervise } from "./children.js";
 import { parseCpuTicks, parseVmHwmKb } from "./sysinfo.js";
 import { claudeParser, codexParser, parseAll, streamFeed, TASK_TOOLS, type StreamSnapshot } from "./transcript.js";
+import { claudeGatewayConfig, codexGatewayArgs } from "./mcp.js";
+import { chatWithTools, type ChatMessage } from "./toolloop.js";
 import { STEP_TIMEOUT_MS, type Provider, type ProviderRunInput, type ProviderRunResult } from "./types.js";
 
 interface CaptureResult {
@@ -112,7 +114,8 @@ export const claudeCodeProvider: Provider = {
     // Mensagem começando com "-" seria lida como opção pelo CLI: o espaço na frente evita.
     const prompt = input.prompt.startsWith("-") ? ` ${input.prompt}` : input.prompt;
     // No modo -p o CLI só oferece a lista de tarefas quando ela é pedida pelo nome; ela não toca em nada fora da sessão.
-    const args = [...(live ? LIVE_ARGS : ["-p", prompt, "--output-format", "stream-json", "--verbose"]), "--forward-subagent-text", "--allowedTools", TASK_TOOLS.join(",")];
+    const args = [...(live ? LIVE_ARGS : ["-p", prompt, "--output-format", "stream-json", "--verbose"]), "--forward-subagent-text", "--allowedTools", [...TASK_TOOLS, ...(input.mcp ? ["mcp__harness"] : [])].join(",")];
+    if (input.mcp) args.push("--mcp-config", claudeGatewayConfig(input.mcp.gateway));
     if (input.resume) args.unshift("--resume", input.resume);
     if (input.model) args.push("--model", input.model);
     for (const dir of input.pluginDirs ?? []) args.push("--plugin-dir", dir);
@@ -149,7 +152,7 @@ export const codexProvider: Provider = {
   },
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
     const started = Date.now();
-    const args = ["exec", "--json", input.prompt];
+    const args = ["exec", "--json", ...(input.mcp ? codexGatewayArgs(input.mcp.gateway) : []), input.prompt];
     if (input.model) args.push("--model", input.model);
     const feed = streamFeed(input, codexParser());
     const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("codex", args, input.cwd, input.timeoutMs, feed.chunk, undefined, input.onChild);
@@ -173,28 +176,39 @@ export const openRouterProvider: Provider = {
     const model = input.model ?? "deepseek/deepseek-chat";
     const abort = new AbortController();
     input.onChild?.(() => abort.abort());
-    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      signal: abort.signal,
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model, messages: [{ role: "user", content: input.prompt }], usage: { include: true } }),
-    });
-    if (!res.ok) {
-      const body = await res.text();
-      return { text: `OpenRouter respondeu ${res.status}: ${body.slice(0, 500)}`, exitCode: 1, durationMs: Date.now() - started };
+    const gateway = input.mcp?.open();
+    let status = 0;
+    let costUsd: number | undefined;
+    let tokensUsed: number | undefined;
+    try {
+      const reply = await chatWithTools(
+        input.prompt,
+        gateway,
+        async (messages, tools) => {
+          const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+            signal: abort.signal,
+            method: "POST",
+            headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ model, messages, tools, usage: { include: true } }),
+          });
+          if (!res.ok) {
+            status = res.status;
+            return { role: "assistant", content: `OpenRouter respondeu ${res.status}: ${(await res.text()).slice(0, 500)}` };
+          }
+          const data = (await res.json()) as { choices?: { message?: ChatMessage }[]; usage?: { cost?: number; prompt_tokens?: number; completion_tokens?: number } };
+          if (data.usage) {
+            if (data.usage.cost !== undefined) costUsd = (costUsd ?? 0) + data.usage.cost;
+            tokensUsed = (tokensUsed ?? 0) + (data.usage.prompt_tokens ?? 0) + (data.usage.completion_tokens ?? 0);
+          }
+          return data.choices?.[0]?.message ?? { role: "assistant", content: "" };
+        },
+        (name) => void input.onProgress?.({ activity: name }),
+        abort.signal,
+      );
+      return { text: reply.content ?? "", thinking: (reply.reasoning as string) || undefined, exitCode: status ? 1 : 0, durationMs: Date.now() - started, costUsd, tokensUsed };
+    } finally {
+      gateway?.close();
     }
-    const data = (await res.json()) as {
-      choices?: { message?: { content?: string; reasoning?: string } }[];
-      usage?: { cost?: number; prompt_tokens?: number; completion_tokens?: number };
-    };
-    return {
-      text: data.choices?.[0]?.message?.content ?? "",
-      thinking: data.choices?.[0]?.message?.reasoning || undefined,
-      exitCode: 0,
-      durationMs: Date.now() - started,
-      costUsd: data.usage?.cost,
-      tokensUsed: data.usage ? (data.usage.prompt_tokens ?? 0) + (data.usage.completion_tokens ?? 0) : undefined,
-    };
   },
 };
 
@@ -234,17 +248,28 @@ export const ollamaProvider: Provider = {
     const started = Date.now();
     const abort = new AbortController();
     input.onChild?.(() => abort.abort());
-    const res = await fetch(`${host}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model, messages: [{ role: "user", content: input.prompt }], stream: false }),
-      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(input.timeoutMs ?? STEP_TIMEOUT_MS)]),
-    });
-    if (!res.ok) {
-      return { text: `Ollama respondeu ${res.status}: ${(await res.text()).slice(0, 300)}`, exitCode: 1, durationMs: Date.now() - started, costUsd: 0 };
+    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(input.timeoutMs ?? STEP_TIMEOUT_MS)]);
+    const gateway = input.mcp?.open();
+    let failed = false;
+    try {
+      const reply = await chatWithTools(
+        input.prompt,
+        gateway,
+        async (messages, tools) => {
+          const res = await fetch(`${host}/api/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, messages, tools, stream: false }), signal });
+          if (!res.ok) {
+            failed = true;
+            return { role: "assistant", content: `Ollama respondeu ${res.status}: ${(await res.text()).slice(0, 300)}` };
+          }
+          return ((await res.json()) as { message?: ChatMessage }).message ?? { role: "assistant", content: "" };
+        },
+        (name) => void input.onProgress?.({ activity: name }),
+        signal,
+      );
+      return { text: reply.content ?? "", thinking: (reply.thinking as string) || undefined, exitCode: failed ? 1 : 0, durationMs: Date.now() - started, costUsd: 0 };
+    } finally {
+      gateway?.close();
     }
-    const data = (await res.json()) as { message?: { content?: string; thinking?: string } };
-    return { text: data.message?.content ?? "", thinking: data.message?.thinking || undefined, exitCode: 0, durationMs: Date.now() - started, costUsd: 0 };
   },
 };
 

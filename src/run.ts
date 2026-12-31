@@ -30,7 +30,7 @@ const tail = (text: string): string => text.split("\n").slice(-500).join("\n").s
 
 export async function runAndRecord(
   runsDir: string,
-  input: { agent: string; provider: Provider; model?: string; mode: RunRecord["mode"]; epic?: string; card?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[]; live?: LiveHub; resume?: string; continues?: string; onStart?: () => void; clean?: (text: string) => string; onRaw?: (text: string) => void },
+  input: { agent: string; provider: Provider; model?: string; mode: RunRecord["mode"]; epic?: string; card?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[]; mcp?: import("./mcp.js").McpAccess; live?: LiveHub; resume?: string; continues?: string; onStart?: () => void; clean?: (text: string) => string; onRaw?: (text: string) => void },
 ): Promise<RunRecord> {
   if (input.live?.closed) throw new Error("a TUI foi encerrada: nenhum agente novo é iniciado");
   // Dois agentes iguais podem nascer no mesmo milissegundo; o id é o nome do arquivo, então cada um pega o seu.
@@ -103,6 +103,7 @@ export async function runAndRecord(
       model: input.model,
       cwd: input.cwd,
       pluginDirs: input.pluginDirs,
+      mcp: input.mcp,
       resume: input.resume,
       onProgress,
       onEvents: (events) => {

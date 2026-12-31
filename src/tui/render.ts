@@ -2,6 +2,8 @@ import { promptLine, renderAttention } from "./attention.js";
 import { renderBoardView } from "./board-view.js";
 import { renderEpicDetail } from "./detail-view.js";
 import { renderIdeas } from "./ideas-view.js";
+import { renderLogs } from "./logs-view.js";
+import { renderMcpView } from "./mcp-view.js";
 import { renderPanel } from "./panels.js";
 import { renderSession } from "./session-view.js";
 import type { TuiData, TuiState } from "./state.js";
@@ -18,6 +20,8 @@ function renderView(data: TuiData, state: TuiState, now: number, width: number, 
   if (panel !== undefined) return panel;
   if (state.view === "session") return renderSession(data, state, now, width, Number.isFinite(height) ? height : 40);
   if (state.view === "ideias") return renderIdeas(data, state, now, width, height);
+  if (state.view === "logs") return renderLogs(data, state, now, width, height);
+  if (state.view === "mcp") return renderMcpView(data, state, now, width, height);
   if (state.view === "attention") return renderAttention(data, state, now, width, height);
   if (state.view === "detail" && state.detailKey) return renderEpicDetail(data, state, now, width, height);
   return renderBoardView(data, state, now, width, height);

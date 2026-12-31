@@ -13,6 +13,8 @@ export const TABS: { view: TuiState["view"]; label: string }[] = [
   { view: "ideias", label: "Ideias" },
   { view: "memoria", label: "Memória" },
   { view: "agentes", label: "Agentes" },
+  { view: "logs", label: "Logs" },
+  { view: "mcp", label: "MCP" },
 ];
 
 export const isInfoView = (view: TuiState["view"]): view is InfoView => view === "memoria" || view === "agentes";
@@ -26,6 +28,8 @@ export function tabBar(view: TuiState["view"], width: number, attention = 0): st
   };
   const full = `${brand}  ${TABS.map(label).join("")}`;
   if (visibleWidth(full) <= width) return full;
+  const short = `${accent("◆")} ${TABS.map(label).join("")}`; // sem o nome, as abas ainda cabem em 80 colunas
+  if (visibleWidth(short) <= width) return short;
   const alert = attention && view !== "attention" ? muted(` · Atenção ${attention}`) : "";
   return clip(`${brand} ${TABS.filter((t) => t.view === view).map(label).join("")}${alert}`, width);
 }
