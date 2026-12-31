@@ -321,7 +321,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
   const { loadQuestions, parseQuestions, questionsContext, stripQuestions, updateQuestions } = await import("./questions.js");
   const { continueRun } = await import("./tui/session-data.js");
   const { DEFAULT_RETRIES, withRetries } = await import("./retry.js");
-  const { coordinatorRoot, interruptedRuns, MAX_AGE_MS, reopenMessage } = await import("./reopen.js");
+  const { closeOrphans, coordinatorRoot, interruptedRuns, MAX_AGE_MS, reopenMessage } = await import("./reopen.js");
   const { openPending, pendingMessage, takePending } = await import("./pending.js");
   const { blockedReason, buildChains } = await import("./tui/session-model.js");
   const pending = opts.keepPending ? openPending(PENDING_DIR) : undefined;
@@ -452,6 +452,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
         item.last = { ...saved, status: saved.status === "running" ? "cancelled" : saved.status, retry: undefined, interrupted: true, resumer: me };
         await saveRun(item.last);
       }
+      await closeOrphans(RUNS_DIR, records, found);
       const label = ({ last }: (typeof found)[number]) => `${last.agent} no ${last.card ?? last.epic}`;
       const workers = found.filter(({ last }) => last.agent !== COORDINATOR);
       for (const { last } of workers) {
