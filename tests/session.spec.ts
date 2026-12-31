@@ -323,7 +323,7 @@ describe("sessão ligada ao resto da TUI", () => {
     const s = session();
     const asked = applyKey(s, "\u0003", [], { liveRuns: 1 }).state;
     expect(asked.quit).toBe(false);
-    expect(draw(talking([]), asked)).toContain("Sair cancela 1 agente");
+    expect(draw(talking([]), asked)).toContain("Sair interrompe 1 agente");
     expect(applyKey(asked, "\u0003", [], { liveRuns: 1 }).state.quit).toBe(true);
     expect(applyKey(asked, "x", [], { liveRuns: 1 }).state).toMatchObject({ quit: false, confirm: undefined });
     expect(applyKey(s, "\u0003", []).state.quit).toBe(true);

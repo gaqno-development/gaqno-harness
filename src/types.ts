@@ -111,6 +111,10 @@ export interface RunRecord {
   task: string;
   /** Sessão do provider; com ela a conversa deste run pode continuar. */
   sessionId?: string;
+  /** Parou porque o harness fechou, não porque a pessoa cancelou: volta quando ele abrir. */
+  interrupted?: boolean;
+  /** O harness que assumiu a retomada, para duas janelas não retomarem o mesmo run. */
+  resumer?: { pid: number; start: string };
   /** Não concluiu e vai ser retomado sozinho em `at` (ms). */
   retry?: { at: number; n: number; max: number };
   /** Id do run que este continua (a mesma conversa, uma mensagem depois). */

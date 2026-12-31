@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { resolve as resolvePath } from "node:path";
 import { excerpt, type MaestroAction } from "./maestro.js";
 import { runOutcome, type RunRecord } from "./types.js";
 
@@ -12,6 +12,8 @@ export interface Job {
   writes: boolean;
   /** A pasta declarada para o trabalho; sem ela, só quem escreve disputa a pasta padrão. */
   dir?: string;
+  /** Conversa interrompida que este trabalho retoma, em vez de começar outra. */
+  resume?: string;
   state: "waiting" | "running" | "done" | "failed" | "dropped";
   record?: RunRecord;
 }
@@ -53,8 +55,8 @@ export class Scheduler {
   constructor(private readonly deps: SchedulerDeps) {}
 
   /** Aceita os despachos de uma resposta. Cada um resolve quando nasce (undefined) ou com o motivo da espera; recusa lança. */
-  add(actions: { action: MaestroAction; writes: boolean; dir?: string }[]): Promise<string | undefined>[] {
-    const batch = actions.map(({ action, writes, dir }): Job => ({ id: action.id ?? `t${++this.count}`, action, writes, dir: dir && resolve(dir), state: "waiting" }));
+  add(actions: { action: MaestroAction; writes: boolean; dir?: string; resume?: string }[]): Promise<string | undefined>[] {
+    const batch = actions.map(({ action, writes, dir, resume }): Job => ({ id: action.id ?? `t${++this.count}`, action, writes, dir: dir && resolvePath(dir), resume, state: "waiting" }));
     const refused = new Map<Job, string>();
     batch.forEach((job, i) => {
       if (batch.findIndex((j) => j.id === job.id) !== i || this.jobs.some((j) => j.id === job.id && scope(j) === scope(job) && (j.state === "waiting" || j.state === "running"))) refused.set(job, `o id "${job.id}" já está em uso`);
@@ -103,7 +105,7 @@ export class Scheduler {
 
   /** Quem está usando a pasta de um jeito que não combina com este trabalho. */
   private rival(job: Job): Job | undefined {
-    const place = (j: Job) => j.dir ?? resolve(this.deps.cwd);
+    const place = (j: Job) => j.dir ?? resolvePath(this.deps.cwd);
     return this.running().find((j) => place(j) === place(job) && ((j.writes && job.writes) || (Boolean(j.dir && job.dir) && (j.writes || job.writes))));
   }
 

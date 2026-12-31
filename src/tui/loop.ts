@@ -78,6 +78,8 @@ export async function runTui(
     /** O usuário respondeu uma pergunta do Maestro. */
     onAnswered?: (id: string) => Promise<void>;
     onIdeia?: (decision: { index: number; titulo: string; estado: string }) => Promise<void>;
+    /** Retoma quem o último fechamento interrompeu; resolve com o que dizer na tela. */
+    onOpen?: () => Promise<string | undefined>;
     /** Tira um épico da lista ou devolve; resolve com a lista de ocultos. */
     onHide?: (key: string, hidden: boolean) => Promise<string[]>;
     /** Os arquivos em que um agente mexeu, para a árvore do épico. */
@@ -223,6 +225,7 @@ export async function runTui(
     data = { ...data, revisor: { ...(data.revisor ?? { reviewers: [], loading: false }), auto: text } };
     if (state.view === "revisor") draw();
   }).then((started) => void (auto = started), (err) => void (state = { ...state, notice: `revisão automática desligada: ${(err as Error).message}` }));
+  void opts?.onOpen?.().then((text) => text && (state = { ...state, notice: text }), (err) => (state = { ...state, notice: `não retomei os agentes interrompidos: ${(err as Error).message}` }));
   void opts?.loadDeps?.((deps) => {
     data = { ...data, deps };
     const doing = deps.find((d) => d.state === "instalando");
