@@ -73,7 +73,8 @@ interface Column {
 
 const KEY_WIDTH = 13;
 const NAME_MIN = 22;
-const SIDE_WIDTH = 38;
+/** A coluna lateral cresce com a tela, até onde o nome dos épicos ainda cabe inteiro. */
+const sideWidthFor = (width: number): number => Math.max(38, Math.min(56, Math.floor(width * 0.24)));
 
 /** As colunas à direita do NOME, na ordem da tela. */
 const COLUMNS: Column[] = [
@@ -152,14 +153,15 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   const usage = providerUsage(records, now);
   const limits = latestLimits(records, now);
   const twoColumns = width >= 120 && usage.size + limits.size + commits.length + (data.deliveries?.value?.list.length ?? 0) > 0;
-  const tableWidth = twoColumns ? inner - SIDE_WIDTH - 2 : inner;
+  const panelWidth = twoColumns ? sideWidthFor(width) : inner;
+  const tableWidth = twoColumns ? inner - panelWidth - 2 : inner;
   const { columns, nameWidth } = fitColumns(tableWidth);
   // O consumo aparece uma vez só: no painel, ou numa linha do topo quando a tela não tem lugar para ele.
   const summarized = !twoColumns && height < 32;
   let providerLines: string[] = !summarized && usage.size + limits.size
-    ? [muted(`PROVIDERS · JANELA DE 5H`), ...renderProviderUsage(usage, data.budgets, twoColumns ? SIDE_WIDTH : inner, limits, now).split("\n")]
+    ? [muted(`PROVIDERS · JANELA DE 5H`), ...renderProviderUsage(usage, data.budgets, panelWidth, limits, now).split("\n")]
     : [];
-  let commitLines: string[] = commits.length ? [muted(`COMMITS RECENTES`), ...commits.slice(0, 5).map((c) => `  ${dim(clip(c, (twoColumns ? SIDE_WIDTH : inner) - 2))}`)] : [];
+  let commitLines: string[] = commits.length ? [muted(`COMMITS RECENTES`), ...commits.slice(0, 5).map((c) => `  ${dim(clip(c, panelWidth - 2))}`)] : [];
 
   const arrow = state.sortDir === -1 ? "▼" : "▲";
   const marker = (id: SortKey, label: string) => muted(state.sortKey === id ? `${label}${arrow}` : label);
@@ -193,7 +195,7 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   const others = block(providerLines) + block(commitLines);
   // A linha do tempo fica com a sobra da coluna; empilhada, só entra depois da tabela e da prévia do épico.
   const spare = twoColumns ? budget - others : budget - others - rows.length - 1 - PREVIEW_ROOM - 1;
-  const timeline = timelineLines(data.deliveries?.value, now, twoColumns ? SIDE_WIDTH : inner, Math.min(TIMELINE_MAX, spare), data.deliveries?.error);
+  const timeline = timelineLines(data.deliveries?.value, now, panelWidth, Number.isFinite(spare) ? spare : TIMELINE_MAX, data.deliveries?.error);
   const panelsHeight = twoColumns ? 0 : others + block(timeline);
 
   const tableLines: string[] = [];

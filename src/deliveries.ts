@@ -1,7 +1,7 @@
 import type { JiraRestTracker, ParentIssue } from "./jira.js";
 import { gh } from "./revisor.js";
 import { accentSoft, bold, faint, muted, ok, visibleWidth, warn } from "./theme.js";
-import { clip, oneLine } from "./tui/text.js";
+import { clip, oneLine, spread } from "./tui/text.js";
 
 /** As PRs mescladas da conta, dia a dia, com o épico de cada uma: o avanço das frentes no tempo. */
 export interface EpicRef {
@@ -114,57 +114,77 @@ function sharedPrefix(repos: string[]): number {
   return end && rest.every((r) => r.startsWith(first.slice(0, end)) && r.length > end) ? end : 0;
 }
 
-const front = (d: Delivery, unread: boolean): string =>
-  d.epic ? `${accentSoft(bold(d.epic.key))} ${oneLine(d.epic.name)}` : d.card ? `${accentSoft(bold(d.card))}${unread && d.epic === undefined ? muted(" épico não lido") : ""}` : muted("sem card");
+/** A frente que andou. Card que o Jira não devolveu se explica pelo título da última PR. */
+function front(group: Delivery[], unread: boolean): string {
+  const [d] = group;
+  if (d.epic) return `${accentSoft(bold(d.epic.key))} ${oneLine(d.epic.name)}`;
+  if (!d.card) return muted("sem card");
+  const note = unread && d.epic === undefined ? "épico não lido" : group.length > 1 ? oneLine(shortTitle(d.title)) : "";
+  return `${accentSoft(bold(d.card))}${note && muted(` ${note}`)}`;
+}
 
-/** As PRs de um épico no dia: a hora da última e os números que couberem. Sozinha, a PR leva o título. */
+/** As PRs de um épico no dia, da mais nova para a mais antiga, até onde couber. Sozinha, a PR leva o título. */
 function pullsLine(group: Delivery[], skip: number, width: number): string {
-  let line = muted(hourOf(group[0].mergedAt));
-  let last: string | undefined;
+  let line = "";
+  let last = "";
   let shown = 0;
   for (const d of group) {
     const main = MAIN.test(d.base);
-    const repo = d.repo === last ? "" : oneLine(d.repo.slice(skip));
-    const next = `${line} ${main ? ok("●") : "○"}${repo}#${d.number}${main || d.base === "staging" ? "" : muted(`→${oneLine(d.base)}`)}`;
+    const base = main || d.base === "staging" ? "" : muted(`→${oneLine(d.base)}`);
+    // Destino e repositório só se repetem quando mudam.
+    const place = `${main ? ok("●") : "○"} ${oneLine(d.repo.slice(skip))}${base}`;
+    const next = place === last ? `${line} #${d.number}` : `${line}${line && "  "}${place} #${d.number}`;
     const left = group.length - shown - 1;
     // A que não cabe entra na soma, e uma mais curta ainda pode entrar.
     if (shown && visibleWidth(next) + (left ? ` +${left}`.length : 0) > width) continue;
     line = next;
-    last = d.repo;
+    last = place;
     shown++;
   }
   if (shown < group.length) line += ` ${muted(`+${group.length - shown}`)}`;
   return clip(group.length > 1 ? line : `${line} ${muted(oneLine(shortTitle(group[0].title)))}`, width);
 }
 
-/** O bloco da coluna lateral: um degrau por dia, duas linhas por épico, `○` para staging e `●` para main. */
+/** A hora e o trilho ocupam sempre as mesmas colunas, e o texto começa depois deles. */
+const RAIL = 8;
+/** Com esta altura, as frentes do dia ganham uma linha de respiro entre elas. */
+const ROOMY = 30;
+
+/**
+ * O bloco da coluna lateral: o dia abre um trilho, e cada épico é um ponto nele,
+ * com a hora da última PR à esquerda. `○` foi para staging, `●` para main.
+ */
 export function timelineLines(read: Deliveries | undefined, now: number, width: number, height: number, error?: string): string[] {
   if (height < TIMELINE_MIN || (!read && !error)) return [];
-  const lines = [clip(`${muted("PRS MESCLADAS ·")} ○ ${muted("staging")} ${ok("●")} ${muted("main")}`, width)];
+  const lines = [clip(spread(muted(width >= 48 ? `PRS MESCLADAS · ${DELIVERY_DAYS} DIAS` : "PRS MESCLADAS"), `○ ${muted("staging")} ${ok("●")} ${muted("main")}`, width), width)];
   if (!read) return [...lines, clip(`  ${warn(`não li o GitHub: ${oneLine(error!)}`)}`, width)];
   if (!read.list.length) return [...lines, muted(`  nenhuma em ${DELIVERY_DAYS} dias`)];
 
+  const roomy = height >= ROOMY;
+  const rail = (left: string, mark: string, text = "") => clip(`${left.padEnd(5)} ${faint(mark)}${text && ` ${text}`}`, width);
   const skip = sharedPrefix(read.list.map((d) => d.repo));
   const days = [...groupBy(read.list, (d) => dayOf(d.mergedAt))];
   const names = new Map([[dayOf(now), "hoje"], [dayOf(now - DAY_MS), "ontem"]]);
-  const blocks: { opens: string[]; lines: string[]; pulls: number }[] = [];
+  const blocks: { lines: string[]; pulls: number }[] = [];
   days.forEach(([day, list], i) => {
-    const name = names.get(day) ?? day;
     // A busca parcial pode ter cortado o dia mais antigo no meio.
-    const count = `${list.length}${read.partial && i === days.length - 1 ? "+" : ""}`;
-    let opens = [`${name} ${faint("─".repeat(Math.max(1, width - visibleWidth(name) - count.length - 2)))} ${muted(count)}`];
+    const cut = read.partial && i === days.length - 1;
+    const count = `${list.length}${cut ? "+" : ""} ${list.length === 1 && !cut ? "PR" : "PRs"}`;
+    const rule = `┬${"─".repeat(Math.max(1, width - RAIL - count.length))}`;
+    let before = [...(i || roomy ? [""] : []), clip(`${bold((names.get(day) ?? day).padEnd(5))} ${faint(rule)} ${muted(count)}`, width)];
     for (const group of groupBy(list, (d) => d.epic?.key ?? d.card ?? "").values()) {
-      blocks.push({ opens, lines: [clip(front(group[0], read.epicsUnread), width), pullsLine(group, skip, width)], pulls: group.length });
-      opens = [];
+      const hour = muted(hourOf(group[0].mergedAt));
+      blocks.push({ lines: [...before, rail(hour, "├", front(group, read.epicsUnread)), rail("", "│", pullsLine(group, skip, width - RAIL))], pulls: group.length });
+      before = roomy ? [rail("", "│")] : [];
     }
   });
 
-  const needed = blocks.reduce((sum, b) => sum + b.opens.length + b.lines.length, lines.length);
+  const needed = blocks.reduce((sum, b) => sum + b.lines.length, lines.length);
   const limit = needed <= height ? height : height - 1;
   let shown = 0;
-  for (const { opens, lines: own } of blocks) {
-    if (lines.length + opens.length + own.length > limit) break;
-    lines.push(...opens, ...own);
+  for (const { lines: own } of blocks) {
+    if (lines.length + own.length > limit) break;
+    lines.push(...own);
     shown++;
   }
   const rest = blocks.slice(shown).reduce((sum, b) => sum + b.pulls, 0);

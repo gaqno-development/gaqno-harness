@@ -77,25 +77,36 @@ describe("linha do tempo", () => {
   ];
   it("um degrau por dia no fuso de Brasília, PRs juntas por épico e destino no marcador", () => {
     expect(timelineLines(read(list), NOW, 38, 20)).toEqual([
-      "PRS MESCLADAS · ○ staging ● main",
-      `hoje ${"─".repeat(31)} 3`,
-      "DEMO-1 Agentes",
-      "15:00 ●panel#9 ○#7",
-      "DEMO-7",
-      "14:00 ○api#8 abrir o ranking",
-      `ontem ${"─".repeat(30)} 1`,
-      "DEMO-1 Agentes",
-      "23:30 ○panel#6 abrir o ranking",
+      `PRS MESCLADAS${" ".repeat(9)}○ staging ● main`,
+      `hoje  ┬${"─".repeat(25)} 3 PRs`,
+      "15:00 ├ DEMO-1 Agentes",
+      "      │ ● panel #9  ○ panel #7",
+      "14:00 ├ DEMO-7",
+      "      │ ○ api #8 abrir o ranking",
+      "",
+      `ontem ┬${"─".repeat(26)} 1 PR`,
+      "23:30 ├ DEMO-1 Agentes",
+      "      │ ○ panel #6 abrir o ranking",
     ]);
   });
+  it("com altura de sobra, as frentes do mesmo dia ganham respiro", () => {
+    const lines = timelineLines(read(list), NOW, 56, 30);
+    expect(lines[0]).toContain("PRS MESCLADAS · 7 DIAS");
+    expect(lines.slice(1, 7).map((l) => l.trim().slice(0, 9))).toEqual(["", "hoje  ┬──", "15:00 ├ D", "│ ● panel", "│", "14:00 ├ D"]);
+    expect(lines.filter((l) => l === "")).toHaveLength(2);
+  });
+  it("card que o Jira não devolveu se explica pelo título da última PR", () => {
+    const lost = [2, 1].map((n) => pr(n, "2026-12-31T18:00:00Z", { epic: null, card: "DEMO-7" }));
+    expect(timelineLines(read(lost), NOW, 38, 9)[2]).toBe("15:00 ├ DEMO-7 abrir o ranking");
+  });
   it("sem espaço, corta grupos inteiros e diz quantas PRs ficaram de fora", () => {
-    const hidden = new Map([[5, 2], [6, 2], [7, 1], [8, 1]]);
+    const hidden = new Map([[5, 2], [6, 2], [7, 1], [8, 1], [9, 1]]);
     for (let height = 5; height < 11; height++) {
       const lines = timelineLines(read(list), NOW, 38, height);
       const rest = hidden.get(height);
       expect(lines.length).toBeLessThanOrEqual(height);
       if (rest) expect(lines.at(-1)).toBe(rest === 1 ? "+1 PR que não coube" : `+${rest} PRs que não couberam`);
-      expect(lines.at(rest ? -2 : -1)).toMatch(/^\d\d:\d\d /);
+      expect(lines.at(rest ? -2 : -1)).toMatch(/^ {6}│ [○●] /);
     }
     expect(timelineLines(read(list), NOW, 38, 4)).toEqual([]);
   });
@@ -109,11 +120,11 @@ describe("linha do tempo", () => {
   });
   it("PR de nome longo que não cabe não impede a seguinte", () => {
     const mixed = [pr(3, "2026-12-31T18:00:00Z"), pr(2, "2026-12-31T17:00:00Z", { repo: "acme-repositorio-de-nome-longo" }), pr(1, "2026-12-31T16:00:00Z")];
-    expect(timelineLines(read(mixed), NOW, 38, 9)[3]).toBe("15:00 ○panel#3 ○#1 +1");
+    expect(timelineLines(read(mixed), NOW, 38, 9)[3]).toBe("      │ ○ panel #3 #1 +1");
   });
   it("leitura parcial não finge total", () => {
     expect(timelineLines(read(list, true), NOW, 38, 5).at(-1)).toMatch(/^\+\d+ ou mais/);
-    expect(timelineLines(read(list, true), NOW, 38, 20).find((l) => l.startsWith("ontem"))).toMatch(/1\+$/);
+    expect(timelineLines(read(list, true), NOW, 38, 20).find((l) => l.startsWith("ontem"))).toMatch(/1\+ PRs$/);
   });
   it("base fora de staging e main aparece escrita, e épico não lido não vira 'sem épico'", () => {
     expect(timelineLines(read([pr(1, "2026-12-31T18:00:00Z", { base: "epic/x" })]), NOW, 60, 9).join("\n")).toContain("→epic/x");
@@ -145,6 +156,12 @@ describe("no board", () => {
     expect(lines.length).toBeLessThanOrEqual(height);
     expect(lines.at(-1)).toContain("q: sair");
     for (const line of lines) expect(visibleWidth(line)).toBeLessThan(width);
+  });
+  it("na tela larga a coluna cresce e a linha do tempo usa a altura toda", () => {
+    const lines = renderTui(data(), initialTuiState(), NOW, 237, 70).split("\n");
+    const title = lines.find((l) => l.includes("PRS MESCLADAS"))!;
+    expect(visibleWidth(title) - title.indexOf("PRS MESCLADAS")).toBe(56);
+    for (const line of lines) expect(visibleWidth(line)).toBeLessThan(237);
   });
   it("sem leitura, a tela é a de antes", () => {
     expect(renderTui(data({ deliveries: undefined }), initialTuiState(), NOW, 160, 45)).not.toContain("PRS MESCLADAS");
