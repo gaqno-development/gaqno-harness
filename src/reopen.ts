@@ -5,7 +5,7 @@ import { buildChains } from "./tui/session-model.js";
 import type { RunRecord } from "./types.js";
 
 /** Trabalho mais velho que isto já não é "de onde parou": quem decide é a pessoa. */
-const MAX_AGE_MS = 24 * 60 * 60_000;
+export const MAX_AGE_MS = 24 * 60 * 60_000;
 
 export interface Interrupted {
   /** A raiz da conversa, que é por onde ela se retoma. */
@@ -40,8 +40,6 @@ export function interruptedRuns(records: RunRecord[], now: number): Interrupted[
 /** A conversa do coordenador mais recente de um épico. */
 export const coordinatorRoot = (records: RunRecord[], epic: string): string | undefined =>
   buildChains(records.filter((r) => r.agent === COORDINATOR && r.epic === epic)).sort((a, b) => a.runs.at(-1)!.startedAt.localeCompare(b.runs.at(-1)!.startedAt)).at(-1)?.id;
-
-export const LOST_QUEUE = "Quem ainda esperava a vez quando o harness fechou se perdeu: despache de novo só quem ainda for necessário.";
 
 export function reopenMessage(team: string[] = []): string {
   return [

@@ -11,6 +11,7 @@ import { PROVIDERS, getProvider } from "./providers.js";
 import { processStart } from "./children.js";
 import { capturedCount, stopCaptured } from "./executor.js";
 import type { LiveHub } from "./live.js";
+import { writeRecord } from "./record-file.js";
 import { cancelRunById, liveRunCount, ownerState, runAndRecord, shutdownRuns, waitClosed } from "./run.js";
 import { accent, bold, dim, muted, padEndVisible, statusDot } from "./theme.js";
 import { runOutcome, type RunRecord } from "./types.js";
@@ -24,6 +25,8 @@ import type { Scheduler } from "./scheduler.js";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
+import { loadPriorities, priorityContext, setPriority, type Priorities } from "./priority.js";
+import { machineContext, machineInfo, overload } from "./sysinfo.js";
 import { hiddenContext, loadHidden, setHidden } from "./hidden.js";
 import { loadLessons, memoryBlock } from "./rolememory.js";
 import { dirname } from "node:path";
@@ -35,6 +38,8 @@ const RUNS_DIR = resolve(process.env.HARNESS_RUNS_DIR ?? join(process.cwd(), ".h
 /** As perguntas do Maestro que esperam o usuário. */
 const QUESTIONS_PATH = join(RUNS_DIR, "..", "perguntas.json");
 const HIDDEN_PATH = join(RUNS_DIR, "..", "ocultos.json");
+const PRIORITY_PATH = join(RUNS_DIR, "..", "prioridades.json");
+const PENDING_DIR = join(RUNS_DIR, "..", "pendentes");
 
 function usage(): string {
   return [
@@ -213,6 +218,7 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
   await refreshCodexLimits();
   data.waiting = liveTeam?.waiting();
   data.hidden = await loadHidden(HIDDEN_PATH);
+  data.priorities = await loadPriorities(PRIORITY_PATH);
   data.mcpUsers = (await loadAgents(join(HARNESS_DIR, "agents")).catch(() => [])).flatMap((a) => (a.mcp ? [{ agent: a.name, allow: a.mcp }] : []));
   data.questions = await (await import("./questions.js")).loadQuestions(QUESTIONS_PATH);
   data.ideias = (await import("./ideias.js")).parseIdeias(await readFile(join(HARNESS_DIR, "IDEIAS.md"), "utf8").catch(() => ""));
@@ -257,6 +263,9 @@ async function decide(request: import("./tui.js").RunDecision & { commitMessage?
   }
 }
 
+/** `HARNESS_HOLD=0`: a fila anda mesmo com a máquina sobrecarregada. */
+const machineNote = (): string => (process.env.HARNESS_HOLD === "0" ? "" : machineContext(machineInfo()));
+
 const foldersContext = (dirs: Record<string, string>): string =>
   `\n\nPASTA EM QUE OS AGENTES RODAM: ${Object.entries(dirs).map(([key, dir]) => `${key} em ${dir}`).join("; ") || "nenhuma por épico"}. Os demais rodam em ${process.cwd()}, a não ser que o despacho diga pasta=.`;
 
@@ -271,28 +280,50 @@ interface Team {
   waiting(): ReturnType<Scheduler["waiting"]>;
   /** Retoma quem o último fechamento interrompeu; devolve quem voltou. */
   reopen(): Promise<string[]>;
+  /** A importância dos épicos mudou: a fila se reordena. */
+  prioritize(next: Priorities): void;
+  /** O harness vai sair: guarda a fila como está e não começa mais ninguém. */
+  close(): void;
   idle(): Promise<void>;
 }
 
-async function createTeam(opts: { live?: LiveHub; report: (event: { record: RunRecord; extra?: string }) => void }): Promise<Team> {
+async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report: (event: { record: RunRecord; extra?: string }) => void }): Promise<Team> {
   const { Scheduler, DEFAULT_MAX_AGENTS } = await import("./scheduler.js");
   const { Coordinators, DEFAULT_COORDINATOR_TURNS } = await import("./coordinator.js");
   const { agentDoneMessage, agentsContext, buildMaestroContext, coordinatorBrief, parseMaestroActions, runDispatches, stripActions, workdirFor } = await import("./maestro.js");
   const { loadQuestions, parseQuestions, questionsContext, stripQuestions, updateQuestions } = await import("./questions.js");
   const { continueRun } = await import("./tui/session-data.js");
   const { DEFAULT_RETRIES, withRetries } = await import("./retry.js");
-  const { coordinatorRoot, interruptedRuns, LOST_QUEUE, reopenMessage } = await import("./reopen.js");
-  const { blockedReason } = await import("./tui/session-model.js");
+  const { coordinatorRoot, interruptedRuns, MAX_AGE_MS, reopenMessage } = await import("./reopen.js");
+  const { openPending, pendingMessage, takePending } = await import("./pending.js");
+  const { blockedReason, buildChains } = await import("./tui/session-model.js");
+  const pending = opts.keepPending ? openPending(PENDING_DIR) : undefined;
+  const savePending = () => {
+    if (!pending) return;
+    const epics: import("./pending.js").Pending = {};
+    const of = (epic: string) => (epics[epic] ??= { waiting: [], news: [] });
+    // Quem retoma uma conversa já volta pelo próprio registro.
+    for (const { epic, agent, card, task, resume } of scheduler.waiting()) if (epic && !resume) of(epic).waiting.push({ agent, card, task });
+    for (const { epic, news } of coordinators.unread()) of(epic).news.push(...news);
+    pending.save(epics);
+  };
   const positive = (name: string, fallback: number) => (Number(process.env[name]) >= 1 ? Math.floor(Number(process.env[name])) : fallback);
   const clean = (text: string) => stripQuestions(stripActions(text));
 
-  const saveRun = (record: RunRecord) => writeFile(join(RUNS_DIR, `${record.id}.json`), JSON.stringify(record, null, 2)).catch(() => {});
+  const saveRun = (record: RunRecord) => writeRecord(join(RUNS_DIR, `${record.id}.json`), record).catch(() => {});
   const resumeRun = (root: string, message: string, onStart = () => {}) =>
     new Promise<RunRecord>((resolve, reject) => {
       continueRun(RUNS_DIR, root, message, { getProvider, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, onDone: resolve, onFail: reject }).then(onStart, reject);
     });
 
+  let priorities: Priorities = await loadPriorities(PRIORITY_PATH);
+  // Nada avisa quando a máquina alivia: enquanto houver fila, confere de tempos em tempos.
+  setInterval(() => scheduler.poke(), 10_000).unref();
+
   const scheduler = new Scheduler({
+    priority: (epic) => priorities[epic ?? ""] ?? 0,
+    hold: () => (process.env.HARNESS_HOLD === "0" ? undefined : overload(machineInfo())),
+    note: machineNote,
     max: positive("HARNESS_MAX_AGENTS", DEFAULT_MAX_AGENTS),
     cwd: process.cwd(),
     run: async ({ action, dir, resume }, context, onStart) => {
@@ -304,12 +335,13 @@ async function createTeam(opts: { live?: LiveHub; report: (event: { record: RunR
         taken: async (last) => (await readAllRuns()).some((r) => r.continues === last.id),
       });
     },
+    onChange: () => savePending(),
     onSettled: ({ job, record, error, dropped, continues }) => {
       if (record && runOutcome(record) === "cancelled") return; // quem cancelou foi a pessoa: ninguém decide por cima
       const { agent, epic, card, task } = job.action;
       const extra = [
         `Parte do plano: ${job.id}${job.dir ? `, em ${job.dir}` : ""}.`,
-        ...(job.resume ? [`Ele foi retomado depois de o harness reabrir. ${LOST_QUEUE}`] : []),
+        ...(job.resume ? ["Ele foi retomado depois de o harness reabrir."] : []),
         ...(dropped.length ? [`Por causa disso não começaram: ${dropped.map((d) => `${d.action.agent} (${d.id})`).join(", ")}.`] : []),
       ].join(" ");
       const shown: RunRecord = record ?? { id: job.id, agent, epic, card, task, provider: "", mode: "dispatch", startedAt: new Date().toISOString(), durationMs: 0, exitCode: 1, output: `não começou: ${error}` };
@@ -333,11 +365,12 @@ async function createTeam(opts: { live?: LiveHub; report: (event: { record: RunR
   const coordinators = new Coordinators({
     maxTurns: positive("HARNESS_COORDINATOR_TURNS", DEFAULT_COORDINATOR_TURNS),
     active: (epic) => scheduler.active(epic),
+    onChange: () => savePending(),
     report: (record) => opts.report({ record }),
     turn: async (epic, message, root, onStart) => {
       let raw = "";
       const onRaw = (text: string) => void (raw = text);
-      const waiting = waitingContext(scheduler.waiting().filter((w) => w.epic === epic));
+      const waiting = waitingContext(scheduler.waiting().filter((w) => w.epic === epic)) + priorityContext(priorities) + machineNote();
       if (root) {
         const record = await new Promise<RunRecord>((resolve, reject) => {
           continueRun(RUNS_DIR, root, `${message}${waiting}`, { getProvider, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, clean, onRaw, onDone: resolve, onFail: reject }).then(onStart, reject);
@@ -407,11 +440,26 @@ async function createTeam(opts: { live?: LiveHub; report: (event: { record: RunR
         };
       }));
       for (const birth of births) birth.catch(() => {}); // o motivo chega pelo onSettled
-      for (const { root, last } of found.filter((f) => f.last.agent === COORDINATOR)) {
-        const team = workers.filter((w) => w.last.epic === last.epic).map(label);
-        void coordinators.order(last.epic!, `${reopenMessage(team)}\n${LOST_QUEUE}`, blockedReason(last) ? undefined : root).catch(() => {});
+      // O coordenador volta se foi interrompido ou se sobrou fila ou notícia no épico dele: é ele quem decide o que ainda vale.
+      const left = agents.some((a) => a.name === COORDINATOR) ? await takePending(PENDING_DIR, Date.now(), MAX_AGE_MS) : {};
+      const leads = new Map(found.filter((f) => f.last.agent === COORDINATOR).map((f) => [f.last.epic!, f]));
+      const woken = [...new Set([...leads.keys(), ...Object.keys(left)])];
+      for (const epic of woken) {
+        const root = leads.get(epic)?.root ?? coordinatorRoot(records, epic);
+        const last = buildChains(records).find((c) => c.id === root)?.runs.at(-1);
+        const team = workers.filter((w) => w.last.epic === epic).map(label);
+        const message = [reopenMessage(team), ...(left[epic] ? [pendingMessage(left[epic])] : [])].join("\n\n");
+        void coordinators.order(epic, message, last && !blockedReason(last) ? root : undefined).catch(() => {});
       }
-      return found.map(label);
+      return [...found.map(label), ...woken.filter((epic) => !leads.has(epic)).map((epic) => `${COORDINATOR} no ${epic}`)];
+    },
+    prioritize(next) {
+      priorities = next;
+      scheduler.poke();
+    },
+    close() {
+      pending?.freeze();
+      scheduler.close();
     },
     waiting: () => scheduler.waiting(),
     async idle() {
@@ -453,7 +501,7 @@ async function maestroAnswer(
   const names = agents.map((a) => a.name);
   context += agentsContext(names);
   const dirs = await loadWorkdirs();
-  context += foldersContext(dirs) + waitingContext(opts?.team?.waiting() ?? []);
+  context += foldersContext(dirs) + waitingContext(opts?.team?.waiting() ?? []) + priorityContext(data.priorities ?? {}) + machineNote();
   try {
     const { loadTeams, teamsContext } = await import("./teams.js");
     const { loadPreset } = await import("./preset.js");
@@ -555,6 +603,7 @@ let liveHub: LiveHub | undefined;
 
 /** Nenhum agente sobrevive ao harness: nega os pedidos pendentes e encerra os deste processo e os dos comandos que a TUI abriu. */
 async function shutdown(): Promise<number> {
+  liveTeam?.close();
   liveHub?.close();
   const commands = capturedCount();
   const [runs] = await Promise.all([shutdownRuns(), stopCaptured()]);
@@ -685,7 +734,7 @@ async function openDashboard(): Promise<void> {
     const mainLog = openTranscript(mainPath);
     const store = new SessionStore(RUNS_DIR, mainPath);
     let agentDone: (record: RunRecord, extra?: string) => void = () => {};
-    const team = (liveTeam = await createTeam({ live, report: ({ record, extra }) => agentDone(record, extra) }));
+    const team = (liveTeam = await createTeam({ live, keepPending: true, report: ({ record, extra }) => agentDone(record, extra) }));
     const logs = await openLogs();
     await runTui(loadBoardData, {
       onOpen: async () => {
@@ -745,6 +794,11 @@ async function openDashboard(): Promise<void> {
       loadInfo,
       loadFiles,
       onAnswered: async (id) => void (await (await import("./questions.js")).updateQuestions(QUESTIONS_PATH, { solved: [id] })),
+      onPriority: async (key, level) => {
+        const next = await setPriority(PRIORITY_PATH, key, level);
+        team.prioritize(next);
+        return next;
+      },
       onHide: (key, hidden) => setHidden(HIDDEN_PATH, key, hidden),
       onIdeia: async ({ index, titulo, estado }) => {
         const { setIdeiaEstado } = await import("./ideias.js");

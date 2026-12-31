@@ -1,3 +1,4 @@
+import { MAX_PRIORITY, PRIORITY_NAME } from "../priority.js";
 import { emitKeypressEvents } from "node:readline";
 import { truncateVisible } from "../theme.js";
 import type { LiveHub } from "../live.js";
@@ -81,6 +82,8 @@ export async function runTui(
     /** Retoma quem o último fechamento interrompeu; resolve com o que dizer na tela. */
     onOpen?: () => Promise<string | undefined>;
     /** Tira um épico da lista ou devolve; resolve com a lista de ocultos. */
+    /** Grava a prioridade de um épico; resolve com todas. */
+    onPriority?: (key: string, level: number) => Promise<Record<string, number>>;
     onHide?: (key: string, hidden: boolean) => Promise<string[]>;
     /** Os arquivos em que um agente mexeu, para a árvore do épico. */
     loadFiles?: (run: RunRecord) => Promise<AgentFiles>;
@@ -400,6 +403,16 @@ export async function runTui(
         const { answered } = result;
         data = { ...data, questions: data.questions?.filter((q) => q.id !== answered) };
         void opts?.onAnswered?.(answered).catch(() => {});
+      }
+      if (result.rank && opts?.onPriority) {
+        const { key: epic, step } = result.rank;
+        const level = Math.max(-MAX_PRIORITY, Math.min(MAX_PRIORITY, (data.priorities?.[epic] ?? 0) + step));
+        try {
+          data = { ...data, priorities: await opts.onPriority(epic, level) };
+          state = { ...state, notice: `${epic}: prioridade ${PRIORITY_NAME[level]}. ${level > 0 ? "Entra antes na próxima vaga." : level < 0 ? "Só entra quando não houver outro esperando." : "Entra pela ordem de chegada."}` };
+        } catch (err) {
+          state = { ...state, notice: `não gravei: ${(err as Error).message}` };
+        }
       }
       if (result.hide && opts?.onHide) {
         try {

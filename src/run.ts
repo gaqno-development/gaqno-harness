@@ -1,3 +1,4 @@
+import { writeRecord } from "./record-file.js";
 import { parseLessons, saveLessons, stripLessons } from "./rolememory.js";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -67,7 +68,7 @@ export async function runAndRecord(
   // Antes do record ir ao disco: quem o lê e cancela tem de achar o dono vivo, não um órfão.
   liveRuns.set(record.id, live);
   try {
-    await writeFile(recordPath, JSON.stringify(record, null, 2));
+    await writeRecord(recordPath, record);
   } catch (err) {
     liveRuns.delete(record.id);
     throw err;
@@ -97,7 +98,7 @@ export async function runAndRecord(
     if (partial.text) record.output = clean(tail(partial.text));
     if (partial.activity) record.activity = partial.activity;
     record.updatedAt = new Date().toISOString();
-    await writeFile(recordPath, JSON.stringify(record, null, 2)).catch(() => {});
+    await writeRecord(recordPath, record).catch(() => {});
   };
   try {
     const result = await input.provider.run({
@@ -162,7 +163,7 @@ export async function runAndRecord(
       tokens: result.tokensUsed,
       costUsd: result.costUsd,
     }]);
-    await writeFile(recordPath, JSON.stringify(record, null, 2));
+    await writeRecord(recordPath, record);
   } catch (err) {
     // O provider lançou (binário ausente, rede, cancelamento de chamada de
     // API): o record fecha com o desfecho, nunca fica preso em running.
@@ -175,7 +176,7 @@ export async function runAndRecord(
       interrupted: live.closing || undefined,
       status: live.cancelled ? ("cancelled" as const) : ("done" as const),
     });
-    await writeFile(recordPath, JSON.stringify(record, null, 2)).catch(() => {});
+    await writeRecord(recordPath, record).catch(() => {});
     transcript.write([{ t: "end", ok: false, cancelled: live.cancelled || undefined, error: live.cancelled ? undefined : (err as Error).message }]);
     if (!live.cancelled) throw err;
   } finally {
@@ -258,6 +259,6 @@ export async function cancelRunById(runsDir: string, id: string): Promise<Cancel
   record.exitCode = record.exitCode || -2;
   record.updatedAt = new Date().toISOString();
   record.output = `${record.output}\n[cancelado: run órfão, o processo dono não existe mais]`.trim();
-  await writeFile(path, JSON.stringify(record, null, 2));
+  await writeRecord(path, record);
   return "orphan-cleaned";
 }

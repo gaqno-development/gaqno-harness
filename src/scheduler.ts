@@ -34,6 +34,14 @@ export interface SchedulerDeps {
   cwd: string;
   run: (job: Job, context: string, onStart: () => void) => Promise<RunRecord | undefined>;
   onSettled?: (event: Settled) => void;
+  /** Quanto o épico importa: maior entra antes. Quem já trabalha não é interrompido. */
+  priority?: (epic: string | undefined) => number;
+  /** Motivo para não começar mais ninguém agora (máquina sobrecarregada). Nunca segura o único agente. */
+  hold?: () => string | undefined;
+  /** Aviso que vale para todo agente que começa agora. */
+  note?: () => string;
+  /** A fila mudou. */
+  onChange?: () => void;
 }
 
 const BLOCKED = /^\W*BLOQUEADO\b/m;
@@ -51,6 +59,7 @@ export class Scheduler {
   private readonly births = new Map<Job, Promise<void>>();
   private readonly ends = new Map<Job, Promise<void>>();
   private count = 0;
+  private closed = false;
 
   constructor(private readonly deps: SchedulerDeps) {}
 
@@ -82,9 +91,14 @@ export class Scheduler {
     });
   }
 
+  /** O harness está saindo: a vaga de quem é encerrado agora não chama o próximo. */
+  close(): void {
+    this.closed = true;
+  }
+
   /** Quem ainda não começou, e o que falta. */
-  waiting(): { id: string; agent: string; epic?: string; card?: string; task: string; why: string }[] {
-    return this.jobs.filter((j) => j.state === "waiting").map((j) => ({ id: j.id, agent: j.action.agent, epic: j.action.epic, card: j.action.card, task: j.action.task, why: this.why(j) }));
+  waiting(): { id: string; agent: string; epic?: string; card?: string; task: string; why: string; resume?: string }[] {
+    return this.jobs.filter((j) => j.state === "waiting").map((j) => ({ id: j.id, agent: j.action.agent, epic: j.action.epic, card: j.action.card, task: j.action.task, why: this.why(j), resume: j.resume }));
   }
 
   /** Há gente deste épico trabalhando ou esperando. */
@@ -113,23 +127,36 @@ export class Scheduler {
     const missing = this.parents(job).filter((p) => p.state !== "done");
     if (missing.length) return `espera ${missing.map(nameOf).join(", ")}`;
     const rival = this.rival(job);
-    return rival ? `espera ${nameOf(rival)} liberar a pasta ${job.dir ?? this.deps.cwd}` : `espera vaga: ${this.deps.max} agentes já trabalham`;
+    if (rival) return `espera ${nameOf(rival)} liberar a pasta ${job.dir ?? this.deps.cwd}`;
+    const held = this.running().length < this.deps.max ? this.held() : undefined;
+    return held ? `espera a máquina aliviar: ${held}` : `espera vaga: ${this.deps.max} agentes já trabalham`;
+  }
+
+  private held = () => (this.running().length ? this.deps.hold?.() : undefined);
+
+  /** Tenta de novo quem espera: a máquina aliviou ou a prioridade mudou. */
+  poke(): void {
+    if (this.jobs.some((j) => j.state === "waiting")) this.pump();
   }
 
   private pump(): void {
+    if (this.closed) return;
+    const rank = (job: Job) => this.deps.priority?.(job.action.epic) ?? 0;
+    const queue = this.jobs.filter((j) => j.state === "waiting").sort((a, b) => rank(b) - rank(a)); // empate: ordem de chegada
     for (let changed = true; changed; ) {
       changed = false;
-      for (const job of this.jobs) {
+      for (const job of queue) {
         if (job.state !== "waiting") continue;
         if (this.blockers(job).length) {
           job.state = "dropped";
           changed = true;
-        } else if (this.parents(job).every((p) => p.state === "done") && this.running().length < this.deps.max && !this.rival(job)) {
+        } else if (this.parents(job).every((p) => p.state === "done") && this.running().length < this.deps.max && !this.rival(job) && !this.held()) {
           this.launch(job);
           changed = true;
         }
       }
     }
+    this.deps.onChange?.();
   }
 
   private launch(job: Job): void {
@@ -158,6 +185,8 @@ export class Scheduler {
   /** O que o agente precisa saber além da tarefa: o que veio antes, quem trabalha junto e como parar a fila. */
   private contextFor(job: Job): string {
     const parts: string[] = [];
+    const note = this.deps.note?.().trim();
+    if (note) parts.push(note);
     const before = this.parents(job).filter((p) => p.record);
     if (before.length) parts.push(`RESULTADO DE QUEM VEIO ANTES:\n${before.map((p) => `--- ${nameOf(p)}\n${excerpt(p.record!.output, 4_000)}`).join("\n")}`);
     const same = this.running().filter((j) => j !== job && (j.action.card ?? j.action.epic) !== undefined && (j.action.card ?? j.action.epic) === (job.action.card ?? job.action.epic));

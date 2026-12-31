@@ -1,5 +1,6 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { writeRecord } from "./record-file.js";
 
 /** Os épicos que a pessoa tirou da lista. Só a tela muda: o tracker e os runs ficam como estão. */
 export async function loadHidden(path: string): Promise<string[]> {
@@ -16,7 +17,7 @@ export async function setHidden(path: string, key: string, hidden: boolean): Pro
   const next = (await loadHidden(path)).filter((k) => k !== key);
   if (hidden) next.push(key);
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify(next, null, 2));
+  await writeRecord(path, next);
   return next;
 }
 
