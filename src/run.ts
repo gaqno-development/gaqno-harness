@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { openTranscript } from "./transcript.js";
 import type { Provider, RunRecord } from "./types.js";
 
 /**
@@ -17,7 +18,7 @@ const liveRuns = new Map<string, { kill: () => void; cancelled: boolean }>();
 
 export async function runAndRecord(
   runsDir: string,
-  input: { agent: string; provider: Provider; model?: string; mode: RunRecord["mode"]; epic?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[] },
+  input: { agent: string; provider: Provider; model?: string; mode: RunRecord["mode"]; epic?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[]; resume?: string; continues?: string; onStart?: () => void },
 ): Promise<RunRecord> {
   const startedAt = new Date();
   const record: RunRecord = {
@@ -28,6 +29,9 @@ export async function runAndRecord(
     mode: input.mode,
     epic: input.epic,
     task: input.task,
+    sessionId: input.resume,
+    continues: input.continues,
+    cwd: input.cwd,
     startedAt: startedAt.toISOString(),
     updatedAt: startedAt.toISOString(),
     durationMs: 0,
@@ -38,12 +42,18 @@ export async function runAndRecord(
   await mkdir(runsDir, { recursive: true });
   const recordPath = join(runsDir, `${record.id}.json`);
   await writeFile(recordPath, JSON.stringify(record, null, 2));
+  // A transcrição mora ao lado do record; ".jsonl" fica fora do filtro ".json" de quem lê records.
+  const transcript = openTranscript(join(runsDir, `${record.id}.jsonl`));
+  transcript.write([{ t: "user", text: input.task }]);
+  let streamed = false;
+  input.onStart?.();
   const live = { kill: () => {}, cancelled: false };
   liveRuns.set(record.id, live);
   // Thinking/texto ao vivo: o provider streama, o record regrava (com
   // throttle) e o board mostra o agente pensando enquanto ele trabalha.
   let lastWrite = 0;
-  const onProgress = async (partial: { text?: string; thinking?: string; activity?: string }) => {
+  const onProgress = async (partial: { text?: string; thinking?: string; activity?: string; sessionId?: string }) => {
+    if (partial.sessionId) record.sessionId = partial.sessionId;
     const now = Date.now();
     if (now - lastWrite < 1_500 && lastWrite !== 0) return;
     lastWrite = now;
@@ -59,7 +69,12 @@ export async function runAndRecord(
       model: input.model,
       cwd: input.cwd,
       pluginDirs: input.pluginDirs,
+      resume: input.resume,
       onProgress,
+      onEvents: (events) => {
+        streamed = true;
+        transcript.write(events);
+      },
       onChild: (kill) => {
         live.kill = kill;
       },
@@ -72,12 +87,30 @@ export async function runAndRecord(
       tokensUsed: result.tokensUsed,
       thinking: result.thinking?.slice(0, 6_000),
       activity: result.activity,
+      sessionId: result.sessionId ?? record.sessionId,
       cpuMs: result.cpuMs,
       peakMemMb: result.peakMemMb,
       output: live.cancelled ? `${result.text}\n[cancelado pelo usuário]`.trim() : result.text,
       cancelled: live.cancelled || undefined,
       status: "done" as const,
     });
+    if (!streamed) {
+      if (result.thinking) transcript.write([{ t: "thinking", text: result.thinking }]);
+      if (result.text) transcript.write([{ t: "text", text: result.text }]);
+    }
+    const ok = result.exitCode === 0 && !live.cancelled;
+    transcript.write([{
+      t: "end",
+      ok,
+      cancelled: live.cancelled || undefined,
+      error: ok || live.cancelled ? undefined : `exit ${result.exitCode}${result.text ? `: ${result.text.slice(-500)}` : ""}`,
+      ms: result.durationMs,
+      tokens: result.tokensUsed,
+      costUsd: result.costUsd,
+    }]);
+  } catch (err) {
+    transcript.write([{ t: "end", ok: false, error: (err as Error).message }]);
+    throw err;
   } finally {
     liveRuns.delete(record.id);
   }
