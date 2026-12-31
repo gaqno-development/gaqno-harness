@@ -3,7 +3,7 @@ import { gh } from "./revisor.js";
 import { accentSoft, bold, faint, muted, ok, visibleWidth, warn } from "./theme.js";
 import { clip, oneLine, spread } from "./tui/text.js";
 
-/** As PRs mescladas da conta, dia a dia, com o épico de cada uma: o avanço das frentes no tempo. */
+/** As PRs da conta, abertas e mescladas, dia a dia, com o épico de cada uma: o avanço das frentes no tempo. */
 export interface EpicRef {
   key: string;
   name: string;
@@ -13,7 +13,9 @@ export interface Delivery {
   number: number;
   title: string;
   base: string;
-  mergedAt: number;
+  /** Quando foi mesclada; a aberta conta pelo dia em que abriu. */
+  at: number;
+  open?: boolean;
   card?: string;
   /** O épico, ou o próprio card quando ele não tem um. `null`: o card não existe no Jira. Ausente: não foi lido. */
   epic?: EpicRef | null;
@@ -46,26 +48,29 @@ export function cardOf(title: string, branch: string, projects: string[]): strin
 export const shortTitle = (title: string): string =>
   title.replace(/^[a-z]+(\([^)]*\))?(\[[^\]]*\])?!?:\s*/, "").replace(/^\[?[A-Z][A-Z0-9_]*-\d+\]?\s*[·:—-]?\s*/, "") || title;
 
-export function mergedQuery(org: string, me: string, now: number): string {
+export function pullsQuery(org: string, me: string, now: number): string {
   const since = new Date(now - DELIVERY_DAYS * DAY_MS).toISOString().slice(0, 10);
-  const search = `org:${org} is:pr is:merged author:${me} merged:>=${since} sort:updated-desc`;
-  return `{search(type:ISSUE,first:100,query:${JSON.stringify(search)}){issueCount nodes{... on PullRequest{number title baseRefName headRefName mergedAt repository{nameWithOwner}}}}}`;
+  const search = (name: string, which: string) =>
+    `${name}:search(type:ISSUE,first:100,query:${JSON.stringify(`org:${org} is:pr author:${me} ${which}:>=${since} sort:updated-desc`)}){issueCount nodes{... on PullRequest{number title baseRefName headRefName createdAt mergedAt repository{nameWithOwner}}}}`;
+  return `{${search("merged", "is:merged merged")} ${search("open", "is:open created")}}`;
 }
 
-type Raw = { number: number; title: string; baseRefName: string; headRefName: string; mergedAt: string; repository: { nameWithOwner: string } };
+type Raw = { number: number; title: string; baseRefName: string; headRefName: string; createdAt: string; mergedAt: string | null; repository: { nameWithOwner: string } };
 
 export function deliveriesReader(deps: { org: string; me?: string; projects: string[]; epics: (keys: string[]) => Promise<Map<string, EpicRef | null>>; gh?: (args: string[]) => Promise<string> }): (now?: number) => Promise<Deliveries> {
   return async (now = Date.now()) => {
-    const answer = await (deps.gh ?? gh)(["api", "graphql", "-f", `query=${mergedQuery(deps.org, deps.me ?? "@me", now)}`]);
-    const { issueCount, nodes } = (JSON.parse(answer) as { data: { search: { issueCount: number; nodes: Raw[] } } }).data.search;
-    const list = nodes
-      .filter((n) => n?.number)
-      .map((n): Delivery => ({ repo: n.repository.nameWithOwner.split("/")[1], number: n.number, title: n.title, base: n.baseRefName, mergedAt: Date.parse(n.mergedAt), card: cardOf(n.title, n.headRefName, deps.projects) }))
-      .sort((a, b) => b.mergedAt - a.mergedAt);
+    const answer = await (deps.gh ?? gh)(["api", "graphql", "-f", `query=${pullsQuery(deps.org, deps.me ?? "@me", now)}`]);
+    type Page = { issueCount: number; nodes: Raw[] };
+    const { merged, open } = (JSON.parse(answer) as { data: { merged: Page; open: Page } }).data;
+    // Mesclada entre uma busca e a outra, a PR vem nas duas: vale a mesclada.
+    const seen = new Map([...open.nodes, ...merged.nodes].filter((n) => n?.number).map((n) => [`${n.repository.nameWithOwner}#${n.number}`, n]));
+    const list = [...seen.values()]
+      .map((n): Delivery => ({ repo: n.repository.nameWithOwner.split("/")[1], number: n.number, title: n.title, base: n.baseRefName, at: Date.parse(n.mergedAt ?? n.createdAt), open: !n.mergedAt, card: cardOf(n.title, n.headRefName, deps.projects) }))
+      .sort((a, b) => b.at - a.at);
     const cards = [...new Set(list.flatMap((d) => d.card ?? []))];
     const epics = cards.length ? await deps.epics(cards).catch(() => new Map<string, EpicRef | null>()) : new Map<string, EpicRef | null>();
     for (const d of list) if (d.card) d.epic = epics.get(d.card);
-    return { list, partial: issueCount > list.length, epicsUnread: cards.some((key) => !epics.has(key)) };
+    return { list, partial: [merged, open].some((page) => page.issueCount > page.nodes.length), epicsUnread: cards.some((key) => !epics.has(key)) };
   };
 }
 
@@ -123,16 +128,16 @@ function front(group: Delivery[], unread: boolean): string {
   return `${accentSoft(bold(d.card))}${note && muted(` ${note}`)}`;
 }
 
-/** As PRs de um épico no dia, da mais nova para a mais antiga, até onde couber. Sozinha, a PR leva o título. */
+/** As PRs de um épico no dia, as abertas antes, até onde couber. Sozinha, a PR leva o título. */
 function pullsLine(group: Delivery[], skip: number, width: number): string {
   let line = "";
   let last = "";
   let shown = 0;
-  for (const d of group) {
+  for (const d of [...group.filter((d) => d.open), ...group.filter((d) => !d.open)]) {
     const main = MAIN.test(d.base);
-    const base = main || d.base === "staging" ? "" : muted(`→${oneLine(d.base)}`);
+    const base = (main && !d.open) || d.base === "staging" ? "" : muted(`→${oneLine(d.base)}`);
     // Destino e repositório só se repetem quando mudam.
-    const place = `${main ? ok("●") : "○"} ${oneLine(d.repo.slice(skip))}${base}`;
+    const place = `${d.open ? warn("◇") : main ? ok("●") : "○"} ${oneLine(d.repo.slice(skip))}${base}`;
     const next = place === last ? `${line} #${d.number}` : `${line}${line && "  "}${place} #${d.number}`;
     const left = group.length - shown - 1;
     // A que não cabe entra na soma, e uma mais curta ainda pode entrar.
@@ -152,18 +157,18 @@ const ROOMY = 30;
 
 /**
  * O bloco da coluna lateral: o dia abre um trilho, e cada épico é um ponto nele,
- * com a hora da última PR à esquerda. `○` foi para staging, `●` para main.
+ * com a hora da última PR à esquerda. `◇` está aberta, `○` foi para staging, `●` para main.
  */
 export function timelineLines(read: Deliveries | undefined, now: number, width: number, height: number, error?: string): string[] {
   if (height < TIMELINE_MIN || (!read && !error)) return [];
-  const lines = [clip(spread(muted(width >= 48 ? `PRS MESCLADAS · ${DELIVERY_DAYS} DIAS` : "PRS MESCLADAS"), `○ ${muted("staging")} ${ok("●")} ${muted("main")}`, width), width)];
+  const lines = [clip(spread(muted(`PRS · ${DELIVERY_DAYS}${width >= 48 ? " DIAS" : "D"}`), `${warn("◇")} ${muted("aberta")} ○ ${muted("staging")} ${ok("●")} ${muted("main")}`, width), width)];
   if (!read) return [...lines, clip(`  ${warn(`não li o GitHub: ${oneLine(error!)}`)}`, width)];
   if (!read.list.length) return [...lines, muted(`  nenhuma em ${DELIVERY_DAYS} dias`)];
 
   const roomy = height >= ROOMY;
   const rail = (left: string, mark: string, text = "") => clip(`${left.padEnd(5)} ${faint(mark)}${text && ` ${text}`}`, width);
   const skip = sharedPrefix(read.list.map((d) => d.repo));
-  const days = [...groupBy(read.list, (d) => dayOf(d.mergedAt))];
+  const days = [...groupBy(read.list, (d) => dayOf(d.at))];
   const names = new Map([[dayOf(now), "hoje"], [dayOf(now - DAY_MS), "ontem"]]);
   const blocks: { lines: string[]; pulls: number }[] = [];
   days.forEach(([day, list], i) => {
@@ -173,7 +178,7 @@ export function timelineLines(read: Deliveries | undefined, now: number, width: 
     const rule = `┬${"─".repeat(Math.max(1, width - RAIL - count.length))}`;
     let before = [...(i || roomy ? [""] : []), clip(`${bold((names.get(day) ?? day).padEnd(5))} ${faint(rule)} ${muted(count)}`, width)];
     for (const group of groupBy(list, (d) => d.epic?.key ?? d.card ?? "").values()) {
-      const hour = muted(hourOf(group[0].mergedAt));
+      const hour = muted(hourOf(group[0].at));
       blocks.push({ lines: [...before, rail(hour, "├", front(group, read.epicsUnread)), rail("", "│", pullsLine(group, skip, width - RAIL))], pulls: group.length });
       before = roomy ? [rail("", "│")] : [];
     }

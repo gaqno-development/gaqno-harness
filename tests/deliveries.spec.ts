@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { cardOf, deliveriesReader, epicsOf, mergedQuery, shortTitle, timelineLines, type Deliveries, type Delivery } from "../src/deliveries.js";
+import { cardOf, deliveriesReader, epicsOf, pullsQuery, shortTitle, timelineLines, type Deliveries, type Delivery } from "../src/deliveries.js";
 import { JiraRestTracker } from "../src/jira.js";
 import { visibleWidth } from "../src/theme.js";
 import { initialTuiState, renderTui, type TuiData } from "../src/tui.js";
 
 const NOW = Date.parse("2026-12-31T19:00:00Z");
-const pr = (number: number, mergedAt: string, partial: Partial<Delivery> = {}): Delivery => ({ repo: "acme-panel", number, title: "abrir o ranking", base: "staging", mergedAt: Date.parse(mergedAt), card: "DEMO-2", epic: { key: "DEMO-1", name: "Agentes" }, ...partial });
+const pr = (number: number, at: string, partial: Partial<Delivery> = {}): Delivery => ({ repo: "acme-panel", number, title: "abrir o ranking", base: "staging", at: Date.parse(at), card: "DEMO-2", epic: { key: "DEMO-1", name: "Agentes" }, ...partial });
 const read = (list: Delivery[], partial = false): Deliveries => ({ list, partial, epicsUnread: false });
 
 describe("de qual card é a PR", () => {
@@ -24,21 +24,28 @@ describe("de qual card é a PR", () => {
 });
 
 describe("leitura", () => {
-  const node = (number: number, title: string, mergedAt: string) => ({ number, title, baseRefName: "main", headRefName: "x", mergedAt, repository: { nameWithOwner: "acme/api" } });
-  const answer = (nodes: unknown[], issueCount = nodes.length) => async () => JSON.stringify({ data: { search: { issueCount, nodes } } });
+  const node = (number: number, title: string, mergedAt: string | null) => ({ number, title, baseRefName: "main", headRefName: "x", createdAt: "2026-12-29T10:00:00Z", mergedAt, repository: { nameWithOwner: "acme/api" } });
+  const answer = (nodes: unknown[], issueCount = nodes.length, open: unknown[] = []) => async () => JSON.stringify({ data: { merged: { issueCount, nodes }, open: { issueCount: open.length, nodes: open } } });
 
   it("ordena pelo merge, liga ao épico e avisa quando há mais do que leu", async () => {
     const got = await deliveriesReader({ org: "acme", projects: ["DEMO"], gh: answer([node(1, "[DEMO-2]: a", "2026-12-30T10:00:00Z"), node(2, "[DEMO-3]: b", "2026-12-31T10:00:00Z")], 9), epics: async (keys) => new Map(keys.map((k) => [k, k === "DEMO-2" ? { key: "DEMO-1", name: "Agentes" } : null])) })(NOW);
     expect(got.list.map((d) => [d.number, d.repo, d.epic?.key])).toEqual([[2, "api", undefined], [1, "api", "DEMO-1"]]);
     expect(got).toMatchObject({ partial: true, epicsUnread: false });
   });
+  it("a aberta entra pelo dia em que abriu; mesclada no meio da leitura não aparece duas vezes", async () => {
+    const merged = node(1, "[DEMO-2]: a", "2026-12-30T10:00:00Z");
+    const got = await deliveriesReader({ org: "acme", projects: ["DEMO"], gh: answer([merged], 1, [{ ...merged, mergedAt: null }, node(2, "[DEMO-3]: b", null)]), epics: async () => new Map() })(NOW);
+    expect(got.list.map((d) => [d.number, d.open, d.at])).toEqual([[1, false, Date.parse("2026-12-30T10:00:00Z")], [2, true, Date.parse("2026-12-29T10:00:00Z")]]);
+    expect(got.partial).toBe(false);
+  });
   it("Jira fora do ar não esconde as PRs", async () => {
     const got = await deliveriesReader({ org: "acme", projects: ["DEMO"], gh: answer([node(1, "[DEMO-2]: a", "2026-12-30T10:00:00Z")]), epics: async () => { throw new Error("fora"); } })(NOW);
     expect(got).toMatchObject({ epicsUnread: true, list: [{ number: 1, card: "DEMO-2" }] });
   });
   it("a consulta só lê e fica na organização, na conta e no período", () => {
-    const query = mergedQuery("acme", "eu", NOW);
-    expect(query).toContain("org:acme is:pr is:merged author:eu merged:>=2026-12-24");
+    const query = pullsQuery("acme", "eu", NOW);
+    expect(query).toContain("org:acme is:pr author:eu is:merged merged:>=2026-12-24");
+    expect(query).toContain("org:acme is:pr author:eu is:open created:>=2026-12-24");
     expect(query).not.toContain("mutation");
   });
 });
@@ -77,7 +84,7 @@ describe("linha do tempo", () => {
   ];
   it("um degrau por dia no fuso de Brasília, PRs juntas por épico e destino no marcador", () => {
     expect(timelineLines(read(list), NOW, 38, 20)).toEqual([
-      `PRS MESCLADAS${" ".repeat(9)}○ staging ● main`,
+      `PRS · 7D${" ".repeat(5)}◇ aberta ○ staging ● main`,
       `hoje  ┬${"─".repeat(25)} 3 PRs`,
       "15:00 ├ DEMO-1 Agentes",
       "      │ ● panel #9  ○ panel #7",
@@ -91,9 +98,13 @@ describe("linha do tempo", () => {
   });
   it("com altura de sobra, as frentes do mesmo dia ganham respiro", () => {
     const lines = timelineLines(read(list), NOW, 56, 30);
-    expect(lines[0]).toContain("PRS MESCLADAS · 7 DIAS");
+    expect(lines[0]).toContain("PRS · 7 DIAS");
     expect(lines.slice(1, 7).map((l) => l.trim().slice(0, 9))).toEqual(["", "hoje  ┬──", "15:00 ├ D", "│ ● panel", "│", "14:00 ├ D"]);
     expect(lines.filter((l) => l === "")).toHaveLength(2);
+  });
+  it("a aberta vem primeiro, com marcador próprio e a base quando não é staging", () => {
+    const mixed = [pr(3, "2026-12-31T18:00:00Z"), pr(2, "2026-12-31T17:00:00Z", { open: true, base: "main" }), pr(1, "2026-12-31T16:00:00Z", { open: true })];
+    expect(timelineLines(read(mixed), NOW, 56, 9)[3]).toBe("      │ ◇ acme-panel→main #2  ◇ acme-panel #1 +1");
   });
   it("card que o Jira não devolveu se explica pelo título da última PR", () => {
     const lost = [2, 1].map((n) => pr(n, "2026-12-31T18:00:00Z", { epic: null, card: "DEMO-7" }));
@@ -148,8 +159,8 @@ describe("no board", () => {
   it("fica abaixo do limite de uso e acima dos commits", () => {
     const out = renderTui(data(), initialTuiState(), NOW, 160, 45);
     expect(out.indexOf("PROVIDERS")).toBeGreaterThan(-1);
-    expect(out.indexOf("PRS MESCLADAS")).toBeGreaterThan(out.indexOf("PROVIDERS"));
-    expect(out.indexOf("COMMITS RECENTES")).toBeGreaterThan(out.indexOf("PRS MESCLADAS"));
+    expect(out.indexOf("PRS · 7")).toBeGreaterThan(out.indexOf("PROVIDERS"));
+    expect(out.indexOf("COMMITS RECENTES")).toBeGreaterThan(out.indexOf("PRS · 7"));
   });
   it.each([[80, 24], [100, 60], [119, 30], [120, 24], [160, 45], [40, 12]])("%ix%i: a tela continua cabendo", (width, height) => {
     const lines = renderTui(data(), initialTuiState(), NOW, width, height).split("\n");
@@ -159,11 +170,11 @@ describe("no board", () => {
   });
   it("na tela larga a coluna cresce e a linha do tempo usa a altura toda", () => {
     const lines = renderTui(data(), initialTuiState(), NOW, 237, 70).split("\n");
-    const title = lines.find((l) => l.includes("PRS MESCLADAS"))!;
-    expect(visibleWidth(title) - title.indexOf("PRS MESCLADAS")).toBe(56);
+    const title = lines.find((l) => l.includes("PRS · 7"))!;
+    expect(visibleWidth(title) - title.indexOf("PRS · 7")).toBe(56);
     for (const line of lines) expect(visibleWidth(line)).toBeLessThan(237);
   });
   it("sem leitura, a tela é a de antes", () => {
-    expect(renderTui(data({ deliveries: undefined }), initialTuiState(), NOW, 160, 45)).not.toContain("PRS MESCLADAS");
+    expect(renderTui(data({ deliveries: undefined }), initialTuiState(), NOW, 160, 45)).not.toContain("PRS · 7");
   });
 });

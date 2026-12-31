@@ -22,7 +22,7 @@ export interface TuiData {
   records: RunRecord[];
   commits: string[];
   epics?: EpicProgress[];
-  /** As PRs mescladas da linha do tempo; ausente sem organização em revisor.json. */
+  /** As PRs da linha do tempo; ausente sem organização em revisor.json. */
   deliveries?: { value?: import("../deliveries.js").Deliveries; error?: string };
   /** Os quadros acompanhados, quando há boards.json. */
   boards?: import("../boards.js").BoardStatus[];

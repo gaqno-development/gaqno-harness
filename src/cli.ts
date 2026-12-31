@@ -218,7 +218,7 @@ async function loadCardFacts(data: import("./tui.js").TuiData): Promise<import("
 
 let deliveriesRead: Promise<SlowValue<import("./deliveries.js").Deliveries> | undefined> | undefined;
 
-/** As PRs mescladas da linha do tempo. Sem organização não há busca: ela varreria o GitHub inteiro. */
+/** As PRs da linha do tempo. Sem organização não há busca: ela varreria o GitHub inteiro. */
 async function openDeliveries(): Promise<SlowValue<import("./deliveries.js").Deliveries> | undefined> {
   const { deliveriesReader, epicsOf } = await import("./deliveries.js");
   const { KeyedReader } = await import("./card-facts.js");
