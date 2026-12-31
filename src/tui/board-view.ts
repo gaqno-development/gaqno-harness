@@ -6,6 +6,7 @@ import type { EpicProgress } from "../epics.js";
 import { accent, bold, dim, gradientText, muted, padEndVisible, progressBarColored, selected as selectedStyle, truncateVisible, visibleWidth, warn } from "../theme.js";
 import type { RunRecord } from "../types.js";
 import { latestLimits, providerUsage, renderProviderSparks, renderProviderUsage } from "../usage.js";
+import { timelineLines } from "../deliveries.js";
 import { attentionItems } from "./attention.js";
 import { fmtActivity, PULSE, SPINNER } from "./format.js";
 import { dockLines, workingLine } from "./dock.js";
@@ -128,6 +129,10 @@ const SHORT_HELP = ["Tab: próxima aba", "Enter: abrir", "c: cobrar", "i: conver
 
 /** Cabeçalho da tabela + 1 épico + indicador de rolagem: o mínimo que ainda é um board. */
 const MIN_TABLE = 3;
+/** O que a prévia do épico ocupa embaixo da tabela, com o respiro. */
+const PREVIEW_ROOM = 13;
+/** Sem limite de altura (saída fora da tela), a linha do tempo para aqui. */
+const TIMELINE_MAX = 40;
 
 /**
  * O board: masthead, conversa, tabela de épicos (com os painéis de provider e
@@ -146,7 +151,7 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   // Diagramação em duas colunas: tabela à esquerda, painéis à direita.
   const usage = providerUsage(records, now);
   const limits = latestLimits(records, now);
-  const twoColumns = width >= 120 && usage.size + limits.size + commits.length > 0;
+  const twoColumns = width >= 120 && usage.size + limits.size + commits.length + (data.deliveries?.value?.list.length ?? 0) > 0;
   const tableWidth = twoColumns ? inner - SIDE_WIDTH - 2 : inner;
   const { columns, nameWidth } = fitColumns(tableWidth);
   // O consumo aparece uma vez só: no painel, ou numa linha do topo quando a tela não tem lugar para ele.
@@ -184,7 +189,12 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
     if (table + providers + commitLines.length + 1 > budget) commitLines = [];
     if (table + providers > budget) providerLines = [];
   }
-  const panelsHeight = twoColumns ? 0 : (providerLines.length && providerLines.length + 1) + (commitLines.length && commitLines.length + 1);
+  const block = (lines: string[]) => lines.length && lines.length + 1;
+  const others = block(providerLines) + block(commitLines);
+  // A linha do tempo fica com a sobra da coluna; empilhada, só entra depois da tabela e da prévia do épico.
+  const spare = twoColumns ? budget - others : budget - others - rows.length - 1 - PREVIEW_ROOM - 1;
+  const timeline = timelineLines(data.deliveries?.value, now, twoColumns ? SIDE_WIDTH : inner, Math.min(TIMELINE_MAX, spare), data.deliveries?.error);
+  const panelsHeight = twoColumns ? 0 : others + block(timeline);
 
   const tableLines: string[] = [];
   if (!rows.length) {
@@ -218,14 +228,14 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
 
   const body: string[] = [];
   if (twoColumns) {
-    const sideLines = [...providerLines, ...(providerLines.length && commitLines.length ? [``] : []), ...commitLines];
+    const sideLines = [providerLines, timeline, commitLines].filter((lines) => lines.length).flatMap((lines, i) => (i ? [``, ...lines] : lines));
     const total = Math.min(budget, Math.max(tableLines.length, sideLines.length));
     for (let i = 0; i < total; i++) {
       const left = tableLines[i] ?? "";
       body.push(sideLines[i] ? `${padEndVisible(left, tableWidth)}  ${sideLines[i]}` : left);
     }
   } else {
-    if (providerLines.length) body.push(...providerLines, ``);
+    for (const lines of [providerLines, timeline]) if (lines.length) body.push(...lines, ``);
     body.push(...tableLines);
     if (commitLines.length) body.push(``, ...commitLines);
   }

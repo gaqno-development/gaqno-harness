@@ -1,0 +1,152 @@
+import { describe, expect, it } from "vitest";
+import { cardOf, deliveriesReader, epicsOf, mergedQuery, shortTitle, timelineLines, type Deliveries, type Delivery } from "../src/deliveries.js";
+import { JiraRestTracker } from "../src/jira.js";
+import { visibleWidth } from "../src/theme.js";
+import { initialTuiState, renderTui, type TuiData } from "../src/tui.js";
+
+const NOW = Date.parse("2026-12-31T19:00:00Z");
+const pr = (number: number, mergedAt: string, partial: Partial<Delivery> = {}): Delivery => ({ repo: "acme-panel", number, title: "abrir o ranking", base: "staging", mergedAt: Date.parse(mergedAt), card: "DEMO-2", epic: { key: "DEMO-1", name: "Agentes" }, ...partial });
+const read = (list: Delivery[], partial = false): Deliveries => ({ list, partial, epicsUnread: false });
+
+describe("de qual card é a PR", () => {
+  it("o título vale antes da branch, e só projeto acompanhado conta", () => {
+    expect(cardOf("feat(a)[DEMO-2]: x", "feat/DEMO-9-x", ["DEMO"])).toBe("DEMO-2");
+    expect(cardOf("feat: x", "feat/DEMO-9-x", ["DEMO"])).toBe("DEMO-9");
+    expect(cardOf("fix: ler UTF-8 e SHA-256", "fix/texto", ["DEMO"])).toBeUndefined();
+    expect(cardOf("feat[ABC-1]: x", "x", [])).toBe("ABC-1");
+  });
+  it("o título perde o prefixo do commit e a chave, que já estão no bloco", () => {
+    expect(shortTitle("feat(campanhas)[DEMO-2]: abrir Resgates")).toBe("abrir Resgates");
+    expect(shortTitle("feat(DEMO-2): abrir Resgates")).toBe("abrir Resgates");
+    expect(shortTitle("DEMO-2 · Gerar capa")).toBe("Gerar capa");
+    expect(shortTitle("Ajuste: manter o texto")).toBe("Ajuste: manter o texto");
+  });
+});
+
+describe("leitura", () => {
+  const node = (number: number, title: string, mergedAt: string) => ({ number, title, baseRefName: "main", headRefName: "x", mergedAt, repository: { nameWithOwner: "acme/api" } });
+  const answer = (nodes: unknown[], issueCount = nodes.length) => async () => JSON.stringify({ data: { search: { issueCount, nodes } } });
+
+  it("ordena pelo merge, liga ao épico e avisa quando há mais do que leu", async () => {
+    const got = await deliveriesReader({ org: "acme", projects: ["DEMO"], gh: answer([node(1, "[DEMO-2]: a", "2026-12-30T10:00:00Z"), node(2, "[DEMO-3]: b", "2026-12-31T10:00:00Z")], 9), epics: async (keys) => new Map(keys.map((k) => [k, k === "DEMO-2" ? { key: "DEMO-1", name: "Agentes" } : null])) })(NOW);
+    expect(got.list.map((d) => [d.number, d.repo, d.epic?.key])).toEqual([[2, "api", undefined], [1, "api", "DEMO-1"]]);
+    expect(got).toMatchObject({ partial: true, epicsUnread: false });
+  });
+  it("Jira fora do ar não esconde as PRs", async () => {
+    const got = await deliveriesReader({ org: "acme", projects: ["DEMO"], gh: answer([node(1, "[DEMO-2]: a", "2026-12-30T10:00:00Z")]), epics: async () => { throw new Error("fora"); } })(NOW);
+    expect(got).toMatchObject({ epicsUnread: true, list: [{ number: 1, card: "DEMO-2" }] });
+  });
+  it("a consulta só lê e fica na organização, na conta e no período", () => {
+    const query = mergedQuery("acme", "eu", NOW);
+    expect(query).toContain("org:acme is:pr is:merged author:eu merged:>=2026-12-24");
+    expect(query).not.toContain("mutation");
+  });
+});
+
+describe("épico do card", () => {
+  const issue = (key: string, level: number, parent?: string) => ({ key, fields: { summary: `nome ${key}`, issuetype: { hierarchyLevel: level }, ...(parent ? { parent: { key: parent } } : {}) } });
+  const jira = (known: ReturnType<typeof issue>[]) => new JiraRestTracker({ baseUrl: "https://x", email: "e", token: "t" }, (async (url: string) => {
+    const keys = /key in \(([^)]*)\)/.exec(decodeURIComponent(url))![1].split(", ");
+    const found = known.filter((i) => keys.includes(i.key));
+    return found.length === keys.length ? new Response(JSON.stringify({ issues: found })) : new Response("não existe", { status: 400 });
+  }) as typeof fetch);
+
+  it("sobe da subtarefa ao épico; o próprio épico vale por si; card solto vale por si", async () => {
+    const got = await epicsOf(jira([issue("D-1", 1), issue("D-2", 0, "D-1"), issue("D-3", -1, "D-2"), issue("D-4", 0)]), ["D-1", "D-3", "D-4"]);
+    expect(got.get("D-1")?.key).toBe("D-1");
+    expect(got.get("D-3")).toEqual({ key: "D-1", name: "nome D-1" });
+    expect(got.get("D-4")).toEqual({ key: "D-4", name: "nome D-4" });
+  });
+  it("chave que não existe não derruba as outras", async () => {
+    const got = await epicsOf(jira([issue("D-1", 1), issue("D-2", 0, "D-1")]), ["D-2", "D-99"]);
+    expect(got.get("D-2")?.key).toBe("D-1");
+    expect(got.get("D-99")).toBeNull();
+  });
+  it("Jira fora do ar é erro, e não card sem épico", async () => {
+    const down = new JiraRestTracker({ baseUrl: "https://x", email: "e", token: "t" }, (async () => new Response("fora", { status: 503 })) as unknown as typeof fetch);
+    await expect(epicsOf(down, ["D-2"])).rejects.toThrow("503");
+  });
+});
+
+describe("linha do tempo", () => {
+  const list = [
+    pr(9, "2026-12-31T18:00:00Z", { base: "main" }),
+    pr(8, "2026-12-31T17:00:00Z", { epic: null, card: "DEMO-7", repo: "acme-api" }),
+    pr(7, "2026-12-31T16:00:00Z"),
+    pr(6, "2026-12-31T02:30:00Z"), // 23:30 do dia 30 em Brasília
+  ];
+  it("um degrau por dia no fuso de Brasília, PRs juntas por épico e destino no marcador", () => {
+    expect(timelineLines(read(list), NOW, 38, 20)).toEqual([
+      "PRS MESCLADAS · ○ staging ● main",
+      `hoje ${"─".repeat(31)} 3`,
+      "DEMO-1 Agentes",
+      "15:00 ●panel#9 ○#7",
+      "DEMO-7",
+      "14:00 ○api#8 abrir o ranking",
+      `ontem ${"─".repeat(30)} 1`,
+      "DEMO-1 Agentes",
+      "23:30 ○panel#6 abrir o ranking",
+    ]);
+  });
+  it("sem espaço, corta grupos inteiros e diz quantas PRs ficaram de fora", () => {
+    const hidden = new Map([[5, 2], [6, 2], [7, 1], [8, 1]]);
+    for (let height = 5; height < 11; height++) {
+      const lines = timelineLines(read(list), NOW, 38, height);
+      const rest = hidden.get(height);
+      expect(lines.length).toBeLessThanOrEqual(height);
+      if (rest) expect(lines.at(-1)).toBe(rest === 1 ? "+1 PR que não coube" : `+${rest} PRs que não couberam`);
+      expect(lines.at(rest ? -2 : -1)).toMatch(/^\d\d:\d\d /);
+    }
+    expect(timelineLines(read(list), NOW, 38, 4)).toEqual([]);
+  });
+  it("muitas PRs do épico no dia: mostra as que cabem e soma o resto", () => {
+    const many = Array.from({ length: 12 }, (_, i) => pr(1200 - i, "2026-12-31T18:00:00Z"));
+    const line = timelineLines(read(many), NOW, 38, 9)[3];
+    const shown = line.match(/#\d+/g)!.length;
+    expect(shown).toBeGreaterThan(1);
+    expect(line.endsWith(` +${12 - shown}`)).toBe(true);
+    expect(visibleWidth(line)).toBeLessThanOrEqual(38);
+  });
+  it("PR de nome longo que não cabe não impede a seguinte", () => {
+    const mixed = [pr(3, "2026-12-31T18:00:00Z"), pr(2, "2026-12-31T17:00:00Z", { repo: "acme-repositorio-de-nome-longo" }), pr(1, "2026-12-31T16:00:00Z")];
+    expect(timelineLines(read(mixed), NOW, 38, 9)[3]).toBe("15:00 ○panel#3 ○#1 +1");
+  });
+  it("leitura parcial não finge total", () => {
+    expect(timelineLines(read(list, true), NOW, 38, 5).at(-1)).toMatch(/^\+\d+ ou mais/);
+    expect(timelineLines(read(list, true), NOW, 38, 20).find((l) => l.startsWith("ontem"))).toMatch(/1\+$/);
+  });
+  it("base fora de staging e main aparece escrita, e épico não lido não vira 'sem épico'", () => {
+    expect(timelineLines(read([pr(1, "2026-12-31T18:00:00Z", { base: "epic/x" })]), NOW, 60, 9).join("\n")).toContain("→epic/x");
+    expect(timelineLines({ ...read([pr(1, "2026-12-31T18:00:00Z", { epic: undefined })]), epicsUnread: true }, NOW, 60, 9).join("\n")).toContain("DEMO-2 épico não lido");
+  });
+  it("nenhuma PR e erro de leitura são coisas diferentes", () => {
+    expect(timelineLines(read([]), NOW, 38, 9).join("\n")).toContain("nenhuma em 7 dias");
+    expect(timelineLines(undefined, NOW, 38, 9, "gh fora").join("\n")).toContain("não li o GitHub: gh fora");
+    expect(timelineLines(undefined, NOW, 38, 9)).toEqual([]);
+  });
+  it("nada passa da largura, nem com texto largo ou de controle", () => {
+    const odd = pr(1, "2026-12-31T18:00:00Z", { title: "\x1b[31m日本語日本語日本語日本語日本語", repo: "um-repositorio-de-nome-enorme-mesmo" });
+    for (const line of timelineLines(read([odd]), NOW, 38, 9)) { expect(visibleWidth(line)).toBeLessThanOrEqual(38); expect(line).not.toContain("\x1b[31m"); }
+  });
+});
+
+describe("no board", () => {
+  const list = Array.from({ length: 40 }, (_, i) => pr(100 - i, new Date(NOW - i * 3_600_000).toISOString()));
+  const data = (extra: Partial<TuiData> = {}): TuiData => ({ records: [{ id: "x", agent: "dev", provider: "fake", mode: "dispatch", task: "t", epic: "EP-1", startedAt: new Date(NOW - 60_000).toISOString(), durationMs: 1, exitCode: 0, output: "", costUsd: 1 }], commits: ["abc123 um commit"], deliveries: { value: read(list) }, ...extra });
+
+  it("fica abaixo do limite de uso e acima dos commits", () => {
+    const out = renderTui(data(), initialTuiState(), NOW, 160, 45);
+    expect(out.indexOf("PROVIDERS")).toBeGreaterThan(-1);
+    expect(out.indexOf("PRS MESCLADAS")).toBeGreaterThan(out.indexOf("PROVIDERS"));
+    expect(out.indexOf("COMMITS RECENTES")).toBeGreaterThan(out.indexOf("PRS MESCLADAS"));
+  });
+  it.each([[80, 24], [100, 60], [119, 30], [120, 24], [160, 45], [40, 12]])("%ix%i: a tela continua cabendo", (width, height) => {
+    const lines = renderTui(data(), initialTuiState(), NOW, width, height).split("\n");
+    expect(lines.length).toBeLessThanOrEqual(height);
+    expect(lines.at(-1)).toContain("q: sair");
+    for (const line of lines) expect(visibleWidth(line)).toBeLessThan(width);
+  });
+  it("sem leitura, a tela é a de antes", () => {
+    expect(renderTui(data({ deliveries: undefined }), initialTuiState(), NOW, 160, 45)).not.toContain("PRS MESCLADAS");
+  });
+});

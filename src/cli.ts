@@ -216,6 +216,23 @@ async function loadCardFacts(data: import("./tui.js").TuiData): Promise<import("
   return factsReader((data.epics ?? []).flatMap((e) => [e.epic.key, ...(e.open ?? []).map((c) => c.key)]), data.questions ?? []);
 }
 
+let deliveriesRead: Promise<SlowValue<import("./deliveries.js").Deliveries> | undefined> | undefined;
+
+/** As PRs mescladas da linha do tempo. Sem organização não há busca: ela varreria o GitHub inteiro. */
+async function openDeliveries(): Promise<SlowValue<import("./deliveries.js").Deliveries> | undefined> {
+  const { deliveriesReader, epicsOf } = await import("./deliveries.js");
+  const { KeyedReader } = await import("./card-facts.js");
+  const { parseBoards } = await import("./boards.js");
+  const { org, eu } = await harnessJson<import("./revisor.js").RevisorConfig>("revisor.json").catch(() => ({ org: undefined, eu: undefined }));
+  if (!org) return undefined;
+  const epics = new KeyedReader((keys: string[]) => epicsOf(new JiraRestTracker(jiraConfigFromEnv()), keys), { batch: 50, ttlMs: 60 * 60_000 });
+  const readEpics = async (keys: string[]) => new Map([...(await epics.get(keys, JIRA_WAIT_MS))].map(([key, { value }]) => [key, value]));
+  return new SlowValue(async () => {
+    const projects = parseBoards(await boardsText()).map((b) => b.projeto);
+    return deliveriesReader({ org, me: eu, projects, epics: readEpics })();
+  }, 60_000);
+}
+
 /** Os quadros de boards.json; sem o arquivo, todos os épicos em andamento da pessoa. */
 async function readTracker(tracker: JiraRestTracker): Promise<{ epics: import("./epics.js").EpicProgress[]; boards?: import("./boards.js").BoardStatus[] }> {
   const { fetchBoards, fetchEpicsProgress } = await import("./epics.js");
@@ -260,6 +277,10 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
   await refreshCodexLimits();
   data.waiting = liveTeam?.waiting();
   data.hidden = await loadHidden(HIDDEN_PATH);
+  if (view?.background) {
+    const read = await (deliveriesRead ??= openDeliveries());
+    if (read) data.deliveries = { value: read.peek(), error: read.error };
+  }
   data.priorities = await loadPriorities(PRIORITY_PATH);
   if (connected) data.tracker = { at: epicsRead.at, loading: epicsRead.loading, error: epicsRead.error };
   if (!mcpUsersRead.value) await mcpUsersRead.refresh();

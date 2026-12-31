@@ -164,6 +164,7 @@ Instalado, o Maestro passa a saber **qual time é dono de cada épico** (regra �
 
 - **Conversa vazia**: o que espera a sua resposta e o que terminou nas últimas 24 horas, uma linha por card, com o veredito.
 - **Épicos**: embaixo da lista, o épico sob o cursor com nome inteiro, datas, quem trabalha nele e as últimas entregas. Some quando a tela é baixa.
+- **PRs mescladas**: abaixo do limite de uso, os últimos 7 dias em linha do tempo, com as PRs de cada dia juntas por épico e a hora da última; `○` foi para staging e `●` para main. Usa o `gh`, a `org` e o `eu` de `revisor.json` e os projetos de `boards.json`.
 - **Movimento**: só anda o que está acontecendo de verdade. `HARNESS_ANIMATION=0` deixa as marcas paradas, útil em conexão lenta ou para quem prefere tela quieta.
 
 ## O Maestro e o detalhe do épico

@@ -47,6 +47,14 @@ interface RawIssue {
   };
 }
 
+/** O bastante para subir de um card até o épico. */
+export interface ParentIssue {
+  key: string;
+  summary: string;
+  epic: boolean;
+  parent?: string;
+}
+
 const toIssue = (raw: RawIssue): TrackerIssue => ({
   key: raw.key,
   summary: raw.fields.summary,
@@ -109,6 +117,15 @@ export class JiraRestTracker implements Tracker {
       `/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&fields=summary,status,issuetype,created,updated,duedate&maxResults=${maxResults}`,
     )) as { issues: RawIssue[] };
     return data.issues.map(toIssue);
+  }
+
+  /** Pai e nível de cada issue, em qualquer status. */
+  async parents(keys: string[]): Promise<ParentIssue[]> {
+    const jql = encodeURIComponent(`key in (${keys.join(", ")})`);
+    const data = (await this.call(`/rest/api/3/search/jql?jql=${jql}&fields=summary,issuetype,parent&maxResults=100`)) as {
+      issues: { key: string; fields: { summary: string; issuetype: { hierarchyLevel?: number }; parent?: { key: string } } }[];
+    };
+    return data.issues.map(({ key, fields }) => ({ key, summary: fields.summary, epic: fields.issuetype.hierarchyLevel === 1, parent: fields.parent?.key }));
   }
 
   async transition(issueKey: string, statusName: string): Promise<void> {
