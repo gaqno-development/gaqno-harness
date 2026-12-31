@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { accessToken } from "./mcp-oauth.js";
+import { learnNamed, learnSecrets } from "./secrets.js";
 import { discoverPlugins } from "./plugins.js";
 
 /**
@@ -81,7 +82,7 @@ export function resolveServer(name: string, raw: RawServer, source: string, env:
       return value ?? "";
     });
   const fillAll = (map: Record<string, string> = {}) => Object.fromEntries(Object.entries(map).map(([k, v]) => [k, fill(String(v))]));
-  return {
+  const def = {
     name,
     source,
     command: raw.command && fill(raw.command),
@@ -92,6 +93,9 @@ export function resolveServer(name: string, raw: RawServer, source: string, env:
     missing: [...missing],
     vars: [...vars],
   };
+  learnNamed(def.env);
+  for (const [k, v] of Object.entries(def.headers)) if (/auth|key|token|secret/i.test(k)) learnSecrets(v.replace(/^\w+ /, ""));
+  return def;
 }
 
 /** Os servidores desta máquina. O mesmo nome vale uma vez: harness, depois Claude Code (se permitido), depois os plugins. */

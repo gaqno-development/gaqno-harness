@@ -1,3 +1,4 @@
+import { maskSecrets } from "./secrets.js";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assemblePrompt, buildBrief } from "./brief.js";
@@ -125,7 +126,7 @@ export async function runImprove(input: {
     adopted = true;
   }
   if (lesson) {
-    await appendFile(join(input.harnessDir, "lessons.md"), `\n- ${new Date().toISOString().slice(0, 10)} · ${agent.name} · tarefa "${task.slice(0, 60)}" · escolha: ${choice === "base" ? "base" : `variante ${choice}`} · ${lesson}\n`);
+    await appendFile(join(input.harnessDir, "lessons.md"), maskSecrets(`\n- ${new Date().toISOString().slice(0, 10)} · ${agent.name} · tarefa "${task.slice(0, 60)}" · escolha: ${choice === "base" ? "base" : `variante ${choice}`} · ${lesson}\n`));
   }
   return { variants: variants.length, choice, lesson, adopted };
 }

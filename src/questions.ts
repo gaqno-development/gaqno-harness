@@ -1,3 +1,4 @@
+import { maskSecrets } from "./secrets.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
@@ -48,7 +49,7 @@ export async function updateQuestions(path: string, change: Partial<QuestionActi
     open.push({ id: `${stamp}-${n}`, text, key, ts: now.toISOString() });
   }
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify(open, null, 2));
+  await writeFile(path, maskSecrets(JSON.stringify(open, null, 2)));
   return open;
 }
 

@@ -1,3 +1,4 @@
+import { agentEnv } from "./secrets.js";
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { LIVE_ARGS, LiveSession } from "./live.js";
@@ -26,7 +27,7 @@ export function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs
     if (isStopping()) return reject(new Error("o harness está encerrando: nenhum agente novo começa."));
     // Grupo próprio: o Ctrl+C do terminal chega só ao harness, que encerra
     // o agente e os filhos dele em ordem (ver children.ts).
-    const child = spawn(cmd, args, { cwd, stdio: [onStdin ? "pipe" : "ignore", "pipe", "pipe"], env: env ?? process.env, detached: process.platform !== "win32" }) as ChildProcessWithoutNullStreams;
+    const child = spawn(cmd, args, { cwd, stdio: [onStdin ? "pipe" : "ignore", "pipe", "pipe"], env: env ?? agentEnv(), detached: process.platform !== "win32" }) as ChildProcessWithoutNullStreams;
     child.stdout.setEncoding("utf8"); // acento partido entre dois chunks não pode virar outro caractere
     const terminate = supervise(child);
     const start = child.pid ? processStart(child.pid) : undefined;
@@ -124,7 +125,7 @@ export const claudeCodeProvider: Provider = {
     for (const dir of input.pluginDirs ?? []) args.push("--plugin-dir", dir);
     // Sem pedir, o Claude em modo -p não emite blocos de thinking: o
     // MAX_THINKING_TOKENS liga o raciocínio estendido (HARNESS_THINKING_TOKENS ajusta; 0 desliga).
-    const env = { ...process.env, MAX_THINKING_TOKENS: process.env.HARNESS_THINKING_TOKENS ?? "10000" };
+    const env = { ...agentEnv(), MAX_THINKING_TOKENS: process.env.HARNESS_THINKING_TOKENS ?? "10000" };
     const feed = streamFeed(input, claudeParser());
     const { stdout, stderr, code, cpuMs, peakMemMb } = live
       ? await runLive(live, args, input, env, feed.chunk)

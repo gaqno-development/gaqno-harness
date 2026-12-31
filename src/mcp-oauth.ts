@@ -1,9 +1,10 @@
+import { learnSecrets } from "./secrets.js";
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { writeRecord } from "./record-file.js";
+import { replaceFile } from "./record-file.js";
 
 /**
  * Login de servidor MCP remoto (OAuth 2.1 com PKCE e registro automático
@@ -24,7 +25,9 @@ const HTTP_TIMEOUT_MS = 20_000;
 
 const load = async (): Promise<Record<string, Saved>> => {
   try {
-    return JSON.parse(await readFile(tokensPath(), "utf8")) as Record<string, Saved>;
+    const all = JSON.parse(await readFile(tokensPath(), "utf8")) as Record<string, Saved>;
+    for (const s of Object.values(all)) learnSecrets(s.accessToken, s.refreshToken, s.clientSecret);
+    return all;
   } catch {
     return {};
   }
@@ -32,10 +35,11 @@ const load = async (): Promise<Record<string, Saved>> => {
 
 async function store(url: string, value: Saved | undefined): Promise<void> {
   const all = await load();
+  learnSecrets(value?.accessToken, value?.refreshToken, value?.clientSecret);
   if (value) all[url] = value;
   else delete all[url];
   await mkdir(dirname(tokensPath()), { recursive: true, mode: 0o700 });
-  await writeRecord(tokensPath(), all, 0o600);
+  replaceFile(tokensPath(), JSON.stringify(all, null, 2), 0o600);
   await chmod(tokensPath(), 0o600);
 }
 

@@ -1,3 +1,4 @@
+import { maskSecrets } from "./secrets.js";
 import { parseQuestions, stripQuestions, type QuestionActions } from "./questions.js";
 import { COORDINATOR } from "./coordinator.js";
 import { rememberLimits } from "./usage.js";
@@ -262,5 +263,5 @@ export async function askMaestro(
 /** Log append-only da conversa com o Maestro (.harness/maestro.jsonl). */
 export async function logMaestro(path: string, entry: { role: "user" | "maestro"; text: string }): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  await appendFile(path, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n");
+  await appendFile(path, maskSecrets(JSON.stringify({ ts: new Date().toISOString(), ...entry })) + "\n");
 }

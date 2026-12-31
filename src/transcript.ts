@@ -1,3 +1,4 @@
+import { maskSecrets } from "./secrets.js";
 import { appendFileSync, chmodSync, closeSync, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -303,7 +304,7 @@ export function openTranscript(path: string, maxBytes = MAX_FILE_BYTES): Transcr
       try {
         if (!ready) mkdirSync(dirname(path), { recursive: true });
         const ts = new Date().toISOString();
-        let data = events.map((e) => JSON.stringify({ ts, ...e }) + "\n").join("");
+        let data = maskSecrets(events.map((e) => JSON.stringify({ ts, ...e }) + "\n").join(""));
         bytes += Buffer.byteLength(data);
         if (bytes > maxBytes) data += JSON.stringify({ ts, t: "note", text: "transcrição cortada: o arquivo chegou no teto de tamanho" }) + "\n";
         appendFileSync(path, data, { mode: 0o600 });

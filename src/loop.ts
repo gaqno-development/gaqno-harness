@@ -1,3 +1,4 @@
+import { agentEnv } from "./secrets.js";
 import { spawn } from "node:child_process";
 import { assemblePrompt, buildBrief } from "./brief.js";
 import type { HarnessRun, HarnessState } from "./contract.js";
@@ -29,7 +30,7 @@ export interface WorkDeps {
 
 export const defaultVerifyRunner = (command: string, cwd: string): Promise<{ code: number; output: string }> =>
   new Promise((resolve) => {
-    const child = spawn(command, { cwd, shell: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, { cwd, shell: true, env: agentEnv(), stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     child.stdout.on("data", (d) => (output += d));
     child.stderr.on("data", (d) => (output += d));

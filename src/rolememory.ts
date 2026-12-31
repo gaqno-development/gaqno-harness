@@ -1,3 +1,4 @@
+import { maskSecrets } from "./secrets.js";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -37,7 +38,7 @@ export async function saveLessons(runsDir: string, agent: string, from: string, 
   const fresh = [...new Set(lessons)].filter((l) => !known.has(l));
   if (!fresh.length) return;
   await mkdir(join(runsDir, "..", "memoria"), { recursive: true });
-  await appendFile(memoryPath(runsDir, agent), fresh.map((l) => `- ${now.toISOString()} [${from.replace(/[\][\s]/g, "")}] ${l}\n`).join(""));
+  await appendFile(memoryPath(runsDir, agent), maskSecrets(fresh.map((l) => `- ${now.toISOString()} [${from.replace(/[\][\s]/g, "")}] ${l}\n`).join("")));
 }
 
 const list = (lessons: Lesson[]) => lessons.slice(-IN_PROMPT).map((l) => `- (${l.from || "geral"}, ${new Date(l.at).toISOString().slice(0, 10)}) ${l.text}`).join("\n");
