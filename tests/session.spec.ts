@@ -313,4 +313,14 @@ describe("sessão ligada ao resto da TUI", () => {
     const s = { ...opened(d), input: "palavra ".repeat(80) };
     for (const h of [12, 24, 40]) expect(draw(d, s, 60, h).split("\n").length).toBeLessThanOrEqual(h);
   });
+
+  it("Ctrl+C com agente trabalhando pergunta; o segundo sai; sem agente, sai direto", () => {
+    const s = session();
+    const asked = applyKey(s, "\u0003", [], { liveRuns: 1 }).state;
+    expect(asked.quit).toBe(false);
+    expect(draw(talking([]), asked)).toContain("Sair cancela 1 agente");
+    expect(applyKey(asked, "\u0003", [], { liveRuns: 1 }).state.quit).toBe(true);
+    expect(applyKey(asked, "x", [], { liveRuns: 1 }).state).toMatchObject({ quit: false, confirm: undefined });
+    expect(applyKey(s, "\u0003", []).state.quit).toBe(true);
+  });
 });

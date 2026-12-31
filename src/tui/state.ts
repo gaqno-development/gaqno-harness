@@ -177,7 +177,9 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
   let command: string | undefined;
 
   if (key === "\u0003") {
-    next.quit = true;
+    // Com agente trabalhando, o primeiro Ctrl+C pergunta e o segundo sai.
+    if (ctx.liveRuns && next.confirm?.kind !== "quit") next.confirm = { kind: "quit", count: ctx.liveRuns };
+    else next.quit = true;
     return { state: next, refresh, submit, command };
   }
 

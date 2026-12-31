@@ -90,7 +90,10 @@ export async function runTui(
   const liveScreen = (h: LiveHub): LiveScreen => ({ hub: h, state, records: data.records, size: { width: process.stdout.columns || 120, height: process.stdout.rows || 24 } });
   // O que sobra para a tela depois dos avisos do canal vivo, que ficam no topo.
   const screenSize = () => ({ cols: process.stdout.columns || 120, rows: (process.stdout.rows || 24) - (hub ? bannerLines(liveUi, liveScreen(hub)).length : 0) });
+  // Com o terminal emprestado a um comando, ou já devolvido na saída, um tick atrasado não pode desenhar por cima.
+  let suspended = false;
   const draw = () => {
+    if (suspended) return;
     state = { ...anchorSelection(state, boardKeys(data, state)), frame: state.frame + 1 };
     const cols = process.stdout.columns || 120; // 0 (PTY sem tamanho) também cai no padrão — senão toda linha trunca pra ""
     const { rows } = screenSize();
@@ -141,9 +144,8 @@ export async function runTui(
     draw();
   }, 500);
 
-  let suspended = false;
   const offLive = hub?.onChange(() => {
-    if (!suspended) draw();
+    draw();
   });
   const decide = async (decision: RunDecision) => {
     const epicKey = state.detailKey;
@@ -165,7 +167,7 @@ export async function runTui(
         draw();
         return;
       }
-      liveUi = { ...liveUi, notice: undefined };
+      liveUi = seq === "\u0003" ? initialLiveUi() : { ...liveUi, notice: undefined }; // o cartão não pode cobrir a pergunta de saída
       const size = screenSize();
       const detail = applyDetailKey(state, seq, data, state.view === "detail" ? detailScroll(data, state, Date.now(), size.cols, size.rows) : { max: 0, page: 1 });
       if (detail) {
@@ -194,7 +196,8 @@ export async function runTui(
         const message = result.submit;
         state = { ...state, maestroPending: state.maestroPending + 1 };
         const answer = opts?.onMaestro
-          ? opts.onMaestro(message, state.chat).catch((err) => `⚠ ${(err as Error).message}`)
+          // A fala nova vai à parte: na conversa também, o Maestro a leria duas vezes.
+          ? opts.onMaestro(message, state.chat.slice(0, -1)).catch((err) => `⚠ ${(err as Error).message}`)
           : "O Maestro não está ligado neste contexto.";
         refreshSessions();
         draw();
@@ -259,6 +262,7 @@ export async function runTui(
     draw();
   });
 
+  suspended = true;
   clearInterval(timer);
   offLive?.();
   clearInterval(sessionTimer);
