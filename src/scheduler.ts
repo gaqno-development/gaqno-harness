@@ -34,6 +34,8 @@ export interface SchedulerDeps {
   cwd: string;
   run: (job: Job, context: string, onStart: () => void) => Promise<RunRecord | undefined>;
   onSettled?: (event: Settled) => void;
+  /** A fila mudou. */
+  onChange?: () => void;
 }
 
 const BLOCKED = /^\W*BLOQUEADO\b/m;
@@ -51,6 +53,7 @@ export class Scheduler {
   private readonly births = new Map<Job, Promise<void>>();
   private readonly ends = new Map<Job, Promise<void>>();
   private count = 0;
+  private closed = false;
 
   constructor(private readonly deps: SchedulerDeps) {}
 
@@ -82,9 +85,14 @@ export class Scheduler {
     });
   }
 
+  /** O harness está saindo: a vaga de quem é encerrado agora não chama o próximo. */
+  close(): void {
+    this.closed = true;
+  }
+
   /** Quem ainda não começou, e o que falta. */
-  waiting(): { id: string; agent: string; epic?: string; card?: string; task: string; why: string }[] {
-    return this.jobs.filter((j) => j.state === "waiting").map((j) => ({ id: j.id, agent: j.action.agent, epic: j.action.epic, card: j.action.card, task: j.action.task, why: this.why(j) }));
+  waiting(): { id: string; agent: string; epic?: string; card?: string; task: string; why: string; resume?: string }[] {
+    return this.jobs.filter((j) => j.state === "waiting").map((j) => ({ id: j.id, agent: j.action.agent, epic: j.action.epic, card: j.action.card, task: j.action.task, why: this.why(j), resume: j.resume }));
   }
 
   /** Há gente deste épico trabalhando ou esperando. */
@@ -117,6 +125,7 @@ export class Scheduler {
   }
 
   private pump(): void {
+    if (this.closed) return;
     for (let changed = true; changed; ) {
       changed = false;
       for (const job of this.jobs) {
@@ -130,6 +139,7 @@ export class Scheduler {
         }
       }
     }
+    this.deps.onChange?.();
   }
 
   private launch(job: Job): void {

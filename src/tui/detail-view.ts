@@ -167,6 +167,7 @@ function treeBody(data: TuiData, state: TuiState, now: number, fullWidth: number
   /** Card aberto que já teve agente e ficou sem ninguém: é o que precisa de cobrança. */
   const idleLine = ({ issue, runs, v2runs }: ChildNode): string[] => {
     if (issue.category === "done" || !runs.length || runs.some((r) => running(r) || retryLabel(r, now)) || v2runs.some((v) => !["done", "failed", "cancelled"].includes(v.state)) || data.waiting?.some((w) => w.card === issue.key)) return [];
+    if (data.records.some((r) => r.epic === key && r.agent === COORDINATOR && running(r))) return [muted("⏸ sem agente agora · o coordenador está decidindo o próximo passo")];
     const since = Math.max(...runs.map((r) => Date.parse(r.startedAt) + r.durationMs));
     return [warn(fit(`⏸ não concluído e sem agente há ${fmtDuration(Math.max(0, now - since))} · c cobra o Maestro`, width - 5))];
   };

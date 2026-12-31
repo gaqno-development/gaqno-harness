@@ -74,7 +74,7 @@ Cada rodada de um agente tem 30 minutos. Quem é cortado pelo prazo, ou cai com 
 
 ## Fechar e abrir de novo
 
-Sair interrompe os agentes, mas quem trabalhava num épico **volta sozinho** quando o harness abre: cada um retoma a própria conversa, com o coordenador do épico no comando. Vale também se a janela foi fechada à força. Não volta quem você cancelou, quem já foi substituído por outro run no mesmo card, nem trabalho de mais de 24 horas. `HARNESS_RESUME=0` desliga.
+Sair interrompe os agentes, mas quem trabalhava num épico **volta sozinho** quando o harness abre: cada um retoma a própria conversa, com o coordenador do épico no comando. Vale também se a janela foi fechada à força. Quem ainda **esperava a vez** e as notícias que o coordenador não tinha lido ficam em `.harness/pendentes/`: na volta, ele recebe a lista e despacha de novo o que ainda valer. Não volta quem você cancelou, quem já foi substituído por outro run no mesmo card, nem trabalho de mais de 24 horas. `HARNESS_RESUME=0` desliga.
 
 ## Tirar um épico da lista
 

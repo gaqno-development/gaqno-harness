@@ -16,6 +16,8 @@ export interface CoordinatorDeps {
   active: (epic: string) => boolean;
   /** O relatório que sobe para o Maestro. */
   report: (record: RunRecord) => void;
+  /** Chegou notícia, ou alguém a leu. */
+  onChange?: () => void;
 }
 
 interface Desk {
@@ -47,6 +49,7 @@ export class Coordinators {
     desk.owes = true;
     if (!desk.busy) desk.root = root ?? (this.deps.active(epic) ? desk.root : undefined);
     desk.inbox.push(message);
+    this.deps.onChange?.();
     if (desk.busy) return Promise.resolve();
     const started = new Promise<void>((ok, no) => desk.starts.push({ ok, no }));
     this.wake(epic, desk);
@@ -64,7 +67,13 @@ export class Coordinators {
   news(epic: string, message: string, urgent: boolean): void {
     const desk = this.desk(epic);
     desk.inbox.push(message);
+    this.deps.onChange?.();
     if (!desk.busy && (urgent || !this.deps.active(epic))) this.wake(epic, desk);
+  }
+
+  /** As notícias que cada coordenador ainda não leu. */
+  unread(): { epic: string; news: string[] }[] {
+    return [...this.desks].filter(([, d]) => d.inbox.length).map(([epic, d]) => ({ epic, news: [...d.inbox] }));
   }
 
   /** Este épico tem coordenador nesta sessão. */
@@ -108,7 +117,10 @@ export class Coordinators {
       desk.left--;
       const message = desk.inbox.splice(0).join("\n\n");
       try {
-        const { record, raw } = await this.deps.turn(epic, message, desk.root, () => desk.starts.splice(0).forEach(({ ok }) => ok()));
+        const { record, raw } = await this.deps.turn(epic, message, desk.root, () => {
+          this.deps.onChange?.(); // só agora a mensagem está gravada na conversa dele
+          desk.starts.splice(0).forEach(({ ok }) => ok());
+        });
         desk.root ??= record.id;
         desk.last = record;
         if (runOutcome(record) === "cancelled") {
