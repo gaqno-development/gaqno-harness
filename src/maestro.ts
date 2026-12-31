@@ -76,7 +76,7 @@ export function buildMaestroContext(data: {
   if (data.epics?.length) {
     for (const { epic, childrenTotal, childrenDone, open, eta } of data.epics) {
       lines.push(
-        `- ${epic.key} · ${epic.status} · ${childrenDone}/${childrenTotal} filhas · início ${fmtDay(epic.created)} · ETA ${fmtDay(eta)}${epic.duedate ? ` · prazo ${fmtDay(epic.duedate)}` : ""} · ${epic.summary}`,
+        `- ${epic.key} · ${epic.status} · ${childrenTotal ? `${childrenDone}/${childrenTotal} filhas` : `${epic.type} sem filhas: o trabalho é nele mesmo, despache com epico=${epic.key}`} · início ${fmtDay(epic.created)} · ETA ${fmtDay(eta)}${epic.duedate ? ` · prazo ${fmtDay(epic.duedate)}` : ""} · ${epic.summary}`,
       );
       for (const child of open ?? []) lines.push(`    - ${child.key} · ${child.status} · ${child.summary.slice(0, 110)}`);
     }

@@ -20,6 +20,8 @@ export interface TuiData {
   records: RunRecord[];
   commits: string[];
   epics?: EpicProgress[];
+  /** Os quadros acompanhados, quando há boards.json. */
+  boards?: import("../boards.js").BoardStatus[];
   v2runs?: HarnessRun[];
   budgets?: import("../usage.js").Budgets;
   detail?: { children: TrackerIssue[]; v2runs: HarnessRun[]; diff?: WorkDiff; events?: TraceEvent[] };
@@ -106,6 +108,8 @@ export interface TuiState {
   /** A pergunta do Maestro que o texto sendo digitado responde. */
   replyTo?: Question;
   ideiaSelected: number;
+  /** Quadro que filtra a lista; ausente = todos. */
+  board?: string;
   logs: LogsUi;
   mcpSelected: number;
   /** Falas que saem sozinhas, em ordem, quando ele terminar. */
@@ -130,6 +134,7 @@ export interface KeyContext {
   ideias?: Ideia[];
   logs?: LogsData;
   mcpCount?: number;
+  boards?: string[];
   cancelTargets?: CancelTarget[];
   liveRuns?: number;
   /** A lista e a transcrição, quando a view de sessão está na tela. */
@@ -540,6 +545,14 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     case "s": {
       const i = SORT_KEYS.indexOf(next.sortKey);
       next.sortKey = SORT_KEYS[(i + 1) % SORT_KEYS.length];
+      break;
+    }
+    case "b": {
+      if (next.view !== "board" || !ctx.boards?.length) break;
+      const all = [undefined, ...ctx.boards];
+      next.board = all[(all.indexOf(next.board) + 1) % all.length];
+      next.selected = 0;
+      next.selectedKey = undefined;
       break;
     }
     case "S":

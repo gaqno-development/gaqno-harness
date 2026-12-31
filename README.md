@@ -53,6 +53,21 @@ O dashboard é a casa: você não sai do programa pra rodar comando nenhum. Aper
 
 **Tab** alterna entre o board e as **sessões**: em cima, a transcrição aberta (mensagens, ferramentas, thinking) acompanhando ao vivo; embaixo, o input e a lista com o `main` (Maestro), os agentes e os subagentes deles. **↓** com o input vazio desce para a lista, **Enter** abre, **Esc** volta ao main, **PgUp/PgDn** rolam. Escrever num agente terminado continua a conversa dele (Claude Code); em execução, a tela avisa que ainda não aceita mensagem. A transcrição fica em `.harness/runs/<id>.jsonl`, com permissão 0600.
 
+## Vários quadros do Jira
+
+Sem configuração, o board mostra os épicos em andamento atribuídos a você. Para acompanhar mais de um projeto, crie `boards.json` no diretório do harness:
+
+```json
+[
+  { "projeto": "ABC", "nome": "Produto" },
+  { "projeto": "SUP", "nome": "Chamados", "tipo": "cards" }
+]
+```
+
+- `tipo`: `epicos` (padrão) lista épicos com as filhas; `cards` serve para projeto sem épico, e cada card aberto com você vira uma linha.
+- `jql`: troca o filtro padrão. O projeto continua valendo.
+- Na tela, **`b`** passa por Todos e por cada quadro. Um quadro que não pôde ser lido aparece com o motivo, e os outros seguem.
+
 ## Servidores MCP e logs
 
 O harness lê os servidores MCP dos plugins do Claude Code instalados (`.mcp.json`) e os oferece a **qualquer provider**. A aba **MCP** e o comando `mcp` conectam em cada um e mostram o estado medido.

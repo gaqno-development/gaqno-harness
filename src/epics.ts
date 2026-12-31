@@ -1,4 +1,5 @@
 import { accent, bold, muted, progressBarColored } from "./theme.js";
+import { boardJql, type BoardStatus, type JiraBoard } from "./boards.js";
 import type { Tracker, TrackerIssue } from "./tracker.js";
 
 /**
@@ -35,21 +36,33 @@ export const fmtDay = (iso?: string): string =>
   iso ? new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }) : "—";
 export const fmtDayFull = (iso?: string): string => (iso ? new Date(iso).toLocaleDateString("pt-BR") : "—");
 
+const withChildren = async (tracker: Tracker, epic: TrackerIssue): Promise<EpicProgress> => {
+  const children = await tracker.listEpicChildren(epic.key);
+  const childrenDone = children.filter((c) => c.category === "done").length;
+  return { epic, childrenTotal: children.length, childrenDone, open: children.filter((c) => c.category !== "done"), eta: estimateEta(epic.created, childrenDone, children.length) };
+};
+
 export async function fetchEpicsProgress(tracker: Tracker): Promise<EpicProgress[]> {
-  const epics = await tracker.listMyInProgressEpics();
   const result: EpicProgress[] = [];
-  for (const epic of epics) {
-    const children = await tracker.listEpicChildren(epic.key);
-    const childrenDone = children.filter((c) => c.category === "done").length;
-    result.push({
-      epic,
-      childrenTotal: children.length,
-      childrenDone,
-      open: children.filter((c) => c.category !== "done"),
-      eta: estimateEta(epic.created, childrenDone, children.length),
-    });
-  }
+  for (const epic of await tracker.listMyInProgressEpics()) result.push(await withChildren(tracker, epic));
   return result;
+}
+
+/** Lê os quadros ao mesmo tempo. Um que falha aparece com o motivo e não derruba os outros. */
+export async function fetchBoards(tracker: Tracker & { search(jql: string): Promise<TrackerIssue[]> }, boards: JiraBoard[]): Promise<{ epics: EpicProgress[]; boards: BoardStatus[] }> {
+  const read = await Promise.all(
+    boards.map(async (board) => {
+      const status: BoardStatus = { projeto: board.projeto, nome: board.nome ?? board.projeto };
+      try {
+        const epics: EpicProgress[] = [];
+        for (const epic of await tracker.search(boardJql(board))) epics.push(await withChildren(tracker, epic));
+        return { epics, status };
+      } catch (err) {
+        return { epics: [], status: { ...status, error: (err as Error).message } };
+      }
+    }),
+  );
+  return { epics: read.flatMap((r) => r.epics), boards: read.map((r) => r.status) };
 }
 
 export function renderEpics(epics: EpicProgress[]): string {

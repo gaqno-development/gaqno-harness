@@ -1,5 +1,6 @@
 import { wrapItems } from "./text.js";
 import { boardRows, groupRunsByEpic, sortRows, type BoardRow, type SortKey } from "../board.js";
+import { boardOf } from "../boards.js";
 import type { EpicProgress } from "../epics.js";
 import { machineText } from "../sysinfo.js";
 import { accent, bold, dim, gradientText, muted, padEndVisible, progressBarColored, selected as selectedStyle, truncateVisible, visibleWidth, warn } from "../theme.js";
@@ -9,7 +10,7 @@ import { attentionItems } from "./attention.js";
 import { fmtActivity, PULSE, SPINNER } from "./format.js";
 import { dockLines, workingLine } from "./dock.js";
 import { tabBar } from "./tabs.js";
-import { clip, spread } from "./text.js";
+import { clip, oneLine, spread } from "./text.js";
 import { anchorSelection, type TuiData, type TuiState } from "./state.js";
 
 /** A lista navegável: épicos do tracker primeiro, depois os grupos locais que o tracker não tem. */
@@ -19,9 +20,28 @@ export function allEpicKeys(records: RunRecord[], epics?: EpicProgress[]): strin
   return [...fromTracker, ...local];
 }
 
+/** As linhas do quadro escolhido, na ordem da tela. */
+function shownRows(data: TuiData, state: TuiState): BoardRow[] {
+  const rows = boardRows(data.records, data.epics);
+  return sortRows(state.board ? rows.filter((row) => boardOf(row.key) === state.board) : rows, state.sortKey, state.sortDir);
+}
+
+/** Os quadros com a contagem de abertos, e o motivo de quem não pôde ser lido. */
+function boardsLine(data: TuiData, state: TuiState): string | undefined {
+  if (!data.boards?.length) return undefined;
+  const epics = data.epics ?? [];
+  const tab = (id: string | undefined, text: string) => (state.board === id ? accent(bold(`[${text}]`)) : muted(` ${text} `));
+  const broken = data.boards.find((b) => b.error);
+  return (
+    tab(undefined, `Todos ${epics.length}`) +
+    data.boards.filter((b) => b.projeto).map((b) => tab(b.projeto, `${oneLine(b.nome)} ${b.error ? "⚠" : epics.filter((e) => boardOf(e.epic.key) === b.projeto).length}`)).join("") +
+    (broken ? warn(` · não li ${oneLine(broken.nome)}: ${oneLine(broken.error!)}`) : "")
+  );
+}
+
 /** As chaves na ordem em que o board mostra: é a lista que o teclado navega. */
 export function boardKeys(data: TuiData, state: TuiState): string[] {
-  return sortRows(boardRows(data.records, data.epics), state.sortKey, state.sortDir).map((row) => row.key);
+  return shownRows(data, state).map((row) => row.key);
 }
 
 interface Column {
@@ -42,6 +62,7 @@ const COLUMNS: Column[] = [
     label: "PROGRESSO",
     width: 17,
     cell: (row) => {
+      if (!row.total && row.status) return muted(row.status); // card sem filhas: o andamento é o próprio status
       const count = `${row.done}/${row.total}`;
       return `${progressBarColored(row.done, row.total, Math.max(4, Math.min(10, 15 - count.length)))} ${count}`;
     },
@@ -91,12 +112,12 @@ const MIN_TABLE = 3;
  * rodapé ficam fixos, os painéis cedem lugar e a tabela rola atrás da seleção.
  */
 export function renderBoardView(data: TuiData, state: TuiState, now: number, width = 100, height = Infinity): string {
-  const { records, commits, epics } = data;
+  const { records, commits } = data;
   const spin = SPINNER[state.frame % SPINNER.length];
   const pulse = PULSE[state.frame % PULSE.length];
   // A última coluna do terminal fica livre: o ESC[K do redraw apagaria o que estivesse nela.
   const inner = Math.max(1, width - 1);
-  const rows = sortRows(boardRows(records, epics), state.sortKey, state.sortDir);
+  const rows = shownRows(data, state);
   const selected = anchorSelection(state, rows.map((row) => row.key)).selected;
 
   // Diagramação em duas colunas: tabela à esquerda, painéis à direita.
@@ -120,10 +141,12 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
     `${state.paused ? ` ${muted("· ⏸ pausado (p retoma)")}` : ""}`;
   const brand = `${tabBar("board", inner - visibleWidth(notes), attention)}${notes}`;
   const masthead = [spread(brand, machineText(), inner), renderProviderSparks(records, now, data.budgets, inner)];
+  const quadros = boardsLine(data, state);
+  if (quadros && height >= 16) masthead.push(clip(quadros, inner));
 
   // A tabela tem um mínimo garantido; o pé (conversa, campo e atalhos) usa o que passar disso.
   const reserved = Math.max(MIN_TABLE, Math.min(rows.length + 1, Math.floor(Math.min(height, 200) / 3)));
-  const dock = dockLines(state, spin, inner, wrapItems(SHORT_HELP, inner), Math.max(1, height - masthead.length - reserved), Math.max(3, Math.min(10, Math.floor(height / 3))), workingLine(data, now));
+  const dock = dockLines(state, spin, inner, wrapItems(data.boards?.length ? [...SHORT_HELP.slice(0, 2), "b: quadro", ...SHORT_HELP.slice(2)] : SHORT_HELP, inner), Math.max(1, height - masthead.length - reserved), Math.max(3, Math.min(10, Math.floor(height / 3))), workingLine(data, now));
   const room = height - masthead.length - dock.length;
   const gap = room - 1 >= MIN_TABLE * 2 ? [``] : [];
   const budget = Math.max(1, room - gap.length);
@@ -139,7 +162,8 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
 
   const tableLines: string[] = [];
   if (!rows.length) {
-    tableLines.push("Nenhum épico ou run ainda. Despache com --epic <KEY> ou fale com o Maestro (i).");
+    if (state.board) tableLines.push("Nada aberto com você neste quadro. b mostra o próximo.");
+    else tableLines.push("Nenhum épico ou run ainda. Despache com --epic <KEY> ou fale com o Maestro (i).");
   } else {
     const tableHeight = budget - panelsHeight;
     const scrolls = rows.length + 1 > tableHeight;
