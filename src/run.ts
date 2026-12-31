@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { LiveHub } from "./live.js";
 import type { Provider, RunRecord } from "./types.js";
 
 /**
@@ -17,8 +18,9 @@ const liveRuns = new Map<string, { kill: () => void; cancelled: boolean }>();
 
 export async function runAndRecord(
   runsDir: string,
-  input: { agent: string; provider: Provider; model?: string; mode: RunRecord["mode"]; epic?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[] },
+  input: { agent: string; provider: Provider; model?: string; mode: RunRecord["mode"]; epic?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[]; live?: LiveHub },
 ): Promise<RunRecord> {
+  if (input.live?.closed) throw new Error("a TUI foi encerrada: nenhum agente novo é iniciado");
   const startedAt = new Date();
   const record: RunRecord = {
     id: `${startedAt.toISOString().replace(/[:.]/g, "-")}-${input.agent}`,
@@ -60,8 +62,11 @@ export async function runAndRecord(
       cwd: input.cwd,
       pluginDirs: input.pluginDirs,
       onProgress,
+      live: input.live && { hub: input.live, runId: record.id, agent: input.agent, epic: input.epic, task: input.task },
       onChild: (kill) => {
         live.kill = kill;
+        // A TUI fechou entre o despacho e o nascimento do processo.
+        if (input.live?.closed) void cancelRunById(runsDir, record.id);
       },
     });
     Object.assign(record, {
@@ -78,10 +83,11 @@ export async function runAndRecord(
       cancelled: live.cancelled || undefined,
       status: "done" as const,
     });
+    // Antes de sair do registro: quem espera em cancelAllRuns pode encerrar o processo em seguida.
+    await writeFile(recordPath, JSON.stringify(record, null, 2));
   } finally {
     liveRuns.delete(record.id);
   }
-  await writeFile(recordPath, JSON.stringify(record, null, 2));
   return record;
 }
 
@@ -115,4 +121,21 @@ export async function cancelRunById(runsDir: string, id: string): Promise<Cancel
   record.output = `${record.output}\n[cancelado — run órfão, o processo dono não existe mais]`.trim();
   await writeFile(path, JSON.stringify(record, null, 2));
   return "orphan-cleaned";
+}
+
+/**
+ * A saída da TUI: cancela todos os runs deste processo e espera os filhos
+ * terminarem, para nenhum agente ficar órfão. O sinal sai antes do primeiro
+ * await, então também serve de última chance no evento `exit`. Provider via
+ * API não tem processo a matar: só a espera dele é que expira.
+ */
+export async function cancelAllRuns(timeoutMs = 8_000): Promise<number> {
+  const count = liveRuns.size;
+  for (const live of liveRuns.values()) {
+    live.cancelled = true;
+    live.kill();
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (liveRuns.size && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+  return count;
 }

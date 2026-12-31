@@ -1,5 +1,6 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { LIVE_ARGS, LiveSession } from "./live.js";
 import { parseCpuTicks, parseVmHwmKb } from "./sysinfo.js";
 import type { Provider, ProviderRunInput, ProviderRunResult } from "./types.js";
 
@@ -16,9 +17,11 @@ interface CaptureResult {
  * VmHWM (pico de RAM) a cada 200ms e lê utime+stime no fim. Fora do
  * Linux, os campos voltam ausentes — nunca estimados.
  */
-function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = 1_800_000, onStdoutChunk?: (chunk: string) => void, env?: NodeJS.ProcessEnv, onChild?: (kill: () => void) => void): Promise<CaptureResult> {
+function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = 1_800_000, onStdoutChunk?: (chunk: string) => void, env?: NodeJS.ProcessEnv, onChild?: (kill: () => void) => void, onStdin?: (child: ChildProcess) => void): Promise<CaptureResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: env ?? process.env });
+    const child = spawn(cmd, args, { cwd, stdio: [onStdin ? "pipe" : "ignore", "pipe", "pipe"], env: env ?? process.env }) as ChildProcessWithoutNullStreams;
+    child.stdout.setEncoding("utf8"); // acento partido entre dois chunks não pode virar outro caractere
+    onStdin?.(child);
     onChild?.(() => child.kill("SIGTERM"));
     const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
     let stdout = "";
@@ -68,6 +71,26 @@ async function which(cmd: string): Promise<boolean> {
   }
 }
 
+/** O mesmo processo com o stdin aberto e ligado à sessão viva; o tempo esperando a pessoa não conta no limite. */
+async function runLive(live: LiveSession, args: string[], input: ProviderRunInput, env: NodeJS.ProcessEnv, progress?: (chunk: string) => void): Promise<CaptureResult> {
+  let stopLimit = () => {};
+  const onChunk = (chunk: string) => {
+    live.feed(chunk);
+    progress?.(chunk);
+  };
+  const onChild = (kill: () => void) => {
+    const stop = live.wrapKill(kill);
+    stopLimit = live.limit(input.timeoutMs ?? 1_800_000, stop);
+    input.onChild?.(stop);
+  };
+  try {
+    return await spawnCapture("claude", args, input.cwd, 2 ** 31 - 1, onChunk, env, onChild, (child) => live.attach(child, input.prompt));
+  } finally {
+    stopLimit();
+    live.dispose();
+  }
+}
+
 /** Claude Code via o CLI `claude -p` com saída JSON (traz custo e uso). */
 export const claudeCodeProvider: Provider = {
   id: "claude-code",
@@ -77,15 +100,19 @@ export const claudeCodeProvider: Provider = {
   },
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
     const started = Date.now();
-    const args = ["-p", input.prompt, "--output-format", "stream-json", "--verbose"];
+    const live = input.live && new LiveSession(input.live);
+    const args = live ? [...LIVE_ARGS] : ["-p", input.prompt, "--output-format", "stream-json", "--verbose"];
     if (input.model) args.push("--model", input.model);
     for (const dir of input.pluginDirs ?? []) args.push("--plugin-dir", dir);
     // Sem pedir, o Claude em modo -p não emite blocos de thinking: o
     // MAX_THINKING_TOKENS liga o raciocínio estendido (HARNESS_THINKING_TOKENS ajusta; 0 desliga).
     const env = { ...process.env, MAX_THINKING_TOKENS: process.env.HARNESS_THINKING_TOKENS ?? "10000" };
-    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("claude", args, input.cwd, input.timeoutMs, streamProgress(input, parseClaudeStream), env, input.onChild);
+    const progress = streamProgress(input, parseClaudeStream);
+    const { stdout, stderr, code, cpuMs, peakMemMb } = live
+      ? await runLive(live, args, input, env, progress)
+      : await spawnCapture("claude", args, input.cwd, input.timeoutMs, progress, env, input.onChild);
     const parsed = parseClaudeStream(stdout);
-    let text = parsed.text || stdout.trim();
+    let text = live?.resultText() || parsed.text || stdout.trim();
     if (code !== 0 && stderr) text = `${text}\n[stderr] ${stderr.trim()}`.trim();
     return { text, thinking: parsed.thinking, activity: parsed.activity, exitCode: code, durationMs: Date.now() - started, costUsd: parsed.costUsd, tokensUsed: parsed.tokensUsed, cpuMs, peakMemMb };
   },

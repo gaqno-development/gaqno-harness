@@ -11,6 +11,8 @@ export interface ProviderRunInput {
   onProgress?: (partial: { text?: string; thinking?: string; activity?: string }) => void | Promise<void>;
   /** O provider registra aqui a função que mata o processo filho — é o que permite cancelar o run. */
   onChild?: (kill: () => void) => void;
+  /** Canal vivo com a TUI (permissões e mensagens). Só existe quando há tela neste processo para responder. */
+  live?: import("./live.js").LiveContext;
 }
 
 export interface ProviderRunResult {
