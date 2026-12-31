@@ -8,8 +8,9 @@ import { assemblePrompt, buildBrief } from "./brief.js";
 import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
 import { LOGO, TAGLINE } from "./ascii.js";
 import { PROVIDERS, getProvider } from "./providers.js";
-import { cancelRunById, runAndRecord } from "./run.js";
+import { cancelAllRuns, cancelRunById, runAndRecord } from "./run.js";
 import { accent, bold, dim, muted, padEndVisible, statusDot } from "./theme.js";
+import type { LiveHub } from "./live.js";
 import type { RunRecord } from "./types.js";
 
 // Ordem dos declarativos: HARNESS_DIR > ./harness do projeto atual > o
@@ -59,7 +60,7 @@ function usage(): string {
   ].join("\n");
 }
 
-async function execute(mode: "run" | "dispatch", agentName: string, task: string, opts: { dryRun: boolean; provider?: string; model?: string; epic?: string; quiet?: boolean }) {
+async function execute(mode: "run" | "dispatch", agentName: string, task: string, opts: { dryRun: boolean; provider?: string; model?: string; epic?: string; quiet?: boolean; live?: LiveHub }) {
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), agentName);
   const skillTexts: string[] = [];
   for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
@@ -100,6 +101,7 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     prompt,
     cwd: process.cwd(),
     pluginDirs,
+    live: opts.live,
   });
   stopSpinner();
   if (!opts.quiet) {
@@ -162,7 +164,7 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
 async function maestroAnswer(
   message: string,
   history: import("./tui.js").ChatEntry[],
-  opts?: { background?: boolean },
+  opts?: { background?: boolean; live?: LiveHub; onChild?: (kill: () => void) => void },
 ): Promise<string> {
   const { askMaestro, buildMaestroContext, logMaestro } = await import("./maestro.js");
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), "maestro");
@@ -190,13 +192,14 @@ async function maestroAnswer(
   }
   const logPath = join(RUNS_DIR, "..", "maestro.jsonl");
   await logMaestro(logPath, { role: "user", text: message });
-  const { reply, actions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts });
+  const { reply, actions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts, onChild: opts?.onChild });
+  if (opts?.live?.closed) return reply; // a TUI fechou enquanto o Maestro pensava: despacho sem tela não sai
   const notes: string[] = [];
   for (const action of actions.slice(0, 2)) {
     if (opts?.background) {
       // Na TUI o despacho NÃO segura a conversa: o run nasce em segundo
       // plano, o record streama pro board e o usuário segue navegando.
-      void execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, quiet: true }).catch(() => {});
+      void execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, quiet: true, live: opts.live }).catch(() => {});
       notes.push(`▶ despachei ${action.agent}${action.epic ? ` no ${action.epic}` : ""} em segundo plano — acompanhe no épico: ${action.task}`);
       continue;
     }
@@ -254,7 +257,29 @@ async function cancelEpicRun(epicKey: string): Promise<string> {
 async function openDashboard(): Promise<void> {
   if (process.stdout.isTTY) {
     const { runTui } = await import("./tui.js");
-    await runTui(loadBoardData, { onMaestro: (message, history) => maestroAnswer(message, history, { background: true }), onCommand: tuiCommand, onCancel: cancelEpicRun });
+    const { LiveHub } = await import("./live.js");
+    const live = new LiveHub();
+    const maestroKills = new Set<() => void>();
+    // Sair da TUI (tecla, sinal ou erro) nega o pendente e encerra os agentes deste processo.
+    const stopAgents = () => {
+      live.close();
+      for (const kill of maestroKills) kill();
+      return cancelAllRuns();
+    };
+    process.once("exit", () => void stopAgents());
+    for (const [signal, code] of [["SIGTERM", 143], ["SIGHUP", 129]] as const) process.once(signal, () => void stopAgents().then(() => process.exit(code)));
+    const onMaestro = async (message: string, history: import("./tui.js").ChatEntry[]) => {
+      let mine: (() => void) | undefined;
+      const onChild = (kill: () => void) => maestroKills.add((mine = kill));
+      try {
+        return await maestroAnswer(message, history, { background: true, live, onChild });
+      } finally {
+        if (mine) maestroKills.delete(mine);
+      }
+    };
+    await runTui(loadBoardData, { onMaestro, onCommand: tuiCommand, onCancel: cancelEpicRun, live });
+    const stopped = await stopAgents();
+    if (stopped) console.log(`[harness] ${stopped} run(s) em andamento cancelado(s) ao sair.`);
   } else {
     const data = await loadBoardData();
     console.log(renderBoard(data.records, data.commits, data.epics));

@@ -1,6 +1,8 @@
 import { emitKeypressEvents } from "node:readline";
 import { boardRows, sortRows } from "../board.js";
 import { truncateVisible } from "../theme.js";
+import type { LiveHub } from "../live.js";
+import { decorateScreen, initialLiveUi, liveKey, type LiveScreen } from "./live-ui.js";
 import { renderTui } from "./render.js";
 import { applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData } from "./state.js";
 
@@ -36,6 +38,7 @@ export async function runTui(
     onMaestro?: (message: string, history: ChatEntry[]) => Promise<string>;
     onCommand?: (line: string) => Promise<CommandResult>;
     onCancel?: (epicKey: string) => Promise<string>;
+    live?: LiveHub;
   },
 ): Promise<void> {
   let state = initialTuiState();
@@ -50,12 +53,16 @@ export async function runTui(
   let lastFrame: string[] | null = null;
   let forceFull = true;
   let lastViewKey = "";
+  let liveUi = initialLiveUi();
+  const hub = opts?.live;
+  const liveScreen = (h: LiveHub): LiveScreen => ({ hub: h, state, records: data.records, size: { width: process.stdout.columns || 120, height: process.stdout.rows || 30 } });
   const draw = () => {
     state = { ...state, frame: state.frame + 1 };
     const cols = process.stdout.columns || 120; // 0 (PTY sem tamanho) também cai no padrão — senão toda linha trunca pra ""
-    const content = frameLines(renderTui(data, state, Date.now(), cols), cols);
+    const screen = renderTui(data, state, Date.now(), cols);
+    const content = frameLines(hub ? decorateScreen(screen, liveUi, liveScreen(hub)) : screen, cols);
     const lines = content.split("\n");
-    const viewKey = `${state.view}:${state.detailKey ?? ""}`;
+    const viewKey = `${state.view}:${state.detailKey ?? ""}:${liveUi.permission.open}:${Boolean(hub?.pending().length)}`;
     if (forceFull || !lastFrame || viewKey !== lastViewKey) {
       process.stdout.write("\x1b[2J\x1b[H" + content + "\x1b[J");
       forceFull = false;
@@ -90,9 +97,21 @@ export async function runTui(
     draw();
   }, 1_000);
 
+  let suspended = false;
+  const offLive = hub?.onChange(() => {
+    if (!suspended) draw();
+  });
+
   await new Promise<void>((resolve) => {
     stdin.on("keypress", async (_str, key: { sequence?: string; name?: string; ctrl?: boolean }) => {
       const seq = normalizeKey(key.sequence ?? "", key);
+      const taken = hub && liveKey(liveUi, seq, liveScreen(hub));
+      if (taken) {
+        liveUi = taken;
+        draw();
+        return;
+      }
+      liveUi = { ...liveUi, notice: undefined };
       const sortedKeys = sortRows(boardRows(data.records, data.epics), state.sortKey, state.sortDir).map((r) => r.key);
       const result = applyKey(state, seq, sortedKeys);
       state = result.state;
@@ -102,7 +121,9 @@ export async function runTui(
         const reply = opts?.onMaestro
           ? await opts.onMaestro(message, state.chat).catch((err) => `⚠ ${(err as Error).message}`)
           : "O Maestro não está ligado neste contexto.";
-        state = { ...state, mode: "nav", chat: [...state.chat, { role: "maestro", text: reply }] };
+        // Só sai de "thinking": se a pessoa já digita outra coisa, trocar o modo
+        // faria o resto do texto virar atalho.
+        state = { ...state, mode: state.mode === "thinking" ? "nav" : state.mode, chat: [...state.chat, { role: "maestro", text: reply }] };
         await reload();
       } else if (result.command) {
         const line = result.command;
@@ -112,12 +133,14 @@ export async function runTui(
           const res = await opts.onCommand(line).catch((err) => ({ output: `⚠ ${(err as Error).message}` }) as CommandResult);
           if ("interactive" in res) {
             // O comando precisa do terminal de verdade: suspende a TUI, roda, retoma.
+            suspended = true;
             process.stdout.write("\x1b[?25h\x1b[?1049l");
             stdin.setRawMode?.(false);
             output = await res.run().catch((err) => `⚠ ${(err as Error).message}`);
             process.stdout.write("\x1b[?1049h\x1b[?25l");
             stdin.setRawMode?.(true);
             forceFull = true;
+            suspended = false;
           } else {
             output = res.output;
           }
@@ -146,6 +169,8 @@ export async function runTui(
   });
 
   clearInterval(timer);
+  offLive?.();
+  stdin.pause();
   process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
   process.stdout.write("\x1b[?25h\x1b[?1049l");

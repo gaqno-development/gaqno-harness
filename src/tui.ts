@@ -12,5 +12,7 @@ export * from "./tui/format.js";
 export * from "./tui/panels.js";
 export * from "./tui/board-view.js";
 export * from "./tui/detail-view.js";
+export * from "./tui/permission-view.js";
+export * from "./tui/live-ui.js";
 export * from "./tui/render.js";
 export * from "./tui/loop.js";
