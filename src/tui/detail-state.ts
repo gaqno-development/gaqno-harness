@@ -1,6 +1,9 @@
 import type { HarnessRun } from "../contract.js";
 import { PASTE_START } from "./input.js";
+import { selectedAgent } from "./detail-view.js";
+import { buildChains } from "./session-model.js";
 import type { TuiData, TuiState } from "./state.js";
+import { openTab } from "./tabs.js";
 
 export type DetailTab = 1 | 2 | 3;
 
@@ -17,6 +20,8 @@ export interface DetailUi {
   tab: DetailTab;
   /** O run escolhido na aba [2], por id: a lista muda sozinha a cada recarga. */
   runId?: string;
+  /** O agente sob o cursor na aba [1], por id do run. */
+  agentId?: string;
   /** Linhas roladas: a partir do topo nas abas [1] e [2], a partir do fim na [3]. */
   scroll: number;
   prompt?: { action: "approve" | "reject"; run: HarnessRun; stage: "reason" | "confirm"; reason: string };
@@ -29,6 +34,13 @@ export interface DetailUi {
 export function detailUi(state: TuiState): DetailUi {
   const key = state.detailKey ?? "";
   return state.detailUi?.key === key ? state.detailUi : { key, tab: 1, scroll: 0 };
+}
+
+/** O que as teclas precisam saber da aba: o quanto rola e em que linha está cada agente. */
+export interface DetailScroll {
+  max: number;
+  page: number;
+  agents?: { id: string; line: number }[];
 }
 
 export function waitingRuns(data: TuiData): HarnessRun[] {
@@ -53,7 +65,7 @@ export function applyDetailKey(
   state: TuiState,
   key: string,
   data: TuiData,
-  scroll: { max: number; page: number },
+  scroll: DetailScroll,
 ): { state: TuiState; decide?: RunDecision } | null {
   if (state.view !== "detail" || !state.detailKey || state.mode !== "nav" || key === "\u0003") return null;
   // Ajuda ou pergunta por cima, ou texto colado: um "as" colado não pode aprovar um commit.
@@ -89,6 +101,24 @@ export function applyDetailKey(
   if (run && waiting.length > 1 && (key === UP || key === DOWN)) {
     const next = waiting[waiting.indexOf(run) + (key === UP ? -1 : 1)];
     return next ? set({ runId: next.runId, scroll: 0 }) : set({});
+  }
+
+  const agents = ui.tab === 1 ? (scroll.agents ?? []) : [];
+  if (agents.length) {
+    const chosen = selectedAgent(data, state);
+    const at = agents.findIndex((a) => a.id === chosen?.id);
+    if (chosen && (key === "\r" || key === "\u001b[C")) {
+      const open = openTab(state, "session");
+      const id = buildChains(data.records).find((c) => c.runs.some((r) => r.id === chosen.id))?.id ?? chosen.id;
+      return { state: { ...open, session: { ...open.session, open: id, cursor: id, focus: "input", top: undefined } } };
+    }
+    const next = key === UP || key === "k" ? agents[at - 1] : key === DOWN || key === "j" ? agents[at + 1] : undefined;
+    if (next) {
+      // O agente escolhido fica na tela com uma folga de contexto acima e abaixo.
+      const top = Math.min(ui.scroll, scroll.max);
+      const seen = next.line - 2 < top ? next.line - 2 : next.line + 4 > top + scroll.page ? next.line + 4 - scroll.page : top;
+      return set({ agentId: next.id, scroll: Math.max(0, Math.min(scroll.max, seen)) });
+    }
   }
 
   const steps: Record<string, number> = { [UP]: -1, k: -1, [DOWN]: 1, j: 1, [PAGE_UP]: -scroll.page, [PAGE_DOWN]: scroll.page };

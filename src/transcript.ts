@@ -33,8 +33,21 @@ export interface StreamSnapshot {
   costUsd?: number;
   tokensUsed?: number;
   sessionId?: string;
+  limits?: import("./types.js").PlanLimits;
   /** Alguma linha era do protocolo; sem isso o stdout cru é a resposta. */
   sawJson: boolean;
+}
+
+/** O uso do plano que o Claude Code informa no `rate_limit_event`; janela sem percentual ou sem hora de zerar fica de fora. */
+function planLimits(event: Json): StreamSnapshot["limits"] {
+  const all = isObject(event.rate_limit_info) && isObject(event.rate_limit_info.unifiedWindows) ? event.rate_limit_info.unifiedWindows : {};
+  const windows = (["five_hour", "seven_day"] as const).flatMap((id) => {
+    const w = all[id];
+    const used = isObject(w) ? num(w.utilization) : undefined;
+    const resetsAt = isObject(w) ? num(w.resetsAt) : undefined;
+    return used === undefined || !resetsAt ? [] : [{ id, used, resetsAt: resetsAt * 1000 }];
+  });
+  return windows.length ? { at: Date.now(), windows } : undefined;
 }
 
 /** Parser incremental: cada linha entra uma vez e o acumulado mora aqui dentro. */
@@ -187,6 +200,7 @@ export function claudeParser(): StreamParser {
       snap.sessionId = str(event.session_id) ?? snap.sessionId;
       if (event.type === "assistant" || event.type === "user") return pushMessage(event, str(event.parent_tool_use_id));
       if (event.type === "system") return pushTask(event);
+      if (event.type === "rate_limit_event") snap.limits = planLimits(event) ?? snap.limits;
       if (event.type === "result") {
         // Erro sem texto: o motivo vira a saída, para o run nunca fechar mudo.
         const errors = Array.isArray(event.errors) ? event.errors.filter((e) => typeof e === "string").join("\n") : "";

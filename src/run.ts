@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { LiveHub } from "./live.js";
 import { killSurvivor, processStart, stopAllChildren } from "./children.js";
 import { openTranscript } from "./transcript.js";
-import type { Provider, RunRecord } from "./types.js";
+import type { Provider, RunRecord, PlanLimits } from "./types.js";
 
 /**
  * Execução com record: grava o run como "running", roda o provedor e
@@ -18,6 +18,7 @@ import type { Provider, RunRecord } from "./types.js";
  * se o dono morreu, fecha o record e derruba o agente que sobrou.
  */
 const liveRuns = new Map<string, { kill: () => void; cancelled: boolean; closed: Promise<void> }>();
+let lastStart = 0;
 const CANCEL_POLL_MS = 500;
 const requestPath = (runsDir: string, id: string) => join(runsDir, `${id}.cancel`);
 
@@ -29,10 +30,13 @@ const tail = (text: string): string => text.split("\n").slice(-500).join("\n").s
 
 export async function runAndRecord(
   runsDir: string,
-  input: { agent: string; provider: Provider; model?: string; mode: RunRecord["mode"]; epic?: string; card?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[]; live?: LiveHub; resume?: string; continues?: string; onStart?: () => void },
+  input: { agent: string; provider: Provider; model?: string; mode: RunRecord["mode"]; epic?: string; card?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[]; live?: LiveHub; resume?: string; continues?: string; onStart?: () => void; clean?: (text: string) => string; onRaw?: (text: string) => void },
 ): Promise<RunRecord> {
   if (input.live?.closed) throw new Error("a TUI foi encerrada: nenhum agente novo é iniciado");
-  const startedAt = new Date();
+  // Dois agentes iguais podem nascer no mesmo milissegundo; o id é o nome do arquivo, então cada um pega o seu.
+  lastStart = Math.max(Date.now(), lastStart + 1);
+  const startedAt = new Date(lastStart);
+  const clean = input.clean ?? ((text: string) => text);
   const record: RunRecord = {
     id: `${startedAt.toISOString().replace(/[:.]/g, "-")}-${input.agent}`,
     agent: input.agent,
@@ -81,13 +85,14 @@ export async function runAndRecord(
   // Thinking/texto ao vivo: o provider streama, o record regrava (com
   // throttle) e o board mostra o agente pensando enquanto ele trabalha.
   let lastWrite = 0;
-  const onProgress = async (partial: { text?: string; thinking?: string; activity?: string; sessionId?: string }) => {
+  const onProgress = async (partial: { text?: string; thinking?: string; activity?: string; sessionId?: string; limits?: PlanLimits }) => {
+    if (partial.limits) record.limits = partial.limits;
     if (partial.sessionId) record.sessionId = partial.sessionId;
     const now = Date.now();
     if (now - lastWrite < 1_500 && lastWrite !== 0) return;
     lastWrite = now;
     if (partial.thinking) record.thinking = tail(partial.thinking);
-    if (partial.text) record.output = tail(partial.text);
+    if (partial.text) record.output = clean(tail(partial.text));
     if (partial.activity) record.activity = partial.activity;
     record.updatedAt = new Date().toISOString();
     await writeFile(recordPath, JSON.stringify(record, null, 2)).catch(() => {});
@@ -102,7 +107,7 @@ export async function runAndRecord(
       onProgress,
       onEvents: (events) => {
         streamed = true;
-        transcript.write(events);
+        transcript.write(input.clean ? events.map((e) => (e.t === "text" && !e.scope ? { ...e, text: clean(e.text) } : e)) : events);
       },
       live: input.live && {
         hub: input.live,
@@ -120,12 +125,15 @@ export async function runAndRecord(
         if (live.cancelled) kill();
       },
     });
+    input.onRaw?.(result.text);
+    result.text = clean(result.text);
     Object.assign(record, {
       durationMs: result.durationMs,
       updatedAt: new Date().toISOString(),
       exitCode: result.exitCode,
       costUsd: result.costUsd,
       tokensUsed: result.tokensUsed,
+      limits: result.limits ?? record.limits,
       thinking: result.thinking && tail(result.thinking),
       activity: result.activity,
       sessionId: result.sessionId ?? record.sessionId,

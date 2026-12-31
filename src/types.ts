@@ -11,6 +11,14 @@ export interface ProcessRef {
   start: string;
 }
 
+/** Quanto do limite do plano já foi usado, como o próprio provider informou. */
+export interface PlanLimits {
+  /** Quando foi medido (ms). */
+  at: number;
+  /** `used` de 0 a 1; `resetsAt` em ms. */
+  windows: { id: "five_hour" | "seven_day"; used: number; resetsAt: number }[];
+}
+
 export interface ProviderRunInput {
   prompt: string;
   model?: string;
@@ -19,7 +27,7 @@ export interface ProviderRunInput {
   pluginDirs?: string[];
   timeoutMs?: number;
   /** Progresso ao vivo: o provider chama com o texto/thinking/atividade parciais conforme o stream chega. */
-  onProgress?: (partial: { text?: string; thinking?: string; activity?: string; sessionId?: string }) => void | Promise<void>;
+  onProgress?: (partial: { text?: string; thinking?: string; activity?: string; sessionId?: string; limits?: PlanLimits }) => void | Promise<void>;
   /** Eventos da transcrição conforme o stream chega (provider sem stream não chama). */
   onEvents?: (events: TranscriptEvent[]) => void;
   /** Sessão do provider a retomar: o prompt vira a próxima mensagem dela. Só vale com `resumable`. */
@@ -41,6 +49,7 @@ export interface ProviderRunResult {
   costUsd?: number;
   /** Tokens consumidos (input+output) quando o provedor reporta; alimenta o circuit breaker de orçamento do v2. */
   tokensUsed?: number;
+  limits?: PlanLimits;
   /** A sessão do provider, para continuar a conversa depois. */
   sessionId?: string;
   /** CPU do processo filho (ms de usuário+sistema, via /proc no Linux). Ausente em provedor via API. */
@@ -65,6 +74,8 @@ export interface AgentDef {
   skills: string[];
   /** Plugins do Claude Code que o agente pede (nomes ou nome@marketplace); valem pro provider claude-code. */
   plugins?: string[];
+  /** O agente só lê (`escreve: nao` no frontmatter): pode dividir a pasta com outros que só leem. */
+  readOnly?: boolean;
   /** Corpo do arquivo do agente: o prompt do papel. */
   prompt: string;
   file: string;
@@ -105,6 +116,8 @@ export interface RunRecord {
   exitCode: number;
   costUsd?: number;
   tokensUsed?: number;
+  /** Uso do plano medido durante o run. */
+  limits?: PlanLimits;
   /** Thinking do agente neste run (parcial enquanto roda, completo no fim), quando o provider expõe. */
   thinking?: string;
   /** A última ferramenta usada pelo agente neste run — o que ele está fazendo agora. */

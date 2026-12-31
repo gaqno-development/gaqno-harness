@@ -1,9 +1,10 @@
+import { wrapItems } from "./text.js";
 import { boardRows, groupRunsByEpic, sortRows, type BoardRow, type SortKey } from "../board.js";
 import type { EpicProgress } from "../epics.js";
 import { machineText } from "../sysinfo.js";
 import { accent, bold, dim, gradientText, muted, padEndVisible, progressBarColored, selected as selectedStyle, truncateVisible, visibleWidth, warn } from "../theme.js";
 import type { RunRecord } from "../types.js";
-import { providerUsage, renderProviderSparks, renderProviderUsage } from "../usage.js";
+import { latestLimits, providerUsage, renderProviderSparks, renderProviderUsage } from "../usage.js";
 import { attentionItems } from "./attention.js";
 import { fmtActivity, PULSE, SPINNER } from "./format.js";
 import { dockLines, workingLine } from "./dock.js";
@@ -78,16 +79,6 @@ function fitColumns(width: number): { columns: Column[]; nameWidth: number } {
 /** Uma célula: corta com um espaço de folga e completa até a largura da coluna. */
 const cell = (text: string, width: number): string => padEndVisible(clip(text, Math.max(0, width - 1)), width);
 
-/** Quebra o rodapé entre atalhos, nunca no meio de um. */
-function wrapItems(items: string[], width: number): string[] {
-  const lines: string[] = [];
-  for (const item of items) {
-    const last = lines[lines.length - 1];
-    if (last !== undefined && visibleWidth(last) + 3 + visibleWidth(item) <= width) lines[lines.length - 1] = `${last} · ${item}`;
-    else lines.push(item);
-  }
-  return lines;
-}
 
 const SHORT_HELP = ["Tab: próxima aba", "Enter: abrir", "c: cobrar", "i: conversa com o Maestro", "/: menu", ": comando exato", "g: atenção", "s: ordenar", "?: ajuda", "q: sair"];
 
@@ -110,11 +101,12 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
 
   // Diagramação em duas colunas: tabela à esquerda, painéis à direita.
   const usage = providerUsage(records, now);
-  const twoColumns = width >= 120 && usage.size + commits.length > 0;
+  const limits = latestLimits(records, now);
+  const twoColumns = width >= 120 && usage.size + limits.size + commits.length > 0;
   const tableWidth = twoColumns ? inner - SIDE_WIDTH - 2 : inner;
   const { columns, nameWidth } = fitColumns(tableWidth);
-  let providerLines: string[] = usage.size
-    ? [muted(`PROVIDERS · JANELA DE 5H`), ...renderProviderUsage(usage, data.budgets, twoColumns ? SIDE_WIDTH : inner).split("\n")]
+  let providerLines: string[] = usage.size + limits.size
+    ? [muted(`PROVIDERS · JANELA DE 5H`), ...renderProviderUsage(usage, data.budgets, twoColumns ? SIDE_WIDTH : inner, limits, now).split("\n")]
     : [];
   let commitLines: string[] = commits.length ? [muted(`COMMITS RECENTES`), ...commits.slice(0, 5).map((c) => `  ${dim(clip(c, (twoColumns ? SIDE_WIDTH : inner) - 2))}`)] : [];
 

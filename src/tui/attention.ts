@@ -1,10 +1,11 @@
 import type { HarnessRun } from "../contract.js";
-import { accent, bold, danger, muted, padEndVisible, selected as selectedStyle, warn } from "../theme.js";
+import { accent, bold, danger, muted, padEndVisible, selected as selectedStyle, visibleWidth, warn } from "../theme.js";
 import { lastMessage } from "../tree.js";
 import { runOutcome, STEP_TIMEOUT_MS, type RunRecord } from "../types.js";
 import { fmtDuration, heartbeat, heartbeatLabel, SPINNER } from "./format.js";
 import { dockLines, workingLine } from "./dock.js";
 import { tabBar } from "./tabs.js";
+import { markdownLines } from "./markdown.js";
 import { clip, fit, oneLine } from "./text.js";
 import type { CancelTarget, TuiData, TuiState } from "./state.js";
 
@@ -12,7 +13,7 @@ const FAILURE_WINDOW_MS = 24 * 60 * 60_000;
 const ACTIVE_V2 = new Set(["queued", "planning", "running", "verifying"]);
 
 export interface AttentionItem {
-  kind: "approval" | "stuck" | "failure";
+  kind: "permission" | "question" | "approval" | "stuck" | "failure";
   id: string;
   /** O épico (ou card) que o Enter abre; ausente quando o run não tem épico. */
   epicKey?: string;
@@ -37,7 +38,7 @@ export function boardV2Runs(runs: HarnessRun[], now: number, recent = 10): Harne
  * ou órfãos, e as falhas das últimas 24h (a mais nova primeiro). O
  * tamanho da lista é o número do badge; filtre por \`kind\` pra separar.
  */
-export function attentionItems(data: Pick<TuiData, "records" | "v2runs">, now: number): AttentionItem[] {
+export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "questions" | "permissions">, now: number): AttentionItem[] {
   const v2 = data.v2runs ?? [];
   const fromV2 = (kind: AttentionItem["kind"], r: HarnessRun, detail: string): AttentionItem => ({ kind, id: r.runId, epicKey: r.itemKey, title: r.title, detail, since: r.updatedAt });
   const fromRun = (kind: AttentionItem["kind"], r: RunRecord, detail: string): AttentionItem => ({ kind, id: r.id, epicKey: r.epic, title: r.task, detail: `${r.agent} via ${r.provider} · ${detail}`, since: endedAt(r) });
@@ -51,7 +52,9 @@ export function attentionItems(data: Pick<TuiData, "records" | "v2runs">, now: n
     ...data.records.filter((r) => runOutcome(r) === "failed" && isRecent(endedAt(r), now)).map((r) => fromRun("failure", r, lastMessage(r.output) || `exit ${r.exitCode}`)),
     ...v2.filter((r) => r.state === "failed" && isRecent(r.updatedAt, now)).map((r) => fromV2("failure", r, `pipeline v2 · tentativa ${r.attempt}/${r.maxAttempts}`)),
   ];
-  return [...approvals.sort(oldestFirst), ...stuck.sort(oldestFirst), ...failures.sort(oldestFirst).reverse()];
+  const permissions = (data.permissions ?? []).map((p): AttentionItem => ({ kind: "permission", id: p.key, epicKey: p.epic, title: `${p.agent} pede para usar ${p.toolName}`, detail: p.description || "Enter mostra o pedido inteiro", since: p.since }));
+  const questions = (data.questions ?? []).map((q): AttentionItem => ({ kind: "question", id: q.id, epicKey: q.key, title: q.text, detail: "s: sim · n: não · Enter: escrever a resposta", since: q.ts }));
+  return [...permissions, ...questions.sort(oldestFirst), ...approvals.sort(oldestFirst), ...stuck.sort(oldestFirst), ...failures.sort(oldestFirst).reverse()];
 }
 
 /** Os runs rodando do épico que a tecla x pode cancelar, o mais recente primeiro. */
@@ -75,6 +78,8 @@ export function promptLine(state: TuiState): string | undefined {
 }
 
 const GROUPS: { kind: AttentionItem["kind"]; title: string }[] = [
+  { kind: "permission", title: "AGENTE PARADO: PEDE PERMISSÃO" },
+  { kind: "question", title: "O MAESTRO PERGUNTOU" },
   { kind: "approval", title: "ESPERANDO A SUA APROVAÇÃO" },
   { kind: "stuck", title: "EMPACADOS" },
   { kind: "failure", title: "FALHAS DAS ÚLTIMAS 24H" },
@@ -94,16 +99,18 @@ export function renderAttention(data: TuiData, state: TuiState, now: number, ful
     const group = items.filter((item) => item.kind === kind);
     const shown = group.filter((item) => items.indexOf(item) >= from && items.indexOf(item) < from + VISIBLE);
     if (!shown.length) continue;
-    lines.push(`${kind === "approval" ? accent(title) : kind === "stuck" ? warn(title) : danger(title)} ${muted(`(${group.length})`)}`);
+    lines.push(`${["approval", "question"].includes(kind) ? accent(title) : kind === "stuck" || kind === "permission" ? warn(title) : danger(title)} ${muted(`(${group.length})`)}`);
     for (const item of shown) {
       const isSelected = items.indexOf(item) === at;
       const row = `${isSelected ? "❯" : " "} ${padEndVisible(item.epicKey ?? "(sem épico)", 13)} ${fit(oneLine(item.title), Math.max(20, Math.min(100, width - 32)))} ${muted(`· há ${fmtAge(now - Date.parse(item.since))}`)}`;
       lines.push(isSelected ? selectedStyle(row) : row, clip(`  ${muted("⎿")}  ${item.detail} ${muted(`· ${item.id}`)}`, width));
+      // A pergunta escolhida aparece inteira: ninguém responde o que não leu.
+      if (isSelected && item.kind === "question" && visibleWidth(row) >= width - 30) lines.push(...markdownLines(oneLine(item.title), Math.max(20, width - 6)).map((l) => `     ${l}`));
     }
     lines.push(``);
   }
   if (items.length > VISIBLE) lines.push(muted(`mostrando ${from + 1} a ${from + VISIBLE} de ${items.length}`), ``);
-  const dock = dockLines(state, SPINNER[state.frame % SPINNER.length], width, ["Tab: próxima aba · ↑/↓: navegar · Enter: abrir o épico · Esc: voltar · : approve <id>, stop <id> · q: sair"], Math.max(2, height - lines.length), undefined, workingLine(data, now));
+  const dock = dockLines(state, SPINNER[state.frame % SPINNER.length], width, ["Tab: próxima aba · ↑/↓: navegar · Enter: abrir · s/n: responder sim ou não · Esc: voltar · : approve <id>, stop <id> · q: sair"], Math.max(2, height - lines.length), undefined, workingLine(data, now));
   if (Number.isFinite(height)) while (lines.length + dock.length < height) lines.push(``);
   return [...lines, ...dock].join("\n");
 }

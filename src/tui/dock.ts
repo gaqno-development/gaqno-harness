@@ -32,6 +32,12 @@ const MODE_HINT: Partial<Record<TuiState["mode"], string>> = {
 const activity = (state: TuiState): string | undefined =>
   state.mode === "executing" ? "executando comando… (pode navegar)" : state.mode === "thinking" || state.maestroPending ? "Maestro pensando… (pode navegar)" : undefined;
 
+/** As falas que esperam o Maestro, em uma linha. */
+export function queueLine(state: TuiState): string | undefined {
+  if (!state.queue.length) return undefined;
+  return `na fila (${state.queue.length}): ${state.queue.map((t, i) => `${i + 1}. ${fit(oneLine(t.shown ?? t.text), 48)}`).join(" · ")}`;
+}
+
 /** Quem está trabalhando agora, em qualquer épico: é o sinal de que o despacho andou. */
 export function workingLine(data: TuiData, now: number): string | undefined {
   const running = data.records.filter((r) => r.status === "running" && !r.orphan).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
@@ -49,7 +55,7 @@ export function workingLine(data: TuiData, now: number): string | undefined {
  */
 export function dockLines(state: TuiState, spin: string, width: number, hints: string[], room = Infinity, maxChat = MAX_CHAT, working?: string): string[] {
   const typing = state.mode === "input" || state.mode === "command";
-  let hint = typing ? [MODE_HINT[state.mode]!] : hints;
+  let hint = typing ? [state.replyTo ? `respondendo: ${oneLine(state.replyTo.text)} · Enter envia · Esc desiste` : MODE_HINT[state.mode]!] : hints;
   if (hint.length + (typing ? 1 : 0) > room) hint = hint.slice(-1);
   let left = room - hint.length;
   const mark = `${accent(state.mode === "command" ? ":" : "❯")} `;
@@ -60,6 +66,12 @@ export function dockLines(state: TuiState, spin: string, width: number, hints: s
   const doing = [activity(state), working].filter(Boolean).join(" · ") || undefined;
   const status = doing && left >= 1 ? [`${accent(spin)} ${muted(fit(doing, width - 2))}`] : [];
   left -= status.length;
+  const queued = queueLine(state);
+  const removable = state.queue.some((t) => !t.auto) ? " · d tira a última" : "";
+  if (queued && left >= 1) {
+    status.push(`⏳ ${muted(fit(queued, width - 3 - removable.length) + removable)}`);
+    left--;
+  }
   const chat = left >= 2 ? chatTail(state, width, Math.min(maxChat, left - (status.length ? 2 : 1))) : [];
   const rule = boxed ? [faint("─".repeat(width))] : [];
   return [...(chat.length ? [``, ...chat] : []), ...(chat.length && status.length ? [``] : []), ...status, ...rule, ...input, ...rule, ...hint.map((h) => dim(fit(h, width)))];

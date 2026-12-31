@@ -161,7 +161,7 @@ describe("colunas por largura", () => {
 
   it("em 160 o painel de providers quebra a linha entre valores e não toma a largura do NOME", () => {
     const out = renderTui({ ...data, budgets: { fake: { tokens: 60_000 } } }, initialTuiState(), NOW, 160);
-    expect(out).toMatch(/limite 60,0k tok \S{12}/);
+    expect(out).toMatch(/limite 60,0k tok \S{10} /);
     const line = header(160);
     expect(line.indexOf("PROGRESSO") - line.indexOf("NOME")).toBeGreaterThanOrEqual(48);
     for (const l of out.split("\n")) expect(visibleWidth(l)).toBeLessThan(160);

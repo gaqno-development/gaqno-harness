@@ -1,5 +1,6 @@
 import type { HarnessRun } from "./contract.js";
 import type { TrackerIssue } from "./tracker.js";
+import { COORDINATOR } from "./coordinator.js";
 import type { RunRecord } from "./types.js";
 
 /**
@@ -24,6 +25,10 @@ export function epicTree(children: TrackerIssue[], records: RunRecord[], v2runs:
   const nodes = new Map<string, ChildNode>(children.map((issue) => [issue.key, { issue, runs: [], v2runs: [] }]));
   const unassigned: RunRecord[] = [];
   for (const record of records) {
+    if (record.agent === COORDINATOR) {
+      unassigned.push(record);
+      continue;
+    }
     // O card declarado no despacho manda; sem ele, vale a filha citada primeiro na tarefa.
     const mentioned = () => record.task.match(/[A-Z][A-Z0-9]*-\d+/g)?.find((key) => nodes.has(key));
     const node = nodes.get(record.card ?? "") ?? nodes.get(record.epic ?? "") ?? nodes.get(mentioned() ?? "");

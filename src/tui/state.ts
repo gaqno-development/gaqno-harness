@@ -1,4 +1,7 @@
 import { slashCommand } from "./complete.js";
+import type { Ideia } from "../ideias.js";
+import type { Question } from "../questions.js";
+import { orderedIdeias } from "./ideas-view.js";
 import { goTab, isInfoView, openTab, type InfoView } from "./tabs.js";
 import { SORT_KEYS, type SortKey } from "../board.js";
 import type { HarnessRun, TraceEvent } from "../contract.js";
@@ -23,6 +26,17 @@ export interface TuiData {
   sessions?: SessionsData;
   /** O texto das abas Ideias, Memória e Agentes. */
   info?: Partial<Record<InfoView, string>>;
+  ideias?: Ideia[];
+  /** Perguntas do Maestro esperando resposta. */
+  questions?: Question[];
+  /** Despachos aceitos que ainda não começaram, e o que falta. */
+  waiting?: { id: string; agent: string; epic?: string; card?: string; task: string; why: string }[];
+  /** Pedidos de permissão dos agentes desta TUI. */
+  permissions?: { key: string; runId: string; agent: string; epic?: string; toolName: string; description?: string; since: string }[];
+  /** A árvore de arquivos do agente escolhido no épico. */
+  files?: import("../filetree.js").AgentFiles;
+  /** As etapas do time (fluxo.json), para o diagrama. */
+  flow?: import("../flow.js").FlowStage[];
   /** O que o autocompletar da conversa conhece. */
   completion?: import("./complete.js").CompletionSource;
 }
@@ -32,11 +46,26 @@ export interface ChatEntry {
   text: string;
 }
 
+/** Uma fala esperando o Maestro terminar a atual. */
+export interface QueuedTurn {
+  text: string;
+  /** O texto curto da conversa, quando quem fala é o harness. */
+  shown?: string;
+  /** Passo automático (agente que terminou): conta no limite e cede a vez a quem está na tela. */
+  auto?: boolean;
+}
+
+/** Põe a fala na fila: a da pessoa passa na frente das automáticas. */
+export function enqueueTurn(queue: QueuedTurn[], turn: QueuedTurn): QueuedTurn[] {
+  const at = turn.auto ? -1 : queue.findIndex((t) => t.auto);
+  return at < 0 ? [...queue, turn] : [...queue.slice(0, at), turn, ...queue.slice(at)];
+}
+
 export interface TuiState {
   /** Posição na lista ordenada; quem manda é `selectedKey`, e a posição só vale quando a chave não está na lista. */
   selected: number;
   selectedKey?: string;
-  view: "board" | "detail" | "console" | "thinking" | "attention" | "session" | InfoView;
+  view: "board" | "detail" | "console" | "thinking" | "attention" | "session" | "ideias" | InfoView;
   detailKey?: string;
   /** Aba, rolagem e aprovação do épico aberto (detail-state.ts). */
   detailUi?: DetailUi;
@@ -68,6 +97,11 @@ export interface TuiState {
   session: SessionUiState;
   /** Perguntas ao Maestro ainda sem resposta. */
   maestroPending: number;
+  /** A pergunta do Maestro que o texto sendo digitado responde. */
+  replyTo?: Question;
+  ideiaSelected: number;
+  /** Falas que saem sozinhas, em ordem, quando ele terminar. */
+  queue: QueuedTurn[];
   /** A tela para onde o console volta. */
   consoleFrom?: TuiState["view"];
 }
@@ -83,6 +117,9 @@ export interface KeyContext {
   attentionKeys?: (string | undefined)[];
   /** Na mesma ordem: o runId quando o item é uma aprovação; o Enter abre direto na aba [2]. */
   attentionApprovals?: (string | undefined)[];
+  /** Na mesma ordem: a pergunta, quando o item é uma. */
+  attentionQuestions?: (Question | undefined)[];
+  ideias?: Ideia[];
   cancelTargets?: CancelTarget[];
   liveRuns?: number;
   /** A lista e a transcrição, quando a view de sessão está na tela. */
@@ -94,6 +131,10 @@ export interface KeyResult {
   refresh: boolean;
   submit?: string;
   command?: string;
+  /** Id da pergunta do Maestro que esta tecla respondeu. */
+  answered?: string;
+  /** A decisão tomada sobre uma ideia. */
+  ideia?: { index: number; titulo: string; estado: string };
   /** Id do run a cancelar, já confirmado. */
   cancel?: string;
   /** Próxima mensagem da conversa de um agente (view de sessão); `live` = o run em execução que a recebe. */
@@ -119,6 +160,8 @@ export const initialTuiState = (): TuiState => ({
   attentionFrom: "board",
   session: initialSessionState(),
   maestroPending: 0,
+  queue: [],
+  ideiaSelected: 0,
 });
 
 /**
@@ -182,6 +225,9 @@ export const SHIFT_TAB = "\u001b[Z";
 export const chargeMessage = (epic: string): string =>
   `Cobrança do ${epic}: em que pé está cada card aberto, o que está parado e por quê? Se der para avançar, despache o próximo passo agora.`;
 
+/** A resposta a uma pergunta do Maestro leva a pergunta junto: ela pode ter sido feita várias falas atrás. */
+export const answerMessage = (question: string, answer: string): string => `${answer}\n(resposta à sua pergunta: ${question})`;
+
 /** Redutor puro de teclas: testável sem TTY. `submit` = mensagem pro Maestro; `command` = comando pra executar sem sair da TUI. */
 export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ctx: KeyContext = {}): KeyResult {
   const key = SS3_TO_CSI[rawKey] ?? rawKey;
@@ -189,6 +235,18 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
   let refresh = false;
   let submit: string | undefined;
   let command: string | undefined;
+
+  /** Fala com o Maestro agora, ou entra na fila se ele estiver ocupado (aí não há o que enviar). */
+  const say = (text: string): string | undefined => {
+    if (next.maestroPending || next.queue.length) {
+      next.queue = enqueueTurn(next.queue, { text });
+      next.mode = "nav";
+      return undefined;
+    }
+    next.chat.push({ role: "user", text });
+    next.mode = "thinking";
+    return text;
+  };
 
   if (key === "\u0003") {
     // Com agente trabalhando, o primeiro Ctrl+C pergunta e o segundo sai.
@@ -250,16 +308,19 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
         if (command) {
           next.mode = "executing";
           next.consoleFrom = next.view;
-        } else if (submit) {
-          next.chat.push({ role: "user", text: submit });
-          next.mode = "thinking";
-        } else next.mode = "nav";
+        } else if (submit && next.replyTo) {
+          const asked = next.replyTo;
+          next.replyTo = undefined;
+          return { state: next, refresh, submit: say(answerMessage(asked.text, submit)), answered: asked.id };
+        } else if (submit) submit = say(submit);
+        else next.mode = "nav";
       } else {
         command = text || undefined;
         next.mode = command ? "executing" : "nav";
       }
     } else if (key === "\u001b") {
       next.mode = "nav";
+      next.replyTo = undefined;
       next.input = "";
       next.edit = {};
     }
@@ -299,6 +360,16 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     }
     if (key === "j" || key === "\u001b[B") next.attentionSelected = Math.min(at + 1, last);
     if (key === "k" || key === "\u001b[A") next.attentionSelected = Math.max(at - 1, 0);
+    const question = ctx.attentionQuestions?.[at];
+    if (question && (key === "s" || key === "n")) {
+      next.notice = `Respondi ${key === "s" ? "sim" : "não"}: ${question.text}`;
+      return { state: next, refresh, submit: say(answerMessage(question.text, key === "s" ? "Sim, pode." : "Não.")), answered: question.id };
+    }
+    if (question && key === "\r") {
+      next.replyTo = question;
+      next.mode = "input";
+      return { state: next, refresh };
+    }
     if (key === "\r" || key === "\u001b[C") {
       const epic = queue[at];
       if (epic) {
@@ -311,6 +382,23 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
       if (queue.length) next.notice = "Este run não tem épico: não há tela pra abrir.";
       return { state: next, refresh };
     }
+  }
+
+  if (next.view === "ideias") {
+    const list = orderedIdeias(ctx.ideias);
+    const at = Math.min(next.ideiaSelected, Math.max(0, list.length - 1));
+    if (key === "j" || key === "\u001b[B") next.ideiaSelected = Math.min(at + 1, Math.max(0, list.length - 1));
+    if (key === "k" || key === "\u001b[A") next.ideiaSelected = Math.max(at - 1, 0);
+    const estado = ({ s: "aprovada", n: "descartada", f: "feita", u: "nova" } as Record<string, string>)[key];
+    const chosen = list[at];
+    if (estado) {
+      if (!chosen || chosen.ideia.estado === estado) return { state: next, refresh };
+      const { titulo, observacao } = chosen.ideia;
+      next.notice = `${estado === "nova" ? "Reaberta" : `Marcada como ${estado}`}: ${titulo}`;
+      if (estado === "aprovada") submit = say(`Aprovei a ideia "${titulo}" (${observacao}). Diga em que épico ela entra e o próximo passo; despache se já couber.`);
+      return { state: next, refresh, submit, ideia: { index: chosen.index, titulo, estado } };
+    }
+    if (["j", "k", "\u001b[A", "\u001b[B", "\r", "\u001b[C"].includes(key)) return { state: next, refresh };
   }
 
   if (next.view === "console") {
@@ -371,13 +459,16 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     case "c": {
       const epic = next.view === "detail" ? next.detailKey : next.view === "board" ? epicKeys[next.selected] : undefined;
       if (!epic) break;
-      if (next.maestroPending) {
-        next.notice = "O Maestro ainda está respondendo: cobre de novo quando ele terminar.";
-        break;
-      }
-      submit = chargeMessage(epic);
-      next.chat.push({ role: "user", text: submit });
-      next.mode = "thinking";
+      const message = chargeMessage(epic);
+      if (next.queue.some((t) => t.text === message)) next.notice = `A cobrança do ${epic} já está na fila.`;
+      else submit = say(message);
+      break;
+    }
+    case "d": {
+      const at = next.queue.map((t) => !t.auto).lastIndexOf(true);
+      if (at < 0) break;
+      next.notice = `Tirei da fila: ${next.queue[at].text}`;
+      next.queue = next.queue.filter((_, i) => i !== at);
       break;
     }
     case "j":
@@ -411,7 +502,7 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
         next.view = "board";
         next.detailKey = undefined;
         refresh = true;
-      } else if (isInfoView(next.view)) next.view = "board";
+      } else if (isInfoView(next.view) || next.view === "ideias") next.view = "board";
       break;
     case "s": {
       const i = SORT_KEYS.indexOf(next.sortKey);

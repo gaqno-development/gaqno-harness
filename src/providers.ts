@@ -127,7 +127,7 @@ export const claudeCodeProvider: Provider = {
     // Stream sem texto do run (cancelado cedo, por exemplo) não pode despejar o JSONL cru na saída.
     let text = live?.resultText() || parsed.text || (parsed.sawJson ? "" : stdout.trim());
     if (code !== 0 && stderr) text = `${text}\n[stderr] ${stderr.trim()}`.trim();
-    return { text, thinking: parsed.thinking, activity: parsed.activity, exitCode: code, durationMs: Date.now() - started, costUsd: parsed.costUsd, tokensUsed: parsed.tokensUsed, sessionId: parsed.sessionId, cpuMs, peakMemMb };
+    return { text, thinking: parsed.thinking, activity: parsed.activity, exitCode: code, durationMs: Date.now() - started, costUsd: parsed.costUsd, tokensUsed: parsed.tokensUsed, limits: parsed.limits, sessionId: parsed.sessionId, cpuMs, peakMemMb };
   },
 };
 

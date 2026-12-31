@@ -59,3 +59,14 @@ export function spread(left: string, right: string, width: number): string {
   const space = width - visibleWidth(left) - visibleWidth(right);
   return space >= 2 ? `${left}${" ".repeat(space)}${right}` : clip(left, width);
 }
+
+/** Quebra o rodapé entre atalhos, nunca no meio de um. */
+export function wrapItems(items: string[], width: number): string[] {
+  const lines: string[] = [];
+  for (const item of items) {
+    const last = lines[lines.length - 1];
+    if (last !== undefined && visibleWidth(last) + 3 + visibleWidth(item) <= width) lines[lines.length - 1] = `${last} · ${item}`;
+    else lines.push(item);
+  }
+  return lines;
+}

@@ -155,7 +155,9 @@ describe("cobrar e menu", () => {
     expect(applyKey({ ...initialTuiState(), view: "detail", detailKey: "A" }, "c", ["A", "B"]).submit).toContain("Cobrança do A");
     const busy = applyKey({ ...initialTuiState(), maestroPending: 1 }, "c", ["A"]);
     expect(busy.submit).toBeUndefined();
-    expect(busy.state.notice).toContain("ainda está respondendo");
+    expect(busy.state.queue).toHaveLength(1);
+    expect(applyKey(busy.state, "c", ["A"]).state.queue).toHaveLength(1); // a mesma cobrança não entra duas vezes
+    expect(applyKey(busy.state, "d", ["A"]).state.queue).toHaveLength(0);
     expect(applyKey(initialTuiState(), "c", []).submit).toBeUndefined();
   });
   it("/ abre o menu de comandos na conversa, sem apagar um rascunho", () => {

@@ -8,6 +8,7 @@ import { isRunning, openItem, ownerEvents, sessionItems, subagentsOf, tasksOf, t
 import { inputLines } from "./input.js";
 import { markdownLines } from "./markdown.js";
 import { inputEditor, type TuiData, type TuiState } from "./state.js";
+import { queueLine } from "./dock.js";
 import { tabBar } from "./tabs.js";
 import { clip, fit, oneLine, sanitizeTerminal, wrapCells } from "./text.js";
 
@@ -173,7 +174,7 @@ export function renderSession(data: TuiData, state: TuiState, now: number, fullW
   else if (state.mode === "executing") status = `${spin} ${muted("executando comando… (pode navegar)")}`;
   else if (sending && open.owner === sending) status = `${spin} ${muted("entregando a mensagem…")}`;
   else if (open.status === "running") {
-    const doing = open.kind === "main" ? "Maestro pensando…" : `trabalhando há ${fmtDuration(open.ms ?? 0)}${open.kind === "run" && open.last?.activity ? ` · ${oneLine(open.last.activity)}` : ""}`;
+    const doing = open.kind === "main" ? ["Maestro pensando…", queueLine(state)].filter(Boolean).join(" · ") : `trabalhando há ${fmtDuration(open.ms ?? 0)}${open.kind === "run" && open.last?.activity ? ` · ${oneLine(open.last.activity)}` : ""}`;
     status = `${spin} ${muted(fit(doing, width - 2))}`;
   }
 

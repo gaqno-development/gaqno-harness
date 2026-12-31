@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { boardRows, sortRows } from "../src/board.js";
 import type { EpicProgress } from "../src/epics.js";
 import type { RunRecord } from "../src/types.js";
-import { providerUsage, renderProviderUsage } from "../src/usage.js";
+import { visibleWidth } from "../src/theme.js";
+import { parseClaudeStream } from "../src/providers.js";
+import { latestLimits, providerUsage, renderProviderSparks, renderProviderUsage } from "../src/usage.js";
 
 const record = (partial: Partial<RunRecord>): RunRecord => ({
   id: "x",
@@ -95,5 +97,43 @@ describe("providerUsage (consumo por provider na janela de 5h)", () => {
     expect(out).toContain("claude-code");
     expect(out).toContain("$2.00");
     expect(out).toContain("limite $4.00");
+  });
+});
+
+describe("limites do plano (informados pelo provider, nunca inventados)", () => {
+  const now = Date.parse("2026-12-30T15:00:00.000Z");
+  const limits = (at: number, five: number, week = 0.2) => ({ at, windows: [{ id: "five_hour" as const, used: five, resetsAt: now + 3_600_000 }, { id: "seven_day" as const, used: week, resetsAt: now + 4 * 86_400_000 }] });
+
+  it("o stream do Claude Code traz as duas janelas; evento sem percentual é ignorado", () => {
+    const event = (unifiedWindows: unknown) => JSON.stringify({ type: "rate_limit_event", rate_limit_info: { unifiedWindows } });
+    const good = event({ five_hour: { utilization: 0.45, resetsAt: 1798682400 }, seven_day: { utilization: 0.3, resetsAt: 1799125200 } });
+    const snap = parseClaudeStream([good, event({ five_hour: { status: "allowed" } }), event(undefined)].join("\n"));
+    expect(snap.limits?.windows).toEqual([
+      { id: "five_hour", used: 0.45, resetsAt: 1798682400000 },
+      { id: "seven_day", used: 0.3, resetsAt: 1799125200000 },
+    ]);
+  });
+
+  it("vale a medição mais recente, e janela que já zerou some", () => {
+    const records = [record({ provider: "p", limits: limits(now - 1000, 0.8) }), record({ provider: "p", limits: limits(now - 9000, 0.1) })];
+    expect(latestLimits(records, now).get("p")?.windows[0].used).toBe(0.8);
+    expect(latestLimits(records, now + 2 * 3_600_000).get("p")?.windows.map((w) => w.id)).toEqual(["seven_day"]);
+    expect(latestLimits(records, now + 5 * 86_400_000).has("p")).toBe(false);
+  });
+
+  it("o painel mostra barra, percentual e semáforo do limite mais apertado, dentro da largura", () => {
+    const records = [record({ provider: "p", costUsd: 7, tokensUsed: 31_000, startedAt: "2026-12-30T14:00:00.000Z", limits: limits(now - 180_000, 0.95, 0.4) })];
+    const out = renderProviderUsage(providerUsage(records, now), undefined, 38, latestLimits(records, now), now);
+    expect(out).toContain("🔴 p · medido há 3min");
+    expect(out).toMatch(/5 h .*█.* 95% zera/);
+    expect(out).toMatch(/semana .* 40% zera/);
+    for (const line of out.split("\n")) expect(visibleWidth(line)).toBeLessThanOrEqual(38);
+    expect(renderProviderSparks(records, now, undefined, 120)).toMatch(/5 h .* 95%/);
+  });
+
+  it("sem limite conhecido não há barra nem percentual", () => {
+    const out = renderProviderUsage(providerUsage([record({ provider: "q", startedAt: "2026-12-30T14:00:00.000Z" })], now), undefined, 38);
+    expect(out).toContain("⚪ q");
+    expect(out).not.toMatch(/%|█|░/);
   });
 });
