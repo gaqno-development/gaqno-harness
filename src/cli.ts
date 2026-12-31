@@ -159,21 +159,30 @@ async function readAllRuns(): Promise<RunRecord[]> {
   }
 }
 
-let epicsCache: { at: number; epics: import("./epics.js").EpicProgress[] } | undefined;
+let epicsCache: ({ at: number } & Awaited<ReturnType<typeof readTracker>>) | undefined;
+
+/** Os quadros de boards.json; sem o arquivo, todos os épicos em andamento da pessoa. */
+async function readTracker(tracker: JiraRestTracker): Promise<{ epics: import("./epics.js").EpicProgress[]; boards?: import("./boards.js").BoardStatus[] }> {
+  const { fetchBoards, fetchEpicsProgress } = await import("./epics.js");
+  const { parseBoards } = await import("./boards.js");
+  const boards = parseBoards(await readFile(join(HARNESS_DIR, "boards.json"), "utf8").catch(() => ""));
+  return boards.length ? fetchBoards(tracker, boards) : { epics: await fetchEpicsProgress(tracker) };
+}
 const childrenCache = new Map<string, { at: number; children: import("./tracker.js").TrackerIssue[] }>();
 
 /** Dados do dashboard (board/TUI): runs locais + commits + épicos do tracker + detalhe do épico aberto. */
 async function loadBoardData(view?: { detailKey?: string }): Promise<import("./tui.js").TuiData> {
   let epics: import("./epics.js").EpicProgress[] | undefined;
+  let boards: import("./boards.js").BoardStatus[] | undefined;
   const tracker = new JiraRestTracker(jiraConfigFromEnv());
   if (tracker.configured().ok) {
     try {
-      const { fetchEpicsProgress } = await import("./epics.js");
       // A TUI recarrega a cada segundo; o tracker, não.
-      if (!epicsCache || Date.now() - epicsCache.at > 15_000) epicsCache = { at: Date.now(), epics: await fetchEpicsProgress(tracker) };
-      epics = epicsCache.epics;
-    } catch {
+      if (!epicsCache || Date.now() - epicsCache.at > 15_000) epicsCache = { at: Date.now(), ...(await readTracker(tracker)) };
+      ({ epics, boards } = epicsCache);
+    } catch (err) {
       epics = undefined; // tracker fora do ar não derruba o quadro local
+      if ((err as Error).message.startsWith("boards.json")) boards = [{ projeto: "", nome: "boards.json", error: (err as Error).message }];
     }
   }
   const { TraceStore } = await import("./trace.js");
@@ -182,7 +191,7 @@ async function loadBoardData(view?: { detailKey?: string }): Promise<import("./t
   const { boardV2Runs } = await import("./tui/attention.js");
   const v2runs = boardV2Runs(allV2runs, Date.now());
   const { loadConfig } = await import("./config.js");
-  const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()).catch(() => [] as string[]), epics, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
+  const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: await recentCommits(process.cwd()).catch(() => [] as string[]), epics, boards, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
   data.waiting = liveTeam?.waiting();
   data.mcpUsers = (await loadAgents(join(HARNESS_DIR, "agents")).catch(() => [])).flatMap((a) => (a.mcp ? [{ agent: a.name, allow: a.mcp }] : []));
   data.questions = await (await import("./questions.js")).loadQuestions(QUESTIONS_PATH);
@@ -717,8 +726,10 @@ async function main() {
     case "epics": {
       const tracker = new JiraRestTracker(jiraConfigFromEnv());
       if (!tracker.configured().ok) throw new Error(`Jira não configurado: ${tracker.configured().detail}. Rode: gaqno-harness connect`);
-      const { fetchEpicsProgress, renderEpics } = await import("./epics.js");
-      console.log(renderEpics(await fetchEpicsProgress(tracker)));
+      const { renderEpics } = await import("./epics.js");
+      const read = await readTracker(tracker);
+      console.log(renderEpics(read.epics));
+      for (const b of read.boards ?? []) if (b.error) console.error(`⚠ não li o quadro ${b.nome}: ${b.error}`);
       break;
     }
     case "improve": {

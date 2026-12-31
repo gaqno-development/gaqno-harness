@@ -334,6 +334,7 @@ export async function runTui(
         ideias: data.ideias,
         logs: data.logs,
         mcpCount: data.mcp?.length,
+        boards: data.boards?.filter((b) => b.projeto).map((b) => b.projeto),
         cancelTargets: cancelTargets(data.records, state.detailKey, Date.now()),
         liveRuns: opts?.liveRuns?.(),
         session: inSession ? sessionKeyContext(data, state, Date.now(), size.cols, size.rows) : undefined,

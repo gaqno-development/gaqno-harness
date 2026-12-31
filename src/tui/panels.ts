@@ -44,6 +44,7 @@ export const HELP_SECTIONS: { title: string; items: [keys: string, text: string]
       ["/", "menu de comandos: ideias, memória, plugins, agentes (de qualquer tela)"],
       ["g", "o que precisa de você: aprovação, empacado, falha (de qualquer tela)"],
       ["Ctrl+P", "ver o pedido de permissão de um agente (aparece no topo; de qualquer tela)"],
+      ["b", "trocar de quadro, quando há mais de um (boards.json)"],
       ["s / S", "ordenar por outra coluna / inverter a ordem"],
       ["r / p", "atualizar agora / pausar a atualização"],
       ["q", "sair (Ctrl+C sai de qualquer tela)"],
