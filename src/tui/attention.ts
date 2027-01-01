@@ -7,7 +7,8 @@ import { dockLines, workingLine } from "./dock.js";
 import { header } from "./header.js";
 import { markdownLines } from "./markdown.js";
 import { runTitle } from "./task-title.js";
-import { clip, fit, oneLine } from "./text.js";
+import { scrollWindow, type ScrollState } from "./scroll.js";
+import { clip, fit, oneLine, wrapItems } from "./text.js";
 import type { CancelTarget, TuiData, TuiState } from "./state.js";
 
 const FAILURE_WINDOW_MS = 24 * 60 * 60_000;
@@ -20,6 +21,8 @@ export interface AttentionItem {
   epicKey?: string;
   title: string;
   detail: string;
+  /** O texto inteiro, que abre embaixo do item escolhido quando a linha dele não mostra tudo. */
+  text?: string;
   /** Desde quando espera (ISO). */
   since: string;
 }
@@ -42,7 +45,7 @@ export function boardV2Runs(runs: HarnessRun[], now: number, recent = 10): Harne
 export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "questions" | "permissions">, now: number): AttentionItem[] {
   const v2 = data.v2runs ?? [];
   const fromV2 = (kind: AttentionItem["kind"], r: HarnessRun, detail: string): AttentionItem => ({ kind, id: r.runId, epicKey: r.itemKey, title: r.title, detail, since: r.updatedAt });
-  const fromRun = (kind: AttentionItem["kind"], r: RunRecord, detail: string): AttentionItem => ({ kind, id: r.id, epicKey: r.epic, title: runTitle(r, data.records), detail: `${r.agent} via ${r.provider} · ${detail}`, since: endedAt(r) });
+  const fromRun = (kind: AttentionItem["kind"], r: RunRecord, detail: string): AttentionItem => ({ kind, id: r.id, epicKey: r.epic, title: runTitle(r, data.records), detail: `${r.agent} via ${r.provider} · ${detail}`, text: kind === "failure" ? lastMessage(r.output, Infinity) : undefined, since: endedAt(r) });
   const oldestFirst = (a: AttentionItem, b: AttentionItem) => a.since.localeCompare(b.since);
   const approvals = v2.filter((r) => r.state === "waiting_approval").map((r) => fromV2("approval", r, "pipeline v2 · espera a sua aprovação"));
   const stuck = [
@@ -55,8 +58,8 @@ export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "quest
     ...data.records.filter((r) => runOutcome(r) === "failed" && !(r.retry && r.retry.at > now) && !resumed.has(r.id) && isRecent(endedAt(r), now)).map((r) => fromRun("failure", r, lastMessage(r.output) || `exit ${r.exitCode}`)),
     ...v2.filter((r) => r.state === "failed" && isRecent(r.updatedAt, now)).map((r) => fromV2("failure", r, `pipeline v2 · tentativa ${r.attempt}/${r.maxAttempts}`)),
   ];
-  const permissions = (data.permissions ?? []).map((p): AttentionItem => ({ kind: "permission", id: p.key, epicKey: p.epic, title: `${p.agent} pede para usar ${p.toolName}`, detail: p.description || "Enter mostra o pedido inteiro", since: p.since }));
-  const questions = (data.questions ?? []).map((q): AttentionItem => ({ kind: "question", id: q.id, epicKey: q.key, title: q.text, detail: "s: sim · n: não · Enter: escrever a resposta", since: q.ts }));
+  const permissions = (data.permissions ?? []).map((p): AttentionItem => ({ kind: "permission", id: p.key, epicKey: p.epic, title: `${p.agent} pede para usar ${p.toolName}`, detail: p.description || "Enter mostra o pedido inteiro", text: p.description, since: p.since }));
+  const questions = (data.questions ?? []).map((q): AttentionItem => ({ kind: "question", id: q.id, epicKey: q.key, title: q.text, text: q.text, detail: "s: sim · n: não · Enter: escrever a resposta", since: q.ts }));
   return [...permissions, ...questions.sort(oldestFirst), ...approvals.sort(oldestFirst), ...stuck.sort(oldestFirst), ...failures.sort(oldestFirst).reverse()];
 }
 
@@ -87,35 +90,83 @@ const GROUPS: { kind: AttentionItem["kind"]; title: string }[] = [
   { kind: "stuck", title: "EMPACADOS" },
   { kind: "failure", title: "FALHAS DAS ÚLTIMAS 24H" },
 ];
-const VISIBLE = 10;
+/** Linhas que o pé nunca perde: a situação, o campo entre réguas e os atalhos. */
+const MIN_DOCK = 6;
+const MAX_TEXT = 110;
 
-/** A fila de atenção (tecla g): o que precisa do usuário, de qualquer épico. */
-export function renderAttention(data: TuiData, state: TuiState, now: number, fullWidth = 100, height = Infinity): string {
+/** O que a linha do item cortou, inteiro: o título e, se disser algo a mais, o texto. */
+function fullText(item: AttentionItem, titleWidth: number, width: number): string[] {
+  const title = oneLine(item.title);
+  const text = item.text?.trim() ?? "";
+  const same = oneLine(text) === title;
+  const titleCut = fit(title, titleWidth) !== title;
+  const blocks = same ? [titleCut || text.includes("\n") ? text : ""] : [titleCut ? title : "", item.detail.endsWith(text) && visibleWidth(item.detail) < width - 30 ? "" : text];
+  return blocks.filter(Boolean).flatMap((block, i) => [...(i ? [``] : []), ...markdownLines(block, Math.max(20, Math.min(MAX_TEXT, width - 6)))]);
+}
+
+interface Layout {
+  lines: string[];
+  scroll: ScrollState;
+}
+
+function layout(data: TuiData, state: TuiState, now: number, fullWidth: number, height: number): Layout {
   const width = Math.max(20, fullWidth - 1);
   const items = attentionItems(data, now);
   const at = Math.min(state.attentionSelected, Math.max(0, items.length - 1));
-  const lines = header("attention", data, width, height, items.length, "", false);
-  if (!items.length) lines.push(muted("Nada precisa de você agora."), ``);
-  // Janela em volta da seleção: fila longa não empurra o item escolhido pra fora da tela.
-  const from = Math.max(0, Math.min(at - VISIBLE + 1, items.length - VISIBLE));
+  const head = header("attention", data, width, height, items.length, "", false);
+  const titleWidth = Math.max(20, width - 32);
+  const chosen = items[at];
+  const text = chosen ? fullText(chosen, titleWidth, width) : [];
+  // O texto escolhido tem a vez: a conversa do pé só ocupa o que sobrar.
+  const wanted = Math.min(items.length * 2 + GROUPS.length * 2 + text.length, height - head.length - MIN_DOCK);
+  const hints = (reading: boolean) => wrapItems([...(reading ? ["PgUp/PgDn: ler o resto"] : []), "↑/↓: escolher", "Enter: abrir", "s/n: responder sim ou não", "Tab: próxima aba", "Esc: voltar", ": approve <id>, stop <id>", "q: sair"], width);
+  const dockFor = (reading: boolean) => dockLines(state, SPINNER[state.frame % SPINNER.length], width, hints(reading), Math.max(2, height - head.length - Math.max(1, wanted)), 4, workingLine(data, now));
+  let dock = dockFor(false);
+  // Título do grupo, linha do item, detalhe e a posição da leitura ficam sempre à vista.
+  const pageFor = () => Math.max(1, height - head.length - dock.length - 5);
+  const reading = text.length > pageFor();
+  if (reading) dock = dockFor(true);
+  const top = state.attentionScroll?.id === chosen?.id ? state.attentionScroll?.top : undefined;
+  const page = scrollWindow(text, { top, page: 1, max: 0 }, reading ? pageFor() : Math.max(1, text.length), false);
+
+  const body: string[] = [];
+  let from = 0;
+  let to = 0;
   for (const { kind, title } of GROUPS) {
     const group = items.filter((item) => item.kind === kind);
-    const shown = group.filter((item) => items.indexOf(item) >= from && items.indexOf(item) < from + VISIBLE);
-    if (!shown.length) continue;
-    lines.push(`${["approval", "question"].includes(kind) ? accent(title) : kind === "stuck" || kind === "permission" ? warn(title) : danger(title)} ${muted(`(${group.length})`)}`);
-    for (const item of shown) {
-      const isSelected = items.indexOf(item) === at;
-      const row = `${isSelected ? "❯" : " "} ${padEndVisible(item.epicKey ?? "(sem épico)", 13)} ${fit(oneLine(item.title), Math.max(20, Math.min(100, width - 32)))} ${muted(`· há ${fmtAge(now - Date.parse(item.since))}`)}`;
-      lines.push(isSelected ? selectedStyle(row) : row, clip(`  ${muted("⎿")}  ${item.detail} ${muted(`· ${item.id}`)}`, width));
-      // A pergunta escolhida aparece inteira: ninguém responde o que não leu.
-      if (isSelected && item.kind === "question" && visibleWidth(row) >= width - 30) lines.push(...markdownLines(oneLine(item.title), Math.max(20, width - 6)).map((l) => `     ${l}`));
+    if (!group.length) continue;
+    if (body.length) body.push(``);
+    const paint = ["approval", "question"].includes(kind) ? accent : kind === "stuck" || kind === "permission" ? warn : danger;
+    const groupAt = body.length;
+    body.push(`${paint(title)} ${muted(`(${group.length})`)}`);
+    for (const item of group) {
+      const isSelected = item === chosen;
+      if (isSelected) from = item === group[0] ? groupAt : body.length;
+      const row = `${isSelected ? "❯" : " "} ${padEndVisible(item.epicKey ?? "(sem épico)", 13)} ${fit(oneLine(item.title), titleWidth)} ${muted(`· há ${fmtAge(now - Date.parse(item.since))}`)}`;
+      body.push(clip(isSelected ? selectedStyle(row) : row, width));
+      if (isSelected && text.length) body.push(...page.visible.map((l) => `     ${l}`), ...(page.position ? [`     ${muted(page.position)}`] : []));
+      body.push(clip(`  ${muted("⎿")}  ${item.detail} ${muted(`· ${item.id}`)}`, width));
+      if (isSelected) to = body.length;
     }
-    lines.push(``);
   }
-  if (items.length > VISIBLE) lines.push(muted(`mostrando ${from + 1} a ${from + VISIBLE} de ${items.length}`), ``);
-  const dock = dockLines(state, SPINNER[state.frame % SPINNER.length], width, ["Tab: próxima aba · ↑/↓: navegar · Enter: abrir · s/n: responder sim ou não · Esc: voltar · : approve <id>, stop <id> · q: sair"], Math.max(2, height - lines.length), undefined, workingLine(data, now));
+  if (!items.length) body.push(muted("Nada precisa de você agora."));
+  const room = Math.max(1, height - head.length - dock.length);
+  const cut = body.length > room;
+  const visible = cut ? Math.max(1, room - 1) : room;
+  const start = cut ? Math.max(0, Math.min(from, to - visible)) : 0;
+  const lines = [...head, ...body.slice(start, start + visible), ...(cut ? [muted(`item ${at + 1} de ${items.length}`)] : [])];
   if (Number.isFinite(height)) while (lines.length + dock.length < height) lines.push(``);
-  return [...lines, ...dock].join("\n");
+  return { lines: [...lines, ...dock], scroll: { ...page.scroll, top } };
+}
+
+/** A fila de atenção (tecla g): o que precisa do usuário, de qualquer épico. */
+export const renderAttention = (data: TuiData, state: TuiState, now: number, width = 100, height = Infinity): string => layout(data, state, now, width, height).lines.join("\n");
+
+/** Quanto do texto escolhido cabe na tela e até onde ele rola, para PgUp e PgDn. */
+export function attentionScroll(data: TuiData, state: TuiState, now: number, width: number, height: number): { id?: string; scroll: ScrollState } {
+  const items = attentionItems(data, now);
+  const id = items[Math.min(state.attentionSelected, items.length - 1)]?.id;
+  return { id, scroll: layout(data, state, now, width, height).scroll };
 }
 
 function fmtAge(ms: number): string {

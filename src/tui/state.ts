@@ -111,6 +111,8 @@ export interface TuiState {
   frame: number;
   /** A posição na fila de atenção e a tela pra onde o Esc volta. */
   attentionSelected: number;
+  /** Até onde a pessoa rolou o texto do item escolhido; some quando ela troca de item. */
+  attentionScroll?: { id: string; top: number };
   attentionFrom: Exclude<TuiState["view"], "attention">;
   /** Pergunta aberta: só `s` confirma. O alvo é congelado aqui, então o que o usuário leu é o que será cancelado. */
   confirm?: { kind: "quit"; count: number } | { kind: "cancel"; targets: CancelTarget[]; index: number };
@@ -148,6 +150,8 @@ export interface KeyContext {
   attentionApprovals?: (string | undefined)[];
   /** Na mesma ordem: a pergunta, quando o item é uma. */
   attentionQuestions?: (Question | undefined)[];
+  /** As medidas do texto aberto na Atenção. */
+  attentionScroll?: { id?: string; scroll: ScrollState };
   ideias?: Ideia[];
   logs?: LogsData;
   mcpCount?: number;
@@ -452,6 +456,12 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     }
     if (key === "j" || key === "\u001b[B") next.attentionSelected = Math.min(at + 1, last);
     if (key === "k" || key === "\u001b[A") next.attentionSelected = Math.max(at - 1, 0);
+    if (next.attentionSelected !== state.attentionSelected) next.attentionScroll = undefined;
+    const reading = ctx.attentionScroll;
+    if (reading?.id && (key === "\u001b[5~" || key === "\u001b[6~")) {
+      next.attentionScroll = { id: reading.id, top: scrollKey(reading.scroll, key, false)?.top ?? 0 };
+      return { state: next, refresh };
+    }
     const question = ctx.attentionQuestions?.[at];
     if (question && (key === "s" || key === "n")) {
       next.notice = `Respondi ${key === "s" ? "sim" : "não"}: ${question.text}`;
