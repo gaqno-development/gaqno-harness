@@ -22,6 +22,8 @@ export interface TuiData {
   records: RunRecord[];
   commits: string[];
   epics?: EpicProgress[];
+  /** As PRs da linha do tempo; ausente sem organização em revisor.json. */
+  deliveries?: { value?: import("../deliveries.js").Deliveries; error?: string };
   /** Os quadros acompanhados, quando há boards.json. */
   boards?: import("../boards.js").BoardStatus[];
   /** A leitura dos épicos: de quando é, se outra está em curso e por que a última falhou. */
