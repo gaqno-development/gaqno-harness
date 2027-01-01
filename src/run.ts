@@ -39,7 +39,7 @@ const delivery = (record: RunRecord): Pick<RunRecord, "verdict" | "summary"> => 
 
 export async function runAndRecord(
   runsDir: string,
-  input: { agent: string; provider: Provider; model?: string; mode: RunRecord["mode"]; epic?: string; card?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[]; mcp?: import("./mcp.js").McpAccess; live?: LiveHub; resume?: string; continues?: string; onStart?: () => void; clean?: (text: string) => string; onRaw?: (text: string) => void },
+  input: { agent: string; provider: Provider; model?: string; mode: RunRecord["mode"]; epic?: string; card?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[]; mcp?: import("./mcp.js").McpAccess; takeover?: boolean; live?: LiveHub; resume?: string; continues?: string; onStart?: () => void; clean?: (text: string) => string; onRaw?: (text: string) => void },
 ): Promise<RunRecord> {
   if (input.live?.closed) throw new Error("a TUI foi encerrada: nenhum agente novo é iniciado");
   // Dois agentes iguais podem nascer no mesmo milissegundo; o id é o nome do arquivo, então cada um pega o seu.
@@ -57,6 +57,7 @@ export async function runAndRecord(
     task: input.task,
     sessionId: input.resume,
     continues: input.continues,
+    takeover: input.takeover || undefined,
     cwd: input.cwd,
     startedAt: startedAt.toISOString(),
     updatedAt: startedAt.toISOString(),
@@ -110,6 +111,7 @@ export async function runAndRecord(
   try {
     const result = await input.provider.run({
       prompt: input.prompt,
+      takeover: input.takeover,
       model: input.model,
       cwd: input.cwd,
       pluginDirs: input.pluginDirs,
@@ -234,7 +236,7 @@ export async function waitClosed(runsDir: string, id: string, timeoutMs: number)
   return false;
 }
 
-export type CancelResult = "killed" | "requested" | "orphan-cleaned" | "already-done" | "not-found";
+export type CancelResult = "killed" | "requested" | "orphan-cleaned" | "wait-cancelled" | "already-done" | "not-found";
 
 /**
  * Cancela um run pelo id. "killed": o dono é este processo e o agente já
@@ -257,7 +259,12 @@ export async function cancelRunById(runsDir: string, id: string): Promise<Cancel
   } catch {
     return "not-found";
   }
-  if (record.status !== "running") return "already-done";
+  if (record.status !== "running") {
+    if (!record.retry || record.retry.at <= Date.now()) return "already-done";
+    // Esperava a nova tentativa: quem espera lê isto e desiste.
+    await writeRecord(path, { ...record, retry: undefined, status: "cancelled", cancelled: true });
+    return "wait-cancelled";
+  }
   if (ownerState(record) === "alive") {
     await writeFile(requestPath(runsDir, id), "");
     return "requested";

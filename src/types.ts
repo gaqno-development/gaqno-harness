@@ -39,6 +39,8 @@ export interface ProviderRunInput {
   resume?: string;
   /** O provider registra aqui como encerrar o trabalho (e o processo, quando há um): é o que permite cancelar o run. */
   onChild?: (kill: () => void, child?: ProcessRef) => void;
+  /** Assumiu o trabalho de um agente configurado para outro provider: precisa do acesso à pasta que ele teria. */
+  takeover?: boolean;
   /** Canal vivo com a TUI (permissões e mensagens). Só existe quando há tela neste processo para responder. */
   live?: import("./live.js").LiveContext;
 }
@@ -67,6 +69,8 @@ export interface Provider {
   id: string;
   /** O provider sabe retomar uma sessão pelo id (ProviderRunInput.resume). */
   resumable?: boolean;
+  /** Lê, edita arquivos e roda comandos na máquina; quem não tem isto só conversa. */
+  handsOn?: boolean;
   /** Checagem barata de disponibilidade (binário no PATH ou chave no ambiente). */
   available(): Promise<{ ok: boolean; detail: string }>;
   run(input: ProviderRunInput): Promise<ProviderRunResult>;
@@ -118,6 +122,8 @@ export interface RunRecord {
   resumer?: { pid: number; start: string };
   /** Não concluiu e vai ser retomado sozinho em `at` (ms). */
   retry?: { at: number; n: number; max: number };
+  /** Rodou no lugar do provider do agente, que estava sem cota. */
+  takeover?: boolean;
   /** Id do run que este continua (a mesma conversa, uma mensagem depois). */
   continues?: string;
   /** Onde o run executou: a retomada precisa ser no mesmo diretório. */

@@ -2,7 +2,7 @@ import type { HarnessRun } from "../contract.js";
 import { accent, bold, danger, muted, padEndVisible, selected as selectedStyle, visibleWidth, warn } from "../theme.js";
 import { lastMessage } from "../tree.js";
 import { runOutcome, STEP_TIMEOUT_MS, type RunRecord } from "../types.js";
-import { fmtDuration, heartbeat, heartbeatLabel, SPINNER } from "./format.js";
+import { fmtDuration, heartbeat, heartbeatLabel, retryLabel, SPINNER } from "./format.js";
 import { dockLines, workingLine } from "./dock.js";
 import { header } from "./header.js";
 import { markdownLines } from "./markdown.js";
@@ -60,12 +60,12 @@ export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "quest
   return [...permissions, ...questions.sort(oldestFirst), ...approvals.sort(oldestFirst), ...stuck.sort(oldestFirst), ...failures.sort(oldestFirst).reverse()];
 }
 
-/** Os runs rodando do épico que a tecla x pode cancelar, o mais recente primeiro. */
+/** Os runs do épico, rodando ou à espera de nova tentativa, que a tecla x pode cancelar, o mais recente primeiro. */
 export function cancelTargets(records: RunRecord[], epicKey: string | undefined, now: number): CancelTarget[] {
   return records
-    .filter((r) => r.status === "running" && r.epic !== undefined && r.epic === epicKey)
+    .filter((r) => (r.status === "running" || retryLabel(r, now)) && r.epic !== undefined && r.epic === epicKey)
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-    .map((r) => ({ id: r.id, label: `${r.agent} via ${r.provider}, rodando há ${fmtDuration(now - Date.parse(r.startedAt))}: ${r.task.split("\n")[0].slice(0, 40)}` }));
+    .map((r) => ({ id: r.id, label: `${r.agent} via ${r.provider}, ${retryLabel(r, now) ?? `rodando há ${fmtDuration(now - Date.parse(r.startedAt))}`}: ${r.task.split("\n")[0].slice(0, 40)}` }));
 }
 
 /** A pergunta ou o aviso aberto, pra última linha da tela. */

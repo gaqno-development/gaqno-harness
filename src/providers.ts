@@ -108,6 +108,7 @@ async function runLive(live: LiveSession, args: string[], input: ProviderRunInpu
 export const claudeCodeProvider: Provider = {
   id: "claude-code",
   resumable: true,
+  handsOn: true,
   async available() {
     const ok = await which("claude");
     return { ok, detail: ok ? "CLI claude no PATH" : "CLI claude não encontrado no PATH" };
@@ -147,22 +148,34 @@ export function parseCodexStream(stdout: string): StreamSnapshot {
   return parsed.sawJson ? parsed : { ...parsed, text: stdout.trim() };
 }
 
+/**
+ * Sem pedir, o `codex exec` só lê. Quem assume o trabalho de outro provider grava
+ * na pasta do trabalho e no .git dela, que numa worktree mora fora da pasta.
+ */
+async function codexSandbox(cwd: string): Promise<string[]> {
+  const git = await spawnCapture("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd, 5_000).catch(() => undefined);
+  return ["--sandbox", "workspace-write", "--skip-git-repo-check", ...(git?.code === 0 ? ["--add-dir", git.stdout.trim()] : [])];
+}
+
 /** Codex via o CLI `codex exec`. */
 export const codexProvider: Provider = {
   id: "codex",
+  resumable: true,
+  handsOn: true,
   async available() {
     const ok = await which("codex");
     return { ok, detail: ok ? "CLI codex no PATH" : "CLI codex não encontrado no PATH" };
   },
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
     const started = Date.now();
-    const args = ["exec", "--json", ...(input.mcp?.gateway ? codexGatewayArgs(input.mcp.gateway) : []), input.prompt];
-    if (input.model) args.push("--model", input.model);
+    const args = ["exec", ...(input.takeover ? await codexSandbox(input.cwd) : []), ...(input.mcp?.gateway ? codexGatewayArgs(input.mcp.gateway) : []), ...(input.model ? ["--model", input.model] : [])];
+    if (input.resume) args.push("resume", "--json", "--", input.resume, input.prompt);
+    else args.push("--json", "--", input.prompt);
     const feed = streamFeed(input, codexParser());
     const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("codex", args, input.cwd, input.timeoutMs, feed.chunk, undefined, input.onChild);
     const parsed = feed.end();
     const text = parsed.text || (parsed.sawJson ? "" : stdout.trim()) || stderr.trim();
-    return { text, thinking: parsed.thinking, activity: parsed.activity, exitCode: code, durationMs: Date.now() - started, cpuMs, peakMemMb };
+    return { text, thinking: parsed.thinking, activity: parsed.activity, exitCode: code, durationMs: Date.now() - started, sessionId: parsed.sessionId, cpuMs, peakMemMb };
   },
 };
 
