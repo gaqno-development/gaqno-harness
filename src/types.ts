@@ -128,6 +128,8 @@ export interface RunRecord {
   durationMs: number;
   exitCode: number;
   costUsd?: number;
+  /** Só na leitura: o custo da conversa inteira até este run, como está no arquivo. */
+  sessionCostUsd?: number;
   tokensUsed?: number;
   /** Uso do plano medido durante o run. */
   limits?: PlanLimits;
