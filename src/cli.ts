@@ -355,7 +355,7 @@ interface Team {
 async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report: (event: { record: RunRecord; extra?: string }) => void }): Promise<Team> {
   const { Scheduler, DEFAULT_MAX_AGENTS } = await import("./scheduler.js");
   const { Coordinators, DEFAULT_COORDINATOR_TURNS } = await import("./coordinator.js");
-  const { agentDoneMessage, agentsContext, buildMaestroContext, coordinatorBrief, parseMaestroActions, runDispatches, stripActions, workdirFor } = await import("./maestro.js");
+  const { agentDoneMessage, agentsContext, ASK_PROTOCOL, buildMaestroContext, coordinatorBrief, parseMaestroActions, runDispatches, stripActions, workdirFor } = await import("./maestro.js");
   const { loadQuestions, parseQuestions, questionsContext, stripQuestions, updateQuestions } = await import("./questions.js");
   const { continueRun } = await import("./tui/session-data.js");
   const { DEFAULT_RETRIES, withRetries } = await import("./retry.js");
@@ -438,7 +438,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       const waiting = waitingContext(scheduler.waiting().filter((w) => w.epic === epic)) + priorityContext(priorities) + machineNote();
       if (root) {
         const record = await new Promise<RunRecord>((resolve, reject) => {
-          continueRun(RUNS_DIR, root, `${message}${waiting}`, { getProvider, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, clean, onRaw, onDone: resolve, onFail: reject }).then(onStart, reject);
+          continueRun(RUNS_DIR, root, `${message}${waiting}\n\n${ASK_PROTOCOL}`, { getProvider, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, clean, onRaw, onDone: resolve, onFail: reject }).then(onStart, reject);
         });
         return { record, raw };
       }

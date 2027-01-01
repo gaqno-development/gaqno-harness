@@ -195,5 +195,7 @@ describe("um coordenador por épico", () => {
     expect(tree.unassigned.map((r) => r.agent)).toEqual(["coordenador"]);
     expect(flowNodes(runs, [{ etapa: "C", agentes: ["coordenador", "dev"] }]).find((n) => n.agent === "dev")?.state).toBe("ok");
     expect(coordinatorBrief("E-1", "ordem", "retrato")).toMatch(/responde ao Maestro[\s\S]*retrato[\s\S]*ordem[\s\S]*depois=/);
+    // Sem este filtro, cada card pede de novo a mesma permissão operacional.
+    expect(coordinatorBrief("E-1", "ordem", "retrato")).toMatch(/operacional você decide[\s\S]*não peça de novo[\s\S]*\[\[pergunta:/);
   });
 });
