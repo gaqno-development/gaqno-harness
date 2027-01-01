@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { runOutcome, type RunRecord } from "./types.js";
+import { WindowLock } from "./window-lock.js";
 
 /** `auto` em revisor.json: o agente pega sozinho as PRs que pedem o seu review, com a TUI aberta. */
 export interface AutoReviewConfig {
@@ -92,11 +92,11 @@ export class AutoReviewer {
   private stopped = false;
   private timer?: NodeJS.Timeout;
   private readonly now: () => number;
-  private readonly lock: string;
+  private readonly lock: WindowLock;
 
   constructor(private readonly deps: AutoReviewDeps) {
     this.now = deps.now ?? Date.now;
-    this.lock = `${deps.statePath}.lock`;
+    this.lock = new WindowLock(`${deps.statePath}.lock`);
   }
 
   start(): void {
@@ -107,7 +107,7 @@ export class AutoReviewer {
   stop(): void {
     this.stopped = true;
     clearInterval(this.timer);
-    if (this.owner() === process.pid) rmSync(this.lock, { force: true });
+    this.lock.release();
   }
 
   /** Pausa ou religa; vale para as próximas aberturas também. A revisão em andamento termina. */
@@ -137,7 +137,7 @@ export class AutoReviewer {
   private async next(): Promise<boolean> {
     const { cfg } = this.deps;
     if ((await this.load()).pausado) return this.say("pausada");
-    if (!this.acquire()) return this.say(`outra janela do harness (processo ${this.owner()}) cuida disso`);
+    if (!this.lock.acquire()) return this.say(`outra janela do harness (processo ${this.lock.owner()}) cuida disso`);
     if (!withinHours(cfg, this.now()) && !cfg.sempre?.length) return this.say(`fora do horário (${cfg.horario})`);
     this.say("conferindo a fila…");
     const pending = await this.deps.discover();
@@ -199,39 +199,6 @@ export class AutoReviewer {
   private async save(state: Attempts): Promise<void> {
     await mkdir(dirname(this.deps.statePath), { recursive: true });
     await writeFile(this.deps.statePath, JSON.stringify(state, null, 2));
-  }
-
-  private owner(): number | undefined {
-    try {
-      return Number(readFileSync(this.lock, "utf8")) || undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
-  private acquire(): boolean {
-    for (let i = 0; i < 2; i++) {
-      try {
-        writeFileSync(this.lock, String(process.pid), { flag: "wx" });
-        return true;
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-      }
-      const pid = this.owner();
-      if (pid === process.pid) return true;
-      if (pid && alive(pid)) return false;
-      if (existsSync(this.lock)) rmSync(this.lock, { force: true });
-    }
-    return false;
-  }
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 

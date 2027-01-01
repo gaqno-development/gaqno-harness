@@ -71,6 +71,14 @@ export class Coordinators {
     if (!desk.busy && (urgent || !this.deps.active(epic))) this.wake(epic, desk);
   }
 
+  /** Recado que não acorda ninguém: só entra se ele, ou o time dele, está trabalhando e vai ler. */
+  nudge(epic: string, message: string): boolean {
+    const desk = this.desks.get(epic);
+    if (!desk || (!desk.busy && !this.deps.active(epic))) return false;
+    this.news(epic, message, false);
+    return true;
+  }
+
   /** As notícias que cada coordenador ainda não leu. */
   unread(): { epic: string; news: string[] }[] {
     return [...this.desks].filter(([, d]) => d.inbox.length).map(([epic, d]) => ({ epic, news: [...d.inbox] }));

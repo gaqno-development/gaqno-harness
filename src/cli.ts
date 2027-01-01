@@ -58,6 +58,7 @@ function usage(): string {
     `  status                       últimos runs registrados em .harness/runs/`,
     `  board [--watch]              a segunda visão: épicos, subagentes, commits e progresso`,
     `  epics                        épicos em andamento associados a você, ao vivo no Jira`,
+    `  scrum                        os cards que ficaram atrás do trabalho, pelas PRs e pelos runs (só lê)`,
     `  tracker                      status da integração com o tracker (Jira REST)`,
     `  tracker epic <KEY>           mostra o épico e as issues filhas no Jira`,
     `  connect                      wizard de conexão: valida e salva OpenRouter e Jira`,
@@ -247,6 +248,22 @@ async function loadCardFacts(data: import("./tui.js").TuiData): Promise<import("
   return factsReader((data.epics ?? []).flatMap((e) => [e.epic.key, ...(e.open ?? []).map((c) => c.key)]), data.questions ?? []);
 }
 
+/** `scrum.json`, ou nada quando a cobrança de cards não foi configurada. */
+async function scrumConfig(): Promise<import("./scrum.js").ScrumConfig | undefined> {
+  const text = await readFile(join(HARNESS_DIR, "scrum.json"), "utf8").catch(() => "");
+  return text.trim() ? (await import("./scrum.js")).parseScrum(JSON.parse(text)) : undefined;
+}
+
+/** Os cards atrás do trabalho. Leitura que falhou lança: meia leitura viraria cobrança errada. */
+async function readGaps(cfg: import("./scrum.js").ScrumConfig): Promise<import("./scrum.js").Gap[]> {
+  const { findGaps } = await import("./scrum.js");
+  const board = await loadBoardData({ jiraWaitMs: JIRA_WAIT_MS });
+  if (!board.epics || board.unread?.length) throw new Error(board.unread?.[0] ?? "o Jira não está conectado");
+  const epics = board.epics.filter((e) => !board.hidden?.includes(e.epic.key));
+  const writers = (await loadAgents(join(HARNESS_DIR, "agents"))).filter((a) => !a.readOnly && a.name !== "maestro" && a.name !== COORDINATOR && a.name !== cfg.agente).map((a) => a.name);
+  return findGaps(cfg, { epics, facts: await loadCardFacts({ ...board, epics }), records: board.records, writers });
+}
+
 let deliveriesRead: Promise<SlowValue<import("./deliveries.js").Deliveries> | undefined> | undefined;
 
 /** As PRs da linha do tempo. Sem organização não há busca: ela varreria o GitHub inteiro. */
@@ -373,6 +390,8 @@ interface Team {
   dispatch(actions: MaestroAction[], viaCoordinator: boolean): Promise<string[]>;
   /** Fala direta com o coordenador, a partir da conversa dele. */
   order(epic: string, message: string, root: string): Promise<void>;
+  /** Recado ao coordenador em atividade; falso quando não há quem leia. */
+  nudge(epic: string, message: string): boolean;
   waiting(): ReturnType<Scheduler["waiting"]>;
   /** Retoma quem o último fechamento interrompeu; devolve quem voltou. */
   reopen(): Promise<string[]>;
@@ -518,6 +537,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       return [...(await Promise.all(orders)), ...(direct.length ? await launch(direct) : [])];
     },
     order: (epic, message, root) => coordinators.order(epic, message, root),
+    nudge: (epic, message) => coordinators.nudge(epic, message),
     async reopen() {
       const agents = await loadAgents(join(HARNESS_DIR, "agents"));
       const records = await readAllRuns();
@@ -917,6 +937,23 @@ async function openDashboard(): Promise<void> {
         reviewer.start();
         return reviewer;
       },
+      scrum: async (onUpdate) => {
+        const cfg = await scrumConfig();
+        if (!cfg?.ligado) return undefined;
+        const { ScrumMaster } = await import("./scrum.js");
+        await loadAgent(join(HARNESS_DIR, "agents"), cfg.agente);
+        const master = new ScrumMaster({
+          cfg,
+          gaps: () => readGaps(cfg),
+          nudge: (epic, message) => team.nudge(epic, message),
+          run: (task) => execute("dispatch", cfg.agente, task, { dryRun: false, quiet: true, live }),
+          closing: () => live.closed,
+          statePath: join(RUNS_DIR, "..", "scrum.json"),
+          onUpdate,
+        });
+        master.start();
+        return master;
+      },
       onBrowse: (url) => {
         if (!url.startsWith("https://github.com/")) return;
         const child = spawn(process.platform === "darwin" ? "open" : "xdg-open", [url], { stdio: "ignore", detached: true });
@@ -1064,6 +1101,14 @@ async function main() {
       } else {
         await openDashboard();
       }
+      break;
+    }
+    case "scrum": {
+      const cfg = await scrumConfig();
+      if (!cfg) throw new Error("Sem scrum.json no diretório do harness: veja o exemplo no README.");
+      const gaps = await readGaps(cfg);
+      for (const g of gaps) console.log(`${bold(g.key)} ${muted(g.epic)}  ${g.status} → ${accent(g.to)}\n  ${g.why}`);
+      console.log(gaps.length ? `\n${gaps.length} card(s) atrás do trabalho. Este comando só lê; quem cobra é a tela aberta.` : "O quadro acompanha o trabalho.");
       break;
     }
     case "epics": {
