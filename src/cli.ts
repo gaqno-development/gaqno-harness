@@ -17,7 +17,7 @@ import type { LiveHub } from "./live.js";
 import { writeRecord } from "./record-file.js";
 import { cancelRunById, liveRunCount, ownerState, runAndRecord, shutdownRuns, waitClosed } from "./run.js";
 import { accent, bold, dim, muted, padEndVisible, statusDot } from "./theme.js";
-import { runOutcome, type RunRecord } from "./types.js";
+import { runOutcome, type Provider, type RunRecord } from "./types.js";
 import { COORDINATOR } from "./coordinator.js";
 import type { MaestroAction } from "./maestro.js";
 import type { Scheduler } from "./scheduler.js";
@@ -84,9 +84,40 @@ function usage(): string {
     `  items                        itens do board ativo, agrupados por status`,
     ``,
     `Opções: --dry-run (só mostra o prompt montado), --provider <id> (sobrepõe o do agente), --model <id>, --epic <KEY> (liga o run a um épico)`,
-    `Ambiente: HARNESS_DIR (default ./harness), HARNESS_AUTO_STEPS (passos que o Maestro dá sozinho por mensagem; padrão 5, 0 desliga), HARNESS_MAX_AGENTS (agentes ao mesmo tempo; padrão 4), HARNESS_COORDINATOR_TURNS (rodadas do coordenador por ordem; padrão 8), OPENROUTER_API_KEY (provedor openrouter)`,
+    `Ambiente: HARNESS_DIR (default ./harness), HARNESS_AUTO_STEPS (passos que o Maestro dá sozinho por mensagem; padrão 5, 0 desliga), HARNESS_MAX_AGENTS (agentes ao mesmo tempo; padrão 4), HARNESS_COORDINATOR_TURNS (rodadas do coordenador por ordem; padrão 8), HARNESS_FALLBACK (0 não troca de provedor quando a cota acaba), OPENROUTER_API_KEY (provedor openrouter)`,
   ].join("\n");
 }
+
+/** Lê o que há de mais novo sobre a cota de cada provider e quem pode assumir. */
+async function failoverDeps(skip?: string[]): Promise<import("./failover.js").FailoverDeps> {
+  await refreshCodexLimits(true);
+  return { providers: Object.values(PROVIDERS), records: await readAllRuns(), now: Date.now(), skip };
+}
+
+/** O provider do agente ou, se a cota dele acabou, outro conectado. Com todos sem cota fica o do agente, e a nova tentativa espera. */
+async function providerFor(agent: { provider: string; model?: string }, skip?: string[]): Promise<{ provider: Provider; takeover: boolean; model?: string }> {
+  const { pickProvider } = await import("./failover.js");
+  const own = getProvider(agent.provider);
+  const provider = (await pickProvider(own, await failoverDeps(skip))) ?? own;
+  const takeover = provider.id !== own.id;
+  return { provider, takeover, model: takeover ? undefined : agent.model };
+}
+
+/** De quem é a conversa: do provider do agente, a não ser que alguém a tenha começado em outro de propósito. */
+async function ownerOf(last: RunRecord): Promise<{ provider: string; model?: string }> {
+  const agent = await loadAgent(join(HARNESS_DIR, "agents"), last.agent).catch(() => undefined);
+  return agent && (last.takeover || last.provider === agent.provider) ? agent : last;
+}
+
+/** O que a continuação de uma conversa precisa para trocar de provider. */
+const switching = {
+  pick: async (last: RunRecord) => providerFor(await ownerOf(last)),
+  brief: async (last: RunRecord, text: string) => {
+    const agent = await loadAgent(join(HARNESS_DIR, "agents"), last.agent);
+    const skills = await Promise.all(agent.skills.map((s) => loadSkill(join(HARNESS_DIR, "skills"), s)));
+    return assemblePrompt(agent.prompt, skills, `${text}\n\n${memoryBlock(await loadLessons(RUNS_DIR, agent.name))}`);
+  },
+};
 
 async function execute(mode: "run" | "dispatch", agentName: string, task: string, opts: { dryRun: boolean; provider?: string; model?: string; epic?: string; quiet?: boolean; live?: LiveHub; onStart?: () => void; card?: string; cwd?: string; context?: string; prompt?: string; clean?: (text: string) => string; onRaw?: (text: string) => void }): Promise<RunRecord | undefined> {
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), agentName);
@@ -94,8 +125,7 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
   for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
   const body = mode === "dispatch" ? buildBrief(task) : task;
   const prompt = assemblePrompt(agent.prompt, skillTexts, `${opts.prompt ?? (opts.context ? `${body}\n\n${opts.context}` : body)}\n\n${memoryBlock(await loadLessons(RUNS_DIR, agent.name))}`);
-  const provider = getProvider(opts.provider ?? agent.provider);
-  const model = opts.model ?? agent.model;
+  const { provider, model, takeover } = opts.provider || opts.model || opts.dryRun ? { provider: getProvider(opts.provider ?? agent.provider), model: opts.model ?? agent.model, takeover: false } : await providerFor(agent);
   // Plugins do Claude Code que o agente declarou no frontmatter: resolve
   // pros diretórios instalados e carrega na sessão via --plugin-dir.
   let pluginDirs: string[] | undefined;
@@ -133,6 +163,7 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     cwd: opts.cwd ?? process.cwd(),
     pluginDirs,
     mcp,
+    takeover,
     live: opts.live,
     onStart: opts.onStart,
     clean: opts.clean,
@@ -168,8 +199,8 @@ const readAllRuns = async (): Promise<RunRecord[]> => runFiles.read();
 let codexReadAt = 0;
 
 /** O Codex não informa o limite no stream: ele fica nas sessões que grava em disco. */
-async function refreshCodexLimits(): Promise<void> {
-  if (Date.now() - codexReadAt < 30_000) return; // a TUI recarrega a cada segundo
+async function refreshCodexLimits(now = false): Promise<void> {
+  if (!now && Date.now() - codexReadAt < 30_000) return; // a TUI recarrega a cada segundo
   codexReadAt = Date.now();
   const { readCodexLimits } = await import("./codex-limits.js");
   const { rememberLimits } = await import("./usage.js");
@@ -359,6 +390,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
   const { loadQuestions, parseQuestions, questionsContext, stripQuestions, updateQuestions } = await import("./questions.js");
   const { continueRun } = await import("./tui/session-data.js");
   const { DEFAULT_RETRIES, withRetries } = await import("./retry.js");
+  const { nextTry } = await import("./failover.js");
   const { closeOrphans, coordinatorRoot, interruptedRuns, MAX_AGE_MS, reopenMessage } = await import("./reopen.js");
   const { openPending, pendingMessage, takePending } = await import("./pending.js");
   const { blockedReason, buildChains } = await import("./tui/session-model.js");
@@ -378,8 +410,15 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
   const saveRun = (record: RunRecord) => writeRecord(join(RUNS_DIR, `${record.id}.json`), record).catch(() => {});
   const resumeRun = (root: string, message: string, onStart = () => {}) =>
     new Promise<RunRecord>((resolve, reject) => {
-      continueRun(RUNS_DIR, root, message, { getProvider, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, onDone: resolve, onFail: reject }).then(onStart, reject);
+      continueRun(RUNS_DIR, root, message, { getProvider, ...switching, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, onDone: resolve, onFail: reject }).then(onStart, reject);
     });
+
+  const retries = {
+    max: process.env.HARNESS_RETRIES === "0" ? 0 : positive("HARNESS_RETRIES", DEFAULT_RETRIES),
+    nextQuota: async (last: RunRecord) => nextTry(getProvider((await ownerOf(last)).provider), await failoverDeps()),
+    mark: (last: RunRecord, retry: RunRecord["retry"]) => saveRun({ ...last, retry }),
+    taken: async (last: RunRecord) => (await readAllRuns()).some((r) => r.continues === last.id || (r.id === last.id && runOutcome(r) === "cancelled")),
+  };
 
   let priorities: Priorities = await loadPriorities(PRIORITY_PATH);
   // Nada avisa quando a máquina alivia: enquanto houver fila, confere de tempos em tempos.
@@ -393,12 +432,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
     cwd: process.cwd(),
     run: async ({ action, dir, resume }, context, onStart) => {
       const first = resume ? await resumeRun(resume, action.task, onStart) : await execute("dispatch", action.agent, action.task, { dryRun: false, epic: action.epic, card: action.card, cwd: dir, context, quiet: true, live: opts.live, onStart });
-      return first && withRetries(first, {
-        max: process.env.HARNESS_RETRIES === "0" ? 0 : positive("HARNESS_RETRIES", DEFAULT_RETRIES),
-        resume: (_, message) => resumeRun(resume ?? first.id, message),
-        mark: (last, retry) => saveRun({ ...last, retry }),
-        taken: async (last) => (await readAllRuns()).some((r) => r.continues === last.id),
-      });
+      return first && withRetries(first, { ...retries, resume: (_, message) => resumeRun(resume ?? first.id, message) });
     },
     onChange: () => savePending(),
     onSettled: ({ job, record, error, dropped, continues }) => {
@@ -436,21 +470,27 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       let raw = "";
       const onRaw = (text: string) => void (raw = text);
       const waiting = waitingContext(scheduler.waiting().filter((w) => w.epic === epic)) + priorityContext(priorities) + machineNote();
-      if (root) {
-        const record = await new Promise<RunRecord>((resolve, reject) => {
-          continueRun(RUNS_DIR, root, `${message}${waiting}\n\n${ASK_PROTOCOL}`, { getProvider, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, clean, onRaw, onDone: resolve, onFail: reject }).then(onStart, reject);
+      const talk = (id: string, text: string, onStart = () => {}) =>
+        new Promise<RunRecord>((resolve, reject) => {
+          const brief = async (last: RunRecord, work: string) => switching.brief(last, coordinatorBrief(epic, work, await portrait()));
+          continueRun(RUNS_DIR, id, text, { getProvider, ...switching, brief, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, clean, onRaw, onDone: resolve, onFail: reject }).then(onStart, reject);
         });
-        return { record, raw };
-      }
-      const board = await loadBoardData({ jiraWaitMs: JIRA_WAIT_MS });
-      const cards = await loadCardFacts(board);
-      const names = (await loadAgents(join(HARNESS_DIR, "agents"))).map((a) => a.name).filter((n) => n !== "maestro" && n !== COORDINATOR);
-      const dirs = await loadWorkdirs();
-      const context =
-        buildMaestroContext({ epics: board.epics?.filter((e) => e.epic.key === epic), records: board.records.filter((r) => r.epic === epic), v2runs: board.v2runs?.filter((r) => r.itemKey === epic), cards, unread: board.unread }) +
-        agentsContext(names) + foldersContext(dirs) + waiting + questionsContext(await loadQuestions(QUESTIONS_PATH));
-      const record = await execute("run", COORDINATOR, message, { dryRun: false, epic, cwd: dirs[epic], prompt: coordinatorBrief(epic, message, context), quiet: true, live: opts.live, onStart, clean, onRaw });
-      return { record: record!, raw };
+      const settle = (first: RunRecord, id: string) => withRetries(first, { ...retries, quotaOnly: true, resume: (_, text) => ((raw = ""), talk(id, `${text}\n\n${ASK_PROTOCOL}`)) });
+      const portrait = async () => {
+        const board = await loadBoardData({ jiraWaitMs: JIRA_WAIT_MS });
+        const cards = await loadCardFacts(board);
+        const names = (await loadAgents(join(HARNESS_DIR, "agents"))).map((a) => a.name).filter((n) => n !== "maestro" && n !== COORDINATOR);
+        const dirs = await loadWorkdirs();
+        const context =
+          buildMaestroContext({ epics: board.epics?.filter((e) => e.epic.key === epic), records: board.records.filter((r) => r.epic === epic), v2runs: board.v2runs?.filter((r) => r.itemKey === epic), cards, unread: board.unread }) +
+          agentsContext(names) + foldersContext(dirs) + waiting + questionsContext(await loadQuestions(QUESTIONS_PATH));
+        return context;
+      };
+      const first = root
+        ? await talk(root, `${message}${waiting}\n\n${ASK_PROTOCOL}`, onStart)
+        : (await execute("run", COORDINATOR, message, { dryRun: false, epic, cwd: (await loadWorkdirs())[epic], prompt: coordinatorBrief(epic, message, await portrait()), quiet: true, live: opts.live, onStart, clean, onRaw }))!;
+      const record = await settle(first, root ?? first.id);
+      return { record, raw, root: root ?? first.id };
     },
     plan: async (epic, raw) => {
       const questions = parseQuestions(raw);
@@ -555,7 +595,7 @@ async function maestroAnswer(
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), "maestro");
   const skillTexts: string[] = [];
   for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
-  const provider = getProvider(agent.provider);
+  let { provider, takeover } = await providerFor(agent);
   const availability = await provider.available();
   if (!availability.ok) throw new Error(`Maestro indisponível: provedor ${provider.id} — ${availability.detail}`);
   const data = await loadBoardData({ jiraWaitMs: JIRA_WAIT_MS });
@@ -602,7 +642,15 @@ async function maestroAnswer(
   context += questionsContext(await loadQuestions(QUESTIONS_PATH));
   const logPath = join(RUNS_DIR, "..", "maestro.jsonl");
   await logMaestro(logPath, { role: "user", text: message });
-  const { reply, actions, ideias, questions } = await askMaestro(message, history, context, { provider, agentPrompt: agent.prompt, skills: skillTexts, onEvents: opts?.onEvents, protocol: hasCoordinator ? CTO_PROTOCOL : undefined, mcp: await mcpAccess(agent.mcp) });
+  const mcp = await mcpAccess(agent.mcp);
+  const ask = () => askMaestro(message, history, context, { provider, takeover, agentPrompt: agent.prompt, skills: skillTexts, onEvents: opts?.onEvents, protocol: hasCoordinator ? CTO_PROTOCOL : undefined, mcp });
+  const { reply, actions, ideias, questions } = await ask().catch(async (err: Error) => {
+    const { saysNoQuota } = await import("./retry.js");
+    const refused = provider.id;
+    if (saysNoQuota(err.message)) ({ provider, takeover } = await providerFor(agent, [refused]));
+    if (provider.id === refused) throw err;
+    return ask();
+  });
   if (opts?.live?.closed) return reply; // a TUI fechou enquanto o Maestro pensava: despacho sem tela não sai
   const notes: string[] = questions.asked.map((q) => `- ❓ ${q.text} (responda aqui, ou com s/n na aba Atenção)`);
   if (questions.asked.length || questions.solved.length) await updateQuestions(QUESTIONS_PATH, questions).catch(() => {});
@@ -661,6 +709,7 @@ async function cancelRun(runId: string): Promise<string> {
   if (!target || result === "not-found") return `Run ${runId} não encontrado.`;
   if (result === "already-done") return `O run de ${target.agent} já tinha encerrado: nada foi cancelado.`;
   const what = `${target.agent} via ${target.provider}\nTarefa: ${target.task.slice(0, 90)}\nRun: ${runId}`;
+  if (result === "wait-cancelled") return `⛔ ${what}\nEle esperava para tentar de novo e não volta mais sozinho.`;
   if (result === "orphan-cleaned") return `⛔ Run órfão fechado como cancelado (o processo dono não existe mais): ${what}`;
   const how = result === "requested" ? "O pedido foi pro outro processo do harness que é dono dele." : "Mandei parar; se não sair em alguns segundos, é encerrado à força.";
   return `⛔ Cancelando ${what}\n${how} O run aparece como cancelado quando o agente sair.\nPra retomar: despache de novo pelo Maestro (i) ou pela linha de comando (:).`;
@@ -920,7 +969,7 @@ async function openDashboard(): Promise<void> {
       onSessionMessage: async (id, message) => {
         const first = (await readAllRuns()).find((r) => r.id === id);
         if (first?.agent === COORDINATOR && first.epic) return team.order(first.epic, message, id);
-        return continueRun(RUNS_DIR, id, message, { getProvider, pluginDirs: agentPluginDirs, mcp: agentMcp, live });
+        return continueRun(RUNS_DIR, id, message, { getProvider, ...switching, pluginDirs: agentPluginDirs, mcp: agentMcp, live });
       },
     });
     logs.close();
@@ -1186,7 +1235,9 @@ async function main() {
         break;
       }
       console.log(
-        result === "orphan-cleaned"
+        result === "wait-cancelled"
+          ? `⛔ Run ${runId} esperava para tentar de novo e não volta mais.`
+          : result === "orphan-cleaned"
             ? `⛔ Run ${runId} era órfão — record limpo como cancelado.`
             : result === "already-done"
               ? `O run ${runId} já estava encerrado.`

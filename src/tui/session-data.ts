@@ -1,3 +1,4 @@
+import { handoff } from "../failover.js";
 import { loadLessons, memoryNews } from "../rolememory.js";
 import { join } from "node:path";
 import type { LiveHub } from "../live.js";
@@ -5,7 +6,7 @@ import { runAndRecord } from "../run.js";
 import { RunFiles } from "../run-files.js";
 import { TranscriptReader, type TranscriptEvent, type TranscriptLog } from "../transcript.js";
 import type { Provider, RunRecord } from "../types.js";
-import { blockedReason, buildChains, visibleChains } from "./session-model.js";
+import { blockedReason, buildChains, isRunning, visibleChains } from "./session-model.js";
 
 export interface SessionsData {
   records: RunRecord[];
@@ -53,13 +54,20 @@ export async function continueRun(
   runsDir: string,
   id: string,
   message: string,
-  deps: { getProvider: (id: string) => Provider; pluginDirs?: (record: RunRecord) => Promise<string[] | undefined>; mcp?: (record: RunRecord) => Promise<import("../mcp.js").McpAccess | undefined>; live?: LiveHub; clean?: (text: string) => string; onRaw?: (text: string) => void; onDone?: (record: RunRecord) => void; onFail?: (err: Error) => void },
+  deps: { getProvider: (id: string) => Provider; /** Quem atende agora: o provider do agente ou, sem cota, outro. */ pick?: (last: RunRecord) => Promise<{ provider: Provider; takeover: boolean; model?: string }>; /** O papel e as regras do agente, para um provider que começa do zero. */ brief?: (last: RunRecord, text: string) => Promise<string>; pluginDirs?: (record: RunRecord) => Promise<string[] | undefined>; mcp?: (record: RunRecord) => Promise<import("../mcp.js").McpAccess | undefined>; live?: LiveHub; clean?: (text: string) => string; onRaw?: (text: string) => void; onDone?: (record: RunRecord) => void; onFail?: (err: Error) => void },
 ): Promise<void> {
-  const last = buildChains(new SessionStore(runsDir).load(id).records).find((c) => c.id === id)?.runs.at(-1);
+  const runs = buildChains(new SessionStore(runsDir).load(id).records).find((c) => c.id === id)?.runs ?? [];
+  const last = runs.at(-1);
   if (!last) throw new Error("o run não existe mais");
-  const blocked = blockedReason(last);
+  if (isRunning(last)) throw new Error(blockedReason(last));
+  const picked = await deps.pick?.(last);
+  const provider = picked?.provider ?? deps.getProvider(last.provider);
+  const switched = provider.id !== last.provider && Boolean(deps.brief);
+  const blocked = switched ? undefined : blockedReason(last);
   if (blocked) throw new Error(blocked);
-  const provider = deps.getProvider(last.provider);
+  // Trocou de provider: volta à conversa que ele já teve aqui ou começa uma, sabendo o que os outros fizeram.
+  const own = switched ? runs.filter((r) => r.provider === provider.id && r.sessionId).at(-1) : last;
+  const text = !switched ? message : own ? handoff(runsDir, runs.slice(runs.indexOf(own) + 1), message, true) : await deps.brief!(last, handoff(runsDir, runs, message));
   const availability = await provider.available();
   if (!availability.ok) throw new Error(`provider ${provider.id} indisponível: ${availability.detail}`);
   const pluginDirs = await deps.pluginDirs?.(last);
@@ -69,17 +77,18 @@ export async function continueRun(
     runAndRecord(runsDir, {
       agent: last.agent,
       provider,
-      model: last.model,
+      model: own ? own.model : picked?.model,
+      takeover: picked?.takeover,
       mode: last.mode,
       epic: last.epic,
       card: last.card,
       task: message,
-      prompt: message + news,
+      prompt: text + news,
       cwd: last.cwd ?? process.cwd(),
       pluginDirs,
       mcp,
       live: deps.live,
-      resume: last.sessionId,
+      resume: own?.sessionId,
       continues: last.id,
       clean: deps.clean,
       onRaw: deps.onRaw,

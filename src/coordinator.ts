@@ -8,8 +8,8 @@ export const DEFAULT_COORDINATOR_TURNS = 8;
 
 export interface CoordinatorDeps {
   maxTurns: number;
-  /** Uma rodada do coordenador. `root` retoma a conversa dele; sem ela, começa outra com o retrato do épico. */
-  turn: (epic: string, message: string, root: string | undefined, onStart: () => void) => Promise<{ record: RunRecord; raw: string }>;
+  /** Uma rodada do coordenador. `root` retoma a conversa dele; sem ela, começa outra com o retrato do épico e devolve a raiz dela. */
+  turn: (epic: string, message: string, root: string | undefined, onStart: () => void) => Promise<{ record: RunRecord; raw: string; root?: string }>;
   /** Executa os despachos da resposta; devolve só os recusados, com o motivo. */
   plan: (epic: string, raw: string) => Promise<string[]>;
   /** Ainda há gente do épico trabalhando ou esperando vez. */
@@ -117,11 +117,11 @@ export class Coordinators {
       desk.left--;
       const message = desk.inbox.splice(0).join("\n\n");
       try {
-        const { record, raw } = await this.deps.turn(epic, message, desk.root, () => {
+        const { record, raw, root } = await this.deps.turn(epic, message, desk.root, () => {
           this.deps.onChange?.(); // só agora a mensagem está gravada na conversa dele
           desk.starts.splice(0).forEach(({ ok }) => ok());
         });
-        desk.root ??= record.id;
+        desk.root ??= root ?? record.id;
         desk.last = record;
         if (runOutcome(record) === "cancelled") {
           desk.inbox = [];

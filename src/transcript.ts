@@ -222,6 +222,7 @@ export function codexParser(): StreamParser {
   return {
     push(line) {
       const event = parseLine(line);
+      if (event?.type === "thread.started") snap.sessionId = str(event.thread_id) ?? snap.sessionId;
       const item = event && isObject(event.item) ? event.item : undefined;
       if (!event || !item) return [];
       const text = str(item.text);

@@ -127,7 +127,7 @@ describe("teclas da view de sessão", () => {
   it("em execução, provider sem retomada, sem sessão e subagente: não envia, avisa e preserva o texto", () => {
     const cases: [TuiData, string, RegExp][] = [
       [data([rec("dev", { status: "running" })]), "dev", /não recebe mensagem/],
-      [data([rec("dev", { provider: "codex" })]), "dev", /codex/],
+      [data([rec("dev", { provider: "openrouter" })]), "dev", /openrouter/],
       [data([rec("dev", { sessionId: undefined })]), "dev", /não guardou a sessão/],
       [data([rec("dev")], { dev: withSub }), "dev::toolu_agent1", /subagente/],
     ];

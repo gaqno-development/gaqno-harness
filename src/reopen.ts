@@ -1,5 +1,6 @@
 import { processStart } from "./children.js";
 import { COORDINATOR } from "./coordinator.js";
+import { outOfQuota } from "./retry.js";
 import { cancelRunById, ownerState } from "./run.js";
 import { buildChains } from "./tui/session-model.js";
 import type { RunRecord } from "./types.js";
@@ -18,8 +19,8 @@ const endOf = (r: RunRecord): string => r.updatedAt ?? r.startedAt;
 /** Outra janela aberta já vai retomar este run. */
 const claimed = (r: RunRecord): boolean => Boolean(r.resumer && r.resumer.pid !== process.pid && processStart(r.resumer.pid) === r.resumer.start);
 
-/** Parou porque o harness fechou: marcado na saída, dono morto no meio, ou à espera de uma nova tentativa que não veio. */
-const wasInterrupted = (r: RunRecord): boolean => Boolean(r.interrupted) || ((r.status === "running" || Boolean(r.retry)) && ownerState(r) === "dead");
+/** Parou porque o harness fechou: marcado na saída, dono morto no meio, sem cota ou à espera de uma nova tentativa que não veio. */
+const wasInterrupted = (r: RunRecord): boolean => Boolean(r.interrupted) || ((r.status === "running" || Boolean(r.retry) || outOfQuota(r)) && ownerState(r) === "dead");
 
 /**
  * Quem estava trabalhando num épico quando o harness fechou. Fica de fora
@@ -55,7 +56,7 @@ export const coordinatorRoot = (records: RunRecord[], epic: string): string | un
 
 export function reopenMessage(team: string[] = []): string {
   return [
-    "[aviso automático do harness, não é o usuário] O harness foi fechado no meio do seu trabalho e reaberto agora. Confira o que já foi feito e continue de onde parou, sem recomeçar.",
+    "[aviso automático do harness, não é o usuário] O seu trabalho parou no meio, porque o harness fechou ou o limite de uso acabou, e volta agora. Confira o que já foi feito e continue de onde parou, sem recomeçar.",
     ...(team.length ? [`Já voltaram sozinhos, não despache de novo: ${team.join("; ")}.`] : []),
   ].join("\n");
 }
