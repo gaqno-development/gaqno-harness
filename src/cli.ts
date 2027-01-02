@@ -348,6 +348,7 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
   await refreshCodexLimits();
   data.waiting = liveTeam?.waiting();
   data.agents = (await import("./agent-rows.js")).agentRows(await loadAgents(join(HARNESS_DIR, "agents")).catch(() => []), data.records);
+  data.providersOnPath = await (await import("./connections/catalog.js")).providersOnPath().catch(() => []);
   data.hidden = await loadHidden(HIDDEN_PATH);
   data.dismissed = await loadHidden(DISMISSED_PATH);
   if (view?.background) {
@@ -1036,7 +1037,7 @@ async function openDashboard(): Promise<void> {
         team.prioritize(next);
         return next;
       },
-      onModel: async ({ agent, choice }) => (await import("./model-choice.js")).saveChoice(agent.file, choice),
+      onModel: async ({ agent, choice, provider }) => (await import("./model-choice.js")).saveChoice(agent.file, choice, provider),
       onHide: (key, hidden) => setHidden(HIDDEN_PATH, key, hidden),
       onDismiss: (ids) => dismiss(DISMISSED_PATH, ids),
       onIdeia: async ({ index, titulo, estado }) => {

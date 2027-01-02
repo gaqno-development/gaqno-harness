@@ -283,11 +283,11 @@ export async function runTui(
     }
   };
   const changeModel = async (request: ChoiceRequest) => {
-    const { agent, choice } = request;
+    const { agent, choice, provider = agent.provider } = request;
     try {
       await opts?.onModel?.(request);
-      data = { ...data, agents: data.agents?.map((row) => (row.name === agent.name ? { ...row, choice } : row)) };
-      state = { ...state, notice: `${agent.name}: ${choiceLabel(choice)}. Vale a partir da próxima conversa dele.` };
+      data = { ...data, agents: data.agents?.map((row) => (row.name === agent.name ? { ...row, choice, provider } : row)) };
+      state = { ...state, notice: `${agent.name}: ${provider === agent.provider ? "" : `${provider} · `}${choiceLabel(choice)}. Vale a partir da próxima conversa dele.` };
     } catch (err) {
       state = { ...state, notice: `não gravei o modelo de ${agent.name}: ${(err as Error).message}` };
     }
@@ -445,6 +445,7 @@ export async function runTui(
         logs: data.logs,
         mcpCount: data.mcp?.length,
         agents: data.agents,
+        providersOnPath: data.providersOnPath,
         revisor: data.revisor,
         boards: data.boards?.filter((b) => b.projeto).map((b) => b.projeto),
         cancelTargets: cancelTargets(data.records, state.detailKey, Date.now()),

@@ -31,5 +31,11 @@ export function missingEssentials(checked: CheckedConnection[]): string[] {
  */
 export async function readyLocally(): Promise<boolean> {
   if (!(await activeEpicSource())) return false;
-  return (await Promise.all(CLI_AGENTS.map(({ id }) => getProvider(id).available()))).some(({ ok }) => ok);
+  return (await providersOnPath()).length > 0;
+}
+
+/** Os provedores de CLI cujo programa está no PATH, na ordem de CLI_AGENTS. */
+export async function providersOnPath(): Promise<string[]> {
+  const checked = await Promise.all(CLI_AGENTS.map(async ({ id }) => ((await getProvider(id).available()).ok ? [id] : [])));
+  return checked.flat();
 }
