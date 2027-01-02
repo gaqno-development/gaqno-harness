@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { withoutClaudeSession } from "./mcp-bridge.js";
 import { accessToken } from "./mcp-oauth.js";
 import { learnNamed, learnSecrets } from "./secrets.js";
 import { discoverPlugins } from "./plugins.js";
@@ -92,7 +93,7 @@ export async function discoverMcp(opts: { harnessDir: string; env?: NodeJS.Proce
   const home = opts.home ?? homedir();
   const found = new Map<string, McpServerDef>();
   const add = (servers: Record<string, RawServer> | undefined, source: string, root?: string) => {
-    for (const [name, raw] of Object.entries(servers ?? {})) if (!found.has(name) && (raw?.command || raw?.url)) found.set(name, resolveServer(name, raw, source, env, root));
+    for (const [name, raw] of Object.entries(servers ?? {})) if (!found.has(name) && (raw?.command || raw?.url)) found.set(name, resolveServer(name, withoutClaudeSession(raw), source, env, root));
   };
   const plugins: { source: string; root: string; servers: Record<string, RawServer> }[] = [];
   for (const plugin of await discoverPlugins(join(home, ".claude"))) {
