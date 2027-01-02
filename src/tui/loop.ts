@@ -49,7 +49,7 @@ export function fitRows(lines: string[], rows: number): string[] {
 const ENTER_SCREEN = "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h";
 const LEAVE_SCREEN = "\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l";
 
-export type CommandResult = { output: string } | { interactive: true; run: () => Promise<string> };
+export type CommandResult = { output: string; restart?: boolean } | { interactive: true; run: () => Promise<string> };
 
 export async function runTui(
   load: (view: { detailKey?: string; background?: boolean }) => Promise<TuiData>,
@@ -472,6 +472,8 @@ export async function runTui(
             suspended = false;
           } else {
             output = res.output;
+            if (res.restart && !state.maestroPending) state = { ...state, quit: true };
+            else if (res.restart) output = `${output}\nO Maestro ainda responde: digite /restart quando ele terminar.`;
           }
         }
         if (state.mode === "executing") {

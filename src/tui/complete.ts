@@ -26,6 +26,7 @@ export const SLASH_COMMANDS: { name: string; hint: string; args?: "agent" | "tex
   { name: "improve", hint: '<agente> "<tarefa>" evolui o prompt', args: "agent" },
   { name: "protecao", hint: "o que o guardião bloqueou, liberou e deixou com você" },
   { name: "connect", hint: "wizard de conexão" },
+  { name: "restart", hint: "atualiza o harness, se houver versão nova, e reabre o painel" },
   { name: "doctor", hint: "atualiza, verifica e conserta o que for seguro (--dry-run só mostra)" },
 ];
 

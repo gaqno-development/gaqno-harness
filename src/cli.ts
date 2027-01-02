@@ -708,6 +708,19 @@ async function maestroAnswer(
   return full;
 }
 
+let restarting = false;
+
+async function harnessUpdate(): Promise<import("./doctor/updates.js").PendingUpdate | undefined> {
+  const [{ pendingUpdate }, { hubPath }] = await Promise.all([import("./doctor/updates.js"), import("./mcp-hub.js")]);
+  return pendingUpdate(dirname(PKG_HARNESS), { socketsDir: dirname(hubPath()), ownPanels: [process.pid] });
+}
+
+async function reopenPanel(): Promise<number> {
+  const { prepareRelaunch, relaunch } = await import("./restart.js");
+  console.log("[harness] reiniciando…");
+  return relaunch(await prepareRelaunch(await harnessUpdate().catch(() => undefined), [process.execPath, process.argv[1]]));
+}
+
 async function tuiCommand(line: string): Promise<import("./tui.js").CommandResult> {
   const { parseCommandLine, isInteractiveCommand, runCaptured } = await import("./executor.js");
   const argv = parseCommandLine(line);
@@ -724,8 +737,16 @@ async function tuiCommand(line: string): Promise<import("./tui.js").CommandResul
       },
     };
   }
-  const result = await runCaptured(process.execPath, [process.argv[1], ...argv]);
-  return { output: result.exitCode === 0 ? result.output : `${result.output}\n⚠ saiu com código ${result.exitCode}` };
+  if (argv[0] === "restart") return { output: "reiniciando…", restart: (restarting = true) };
+  const insidePanel = { ...process.env, [INSIDE_PANEL]: "1" };
+  const result = await runCaptured(process.execPath, [process.argv[1], ...argv], { env: insidePanel });
+  const output = result.exitCode === 0 ? result.output : `${result.output}\n⚠ saiu com código ${result.exitCode}`;
+  if (argv[0] !== "doctor" || argv.includes("--dry-run")) return { output };
+  const update = await harnessUpdate().catch(() => undefined);
+  if (!update || update.blocked) return { output };
+  const busy = liveRunCount();
+  if (busy) return { output: `${output}\n${busy} agente(s) trabalhando: digite /restart para reiniciar já. Quem trabalha num épico volta sozinho.` };
+  return { output, restart: (restarting = true) };
 }
 
 async function cancelRun(runId: string): Promise<string> {
@@ -901,7 +922,7 @@ async function runDoctor(repair: boolean): Promise<void> {
   ];
   const updates = [
     { title: "Programas", check: programsAreCurrent() },
-    { title: "Harness", check: harnessIsCurrent(dirname(PKG_HARNESS)) },
+    { title: "Harness", check: harnessIsCurrent(dirname(PKG_HARNESS), { openPanel: process.env[INSIDE_PANEL] === "1" ? process.ppid : undefined }) },
   ];
   const context = { harnessDir: HARNESS_DIR, packagedDir: PKG_HARNESS, runsDir: RUNS_DIR, configDir: configDir(), socketsDir: dirname(hubPath()), repair, now: Date.now() };
   const all = [...(await diagnose(sections, context)), ...(await diagnose(updates, context))];
@@ -935,9 +956,12 @@ async function openDashboard(): Promise<void> {
     const logs = await openLogs();
     await runTui(loadBoardData, {
       onOpen: async () => {
-        if (process.env.HARNESS_RESUME === "0") return undefined;
-        const back = await team.reopen();
-        return back.length ? `↻ ${back.length} interrompido(s) no último fechamento voltaram: ${back.join(", ")}` : undefined;
+        const { RESTART_NOTE } = await import("./restart.js");
+        const note = process.env[RESTART_NOTE];
+        delete process.env[RESTART_NOTE];
+        const back = process.env.HARNESS_RESUME === "0" ? [] : await team.reopen();
+        const returned = back.length ? `↻ ${back.length} interrompido(s) no último fechamento voltaram: ${back.join(", ")}` : undefined;
+        return [note, returned].filter(Boolean).join(" · ") || undefined;
       },
       logsConfig: logs.reader.config,
       loadLogs: async (filter) => {
@@ -1069,7 +1093,7 @@ async function openDashboard(): Promise<void> {
     logs.close();
     const stopped = await shutdown();
     if (stopped) console.log(`[harness] ${stopped} agente(s) interrompido(s) na saída. Quem trabalhava num épico volta quando você abrir de novo.`);
-    process.exit(0);
+    process.exit(restarting ? await reopenPanel() : 0);
   } else {
     const data = await loadBoardData();
     console.log(renderBoard(data.records, data.commits, data.epics));
