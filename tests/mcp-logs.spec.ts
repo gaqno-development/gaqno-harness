@@ -28,7 +28,6 @@ describe("declaração dos servidores", () => {
     const defs = await read();
     expect(defs.a).toMatchObject({ source: "time-mcp@loja", missing: ["TOKEN_A"], env: { U: "http://u" } });
     expect(defs.b).toMatchObject({ source: "harness", url: "http://b" });
-    // A configuração do Claude Code só é lida com permissão explícita.
     writeFileSync(join(home, "mcp.json"), JSON.stringify({ usarClaudeCode: true }));
     expect((await read()).a).toMatchObject({ source: "Claude Code", missing: [], env: { T: "literal" } });
   });
@@ -162,7 +161,6 @@ describe("abas Logs e MCP", () => {
     expect(s.logs.filter.labels).toEqual({ namespace: "prod" });
     s = press(s, "\u001b[C", "\u001b[C", " ", "\u001b[C", " ").state;
     expect(s.logs.filter).toMatchObject({ level: "error", since: "6h" });
-    // Digitando, q e g são texto, não atalhos.
     s = press(s, "/", "q", "g", "m", "\r").state;
     expect([s.logs.filter.text, s.quit, s.view]).toEqual(["qgm", false, "logs"]);
     expect(press(s, "x").state.logs.filter).toEqual({ labels: {}, since: "1h" });

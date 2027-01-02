@@ -5,17 +5,10 @@ import type { TrackerIssue } from "./tracker.js";
 import { runOutcome, type RunRecord } from "./types.js";
 import { deliverySummary, parseVerdict } from "./verdict.js";
 
-/**
- * O que separa um card ativo de um parado: última movimentação, PR e
- * impedimento. Só fatos com origem. O que não foi lido fica fora dos mapas e
- * sai como "não consultado"; concluir que parou é de quem lê.
- */
 export type CardPull = Pick<Pull, "repo" | "number" | "state" | "base" | "updatedAt">;
 export interface CardPulls {
   list: CardPull[];
-  /** PRs que só mencionam o card no texto: não são dele, mas também não são ausência. */
   cited: number;
-  /** A busca achou mais PRs do que leu. */
   partial: boolean;
 }
 export interface Read<T> {
@@ -24,7 +17,6 @@ export interface Read<T> {
 }
 export interface CardFacts {
   pulls: Map<string, Read<CardPulls>>;
-  /** A marcação de impedimento (Flagged) do Jira. */
   flagged: Map<string, Read<boolean>>;
   questions: Question[];
 }
@@ -72,7 +64,6 @@ function pullsText(read: Read<CardPulls> | undefined, now: number): string {
   return shown.join(", ") + age;
 }
 
-/** O relatório BLOQUEADO vale até o mesmo agente concluir outro run no card. Records antigos não têm o veredito gravado, então ele sai da resposta. */
 function blockedReports(runs: RunRecord[], now: number): string[] {
   const last = new Map<string, RunRecord>();
   for (const r of runs) if (runOutcome(r) === "ok" && !(lastSign(last.get(r.agent) ?? r) > lastSign(r))) last.set(r.agent, r);
@@ -91,21 +82,18 @@ function impediment(key: string, runs: RunRecord[], facts: CardFacts, now: numbe
   return found.join("; ") || "não registrado";
 }
 
-/** A linha que vai embaixo do card no retrato. */
 export function cardFactsLine(issue: TrackerIssue, records: RunRecord[], facts: CardFacts, now: number): string {
   const runs = records.filter((r) => (r.card ?? r.epic) === issue.key);
   const pulls = facts.pulls.get(issue.key);
   return `última movimentação: ${movement(issue, runs, pulls, now)} · PR: ${pullsText(pulls, now)} · impedimento: ${impediment(issue.key, runs, facts, now)}`;
 }
 
-/** Espera até o prazo; o trabalho segue em segundo plano. */
 export async function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`${what} não respondeu em ${ms / 1000}s`)), ms)));
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
-/** Leitura em lotes paralelos, com o último valor bom de cada chave guardado. Quem falhou ou atrasou não derruba os outros. */
 export class KeyedReader<T> {
   private known = new Map<string, Read<T>>();
   private reading = new Map<string, Promise<void>>();
@@ -133,13 +121,11 @@ type RawPull = {
 };
 type RawSearch = { issueCount: number; nodes: RawPull[] };
 
-/** Uma busca por card, várias na mesma consulta. A chave entre aspas: sem elas, ABC-10 acha qualquer PR de número 10. */
 export function pullsQuery(org: string, keys: string[]): string {
   const fields = "issueCount nodes{... on PullRequest{number title state isDraft baseRefName headRefName updatedAt repository{nameWithOwner} commits(last:100){nodes{commit{messageHeadline}}}}}";
   return `{${keys.map((key, i) => `k${i}:search(type:ISSUE,first:20,query:${JSON.stringify(`org:${org} is:pr "${key}" sort:updated-desc`)}){${fields}}`).join(" ")}}`;
 }
 
-/** O PR é do card quando a chave está no título, na branch ou num commit (épico numa branch só). */
 export function toCardPulls(key: string, found: RawSearch): CardPulls {
   const mark = new RegExp(`(?<![A-Z0-9_])${key}(?!\\d)`, "i");
   const nodes = found.nodes.filter((n) => n?.number);
@@ -151,7 +137,6 @@ export function toCardPulls(key: string, found: RawSearch): CardPulls {
   };
 }
 
-/** Sem organização a busca varreria o GitHub inteiro; sem Jira não há marcação: nos dois casos fica "não consultado". */
 export function cardFactsReader(deps: { org?: string; gh?: (args: string[]) => Promise<string>; search?: (jql: string) => Promise<{ key: string }[]> }): (keys: string[], questions: Question[]) => Promise<CardFacts> {
   const run = deps.gh ?? gh;
   const pulls = new KeyedReader<CardPulls>(async (keys) => {

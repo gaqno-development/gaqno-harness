@@ -2,11 +2,9 @@ import { maskSecrets } from "./secrets.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
-/** Uma pergunta do Maestro que só o usuário responde. Fica aberta até alguém responder, mesmo fechando a TUI. */
 export interface Question {
   id: string;
   text: string;
-  /** Épico ou card de que ela trata. */
   key?: string;
   ts: string;
 }
@@ -19,7 +17,6 @@ export interface QuestionActions {
   solved: string[];
 }
 
-/** [[pergunta: <texto> | <KEY>]] abre uma pergunta; [[resolvida: <id>]] fecha uma que a conversa já respondeu. */
 export function parseQuestions(reply: string): QuestionActions {
   return {
     asked: [...reply.matchAll(ASK)].map((m) => ({ text: m[1].trim(), key: m[2]?.trim() || undefined })),
@@ -38,7 +35,6 @@ export async function loadQuestions(path: string): Promise<Question[]> {
   }
 }
 
-/** Aplica o que mudou e devolve as que ficaram abertas; a mesma pergunta refeita não vira duas. */
 export async function updateQuestions(path: string, change: Partial<QuestionActions>, now = new Date()): Promise<Question[]> {
   const open = (await loadQuestions(path)).filter((q) => !change.solved?.includes(q.id));
   for (const { text, key } of change.asked ?? []) {
@@ -53,6 +49,5 @@ export async function updateQuestions(path: string, change: Partial<QuestionActi
   return open;
 }
 
-/** O bloco que o Maestro recebe: sem ele, a pergunta respondida na conversa ficaria aberta para sempre. */
 export const questionsContext = (open: Question[]): string =>
   open.length ? `\n\nPERGUNTAS SUAS AINDA ABERTAS (se a conversa já respondeu, emita [[resolvida: <id>]]):\n${open.map((q) => `- ${q.id}: ${q.text}`).join("\n")}` : "";

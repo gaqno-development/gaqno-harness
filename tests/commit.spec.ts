@@ -10,11 +10,11 @@ import { TraceStore } from "../src/trace.js";
 import type { Tracker } from "../src/tracker.js";
 import type { Provider } from "../src/types.js";
 
-vi.setConfig({ testTimeout: 30_000 }); // git de verdade: com a máquina carregada, 5s não bastam
+vi.setConfig({ testTimeout: 30_000 });
 
 const waitingRun: HarnessRun = {
   runId: "r1",
-  itemKey: "MTPLK-1",
+  itemKey: "PROJX-1",
   title: "Entrega",
   state: "waiting_approval",
   attempt: 1,
@@ -27,7 +27,6 @@ const waitingRun: HarnessRun = {
   updatedAt: "2026-12-30T00:00:00.000Z",
 };
 
-/** Repo temporário com o estado do harness DENTRO dele, como no uso real. */
 async function makeRepo() {
   const cwd = await mkdtemp(join(tmpdir(), "harness-commit-"));
   const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -69,7 +68,7 @@ describe("defaultCommit: hook do git que recusa", () => {
     await rm(hook);
     const run = await resumeApproval("r1", { decision: "approve" }, { store, commit });
     expect(run?.state).toBe("done");
-    expect(comments).toEqual(["MTPLK-1"]);
+    expect(comments).toEqual(["PROJX-1"]);
     expect(git("rev-list", "--count", "HEAD").trim()).toBe("2");
   });
 
@@ -83,7 +82,7 @@ describe("defaultCommit: hook do git que recusa", () => {
     };
     await expect(
       runWork(
-        { itemKey: "MTPLK-1", title: "Entrega" },
+        { itemKey: "PROJX-1", title: "Entrega" },
         {
           planner: provider,
           executor: provider,
@@ -109,7 +108,7 @@ describe("defaultCommit: os arquivos do harness ficam fora do commit do usuário
   it("commita a entrega sem .harness/, nem quando ele já estava no índice", async () => {
     const { git, store, commit } = await makeRepo();
     await store.save({ ...waitingRun });
-    git("add", "-A"); // o índice que uma versão antiga deixaria depois de um commit recusado
+    git("add", "-A");
     await resumeApproval("r1", { decision: "approve" }, { store, commit });
     expect(git("show", "--name-only", "--format=", "HEAD").trim().split("\n")).toEqual(["entrega.txt"]);
   });

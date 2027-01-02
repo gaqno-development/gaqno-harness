@@ -1,6 +1,5 @@
 import { accent, muted, padEndVisible, selected as selectedStyle, truncateVisible } from "../theme.js";
 
-/** Autocompletar da conversa: `/` no começo chama comando do harness, `@` cita arquivo do projeto. */
 export const SLASH_COMMANDS: { name: string; hint: string; args?: "agent" | "text" }[] = [
   { name: "status", hint: "últimos runs" },
   { name: "epics", hint: "épicos em andamento associados a você" },
@@ -33,27 +32,23 @@ export interface CompletionSource {
 }
 
 export interface Suggestion {
-  /** O texto que entra no lugar do que foi digitado. */
   value: string;
   hint: string;
 }
 
 export interface Completion {
-  /** Onde começa o trecho que será trocado, em code points. */
   from: number;
   items: Suggestion[];
 }
 
 const MAX_ITEMS = 8;
 
-/** Só é comando quando o nome existe: "/home/x quebrou" continua sendo conversa. */
 export function slashCommand(text: string): string | undefined {
   const line = text.trim();
   const name = /^\/([a-z]+)(?:\s|$)/.exec(line)?.[1];
   return name && SLASH_COMMANDS.some((c) => c.name === name) ? line.slice(1) : undefined;
 }
 
-/** Nome do arquivo que começa com o termo, depois o que contém, depois o caminho; empate no mais curto. */
 function rankFiles(files: string[], term: string): string[] {
   const t = term.toLowerCase();
   const score = (f: string) => {
@@ -69,7 +64,6 @@ function rankFiles(files: string[], term: string): string[] {
     .map((x) => x.f);
 }
 
-/** O que dá para completar na posição do cursor; undefined = nada a sugerir. */
 export function completionAt(text: string, cursor: number | undefined, source: CompletionSource): Completion | undefined {
   const before = [...text].slice(0, cursor).join("");
   const found = (from: number, items: Suggestion[]) => (items.length ? { from: [...before.slice(0, from)].length, items } : undefined);
@@ -86,7 +80,6 @@ export function completionAt(text: string, cursor: number | undefined, source: C
   return undefined;
 }
 
-/** Troca o trecho pela sugestão e devolve o texto com o cursor logo depois dela. */
 export function acceptSuggestion(text: string, cursor: number | undefined, completion: Completion, index: number): { text: string; cursor: number } {
   const chars = [...text];
   const value = [...completion.items[index].value];

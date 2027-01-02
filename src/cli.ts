@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import "./select-org.js";
 import { maskSecrets } from "./secrets.js";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -27,14 +28,12 @@ import { isStale } from "./stale-conversation.js";
 import type { MaestroAction } from "./maestro.js";
 import type { Scheduler } from "./scheduler.js";
 
-// Ordem dos declarativos: HARNESS_DIR > ./harness do projeto atual > o
-// harness/ que vem no pacote (é o que faz o npx funcionar em qualquer
-// máquina, sem projeto local: os agentes de exemplo respondem).
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { loadPriorities, priorityContext, setPriority, type Priorities } from "./priority.js";
 import { machineContext, machineInfo, overload } from "./sysinfo.js";
+import { currentOrg, listOrgs, orgRoles, orgRuns } from "./org.js";
 import { inScope, NO_ORG, pullScope } from "./scope.js";
 import { dispatchable, unavailable } from "./dispatchable.js";
 import { dismiss, hiddenContext, loadHidden, setHidden } from "./hidden.js";
@@ -43,12 +42,10 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 const LOCAL_HARNESS = resolve(process.cwd(), "harness");
 const PKG_HARNESS = resolve(dirname(fileURLToPath(import.meta.url)), "..", "harness");
-const HARNESS_DIR = resolve(process.env.HARNESS_DIR || (existsSync(LOCAL_HARNESS) ? LOCAL_HARNESS : PKG_HARNESS));
-const RUNS_DIR = resolve(process.env.HARNESS_RUNS_DIR ?? join(process.cwd(), ".harness", "runs"));
-/** As perguntas do Maestro que esperam o usuário. */
+const HARNESS_DIR = currentOrg() ? orgRoles(PKG_HARNESS) : resolve(process.env.HARNESS_DIR || (existsSync(LOCAL_HARNESS) ? LOCAL_HARNESS : PKG_HARNESS));
+const RUNS_DIR = currentOrg() ? orgRuns() : resolve(process.env.HARNESS_RUNS_DIR ?? join(process.cwd(), ".harness", "runs"));
 const QUESTIONS_PATH = join(RUNS_DIR, "..", "perguntas.json");
 const HIDDEN_PATH = join(RUNS_DIR, "..", "ocultos.json");
-/** As falhas que a pessoa tirou da aba Atenção. */
 const DISMISSED_PATH = join(RUNS_DIR, "..", "dispensados.json");
 const PRIORITY_PATH = join(RUNS_DIR, "..", "prioridades.json");
 const PENDING_DIR = join(RUNS_DIR, "..", "pendentes");
@@ -90,21 +87,21 @@ function usage(): string {
     `  mcp                          os servidores MCP desta máquina, com o estado medido (mcp login|logout <servidor>: entrar ou sair de um servidor remoto)`,
     `  logs [--filtro app=x] [--nivel error] [--desde 1h] [--texto "…"] [--limite 50] [--json]   logs do Grafana`,
     `  deps [--instalar]            as dependências desta máquina; ao abrir, o harness instala as que estão em deps.json`,
+    `  orgs                         as organizações desta máquina; abra uma com --org <nome>`,
     `  boards                       os BoardProviders (Jira, GitHub Projects, …), o ativo e o estado de cada um`,
     `  items                        itens do board ativo, agrupados por status`,
     ``,
     `Opções: --dry-run (só mostra o prompt montado), --provider <id> (sobrepõe o do agente), --model <id>, --epic <KEY> (liga o run a um épico)`,
+    `--org <nome> separa conexões, quadros, papéis e histórico por organização (ou HARNESS_ORG no ambiente)`,
     `Ambiente: HARNESS_DIR (default ./harness), HARNESS_AUTO_STEPS (passos que o Maestro dá sozinho por mensagem; padrão 5, 0 desliga), HARNESS_MAX_AGENTS (agentes ao mesmo tempo; padrão 4), HARNESS_COORDINATOR_TURNS (rodadas do coordenador por ordem; padrão 8), HARNESS_FALLBACK (0 não troca de provedor quando a cota acaba), OPENROUTER_API_KEY (provedor openrouter)`,
   ].join("\n");
 }
 
-/** Lê o que há de mais novo sobre a cota de cada provider e quem pode assumir. */
 async function failoverDeps(skip?: string[], continuing?: boolean): Promise<import("./failover.js").FailoverDeps> {
   await refreshCodexLimits(true);
   return { providers: Object.values(PROVIDERS), records: await readAllRuns(), now: Date.now(), skip, continuing };
 }
 
-/** O provider do agente ou, se a cota dele acabou, outro conectado. Com todos sem cota fica o do agente, e a nova tentativa espera. */
 type AgentEngine = Pick<AgentDef, "provider" | "model" | "effort">;
 
 async function providerFor(agent: AgentEngine, skip?: string[], continuing?: boolean): Promise<{ provider: Provider; takeover: boolean } & Omit<AgentEngine, "provider">> {
@@ -112,19 +109,15 @@ async function providerFor(agent: AgentEngine, skip?: string[], continuing?: boo
   const own = getProvider(agent.provider);
   const provider = (await pickProvider(own, await failoverDeps(skip, continuing))) ?? own;
   const takeover = provider.id !== own.id;
-  // Modelo e esforço são do provider que o agente declara: quem assume usa os seus.
   return takeover ? { provider, takeover } : { provider, takeover, model: agent.model, effort: agent.effort };
 }
 
-/** De quem é a conversa: do provider do agente, a não ser que alguém a tenha começado em outro de propósito. */
 async function ownerOf(last: RunRecord): Promise<AgentEngine> {
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), last.agent).catch(() => undefined);
   return agent && (last.takeover || last.provider === agent.provider) ? agent : last;
 }
 
-/** O que a continuação de uma conversa precisa para trocar de provider. */
 const switching = {
-  // Conversa que já terminou só troca quando a cota acaba, não aos 80%.
   pick: async (last: RunRecord) => providerFor(await ownerOf(last), undefined, true),
   brief: async (last: RunRecord, text: string) => {
     const agent = await loadAgent(join(HARNESS_DIR, "agents"), last.agent);
@@ -141,8 +134,6 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
   const prompt = assemblePrompt(agent.prompt, skillTexts, `${opts.prompt ?? (opts.context ? `${body}\n\n${opts.context}` : body)}\n\n${memoryBlock(await loadLessons(RUNS_DIR, agent.name))}`);
   const chosen = opts.provider || opts.model || opts.dryRun;
   const { provider, model, effort, takeover } = chosen ? { provider: getProvider(opts.provider ?? agent.provider), model: opts.model ?? agent.model, effort: opts.provider && opts.provider !== agent.provider ? undefined : agent.effort, takeover: false } : await providerFor(agent);
-  // Plugins do Claude Code que o agente declarou no frontmatter: resolve
-  // pros diretórios instalados e carrega na sessão via --plugin-dir.
   let pluginDirs: string[] | undefined;
   if (agent.plugins?.length && provider.id === "claude-code") {
     const { discoverPlugins, resolvePluginDirs } = await import("./plugins.js");
@@ -162,8 +153,6 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
   const availability = await provider.available();
   if (!availability.ok) throw new Error(`Provider ${provider.id} indisponível: ${availability.detail}`);
 
-  // quiet = chamado de dentro da TUI (despacho do Maestro): nada de spinner
-  // nem print na tela — quem mostra o trabalho é o board, pelo run record.
   const { startSpinner } = await import("./ascii.js");
   const stopSpinner = opts.quiet ? () => {} : startSpinner(`${agent.name} via ${provider.id} trabalhando…`);
   const record = await runAndRecord(RUNS_DIR, {
@@ -186,8 +175,6 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     onRaw: opts.onRaw,
   });
   stopSpinner();
-  // Entrega verificada de um épico vira página no BRAIN (ai-memory),
-  // reconstruída dos records — em segundo plano, sem segurar ninguém.
   if (record.epic && record.exitCode === 0) {
     const epic = record.epic;
     void (async () => {
@@ -196,7 +183,6 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
         const client = new AiMemoryClient();
         if (await client.available()) await client.writePage(`harness/epicos/${epic}.md`, epicPageBody(epic, await readAllRuns()));
       } catch {
-        // o BRAIN é opcional
       }
     })();
   }
@@ -214,9 +200,8 @@ const readAllRuns = async (): Promise<RunRecord[]> => runFiles.read();
 
 let codexReadAt = 0;
 
-/** O Codex não informa o limite no stream: ele fica nas sessões que grava em disco. */
 async function refreshCodexLimits(now = false): Promise<void> {
-  if (!now && Date.now() - codexReadAt < 30_000) return; // a TUI recarrega a cada segundo
+  if (!now && Date.now() - codexReadAt < 30_000) return;
   codexReadAt = Date.now();
   const { readCodexLimits } = await import("./codex-limits.js");
   const { rememberLimits } = await import("./usage.js");
@@ -224,17 +209,15 @@ async function refreshCodexLimits(now = false): Promise<void> {
 }
 
 const EPICS_PATH = join(RUNS_DIR, "..", "epicos.json");
-/** boards.json: só o de $HARNESS_DIR, se definido; senão o da pasta (./harness) e, sem ele, o do usuário (~/.config/gaqno-harness). */
 const boardsFile = async () => {
   const { readBoardsFile, userBoardsPath } = await import("./boards.js");
+  if (currentOrg()) return readBoardsFile([join(HARNESS_DIR, "boards.json"), userBoardsPath()]);
   return readBoardsFile(process.env.HARNESS_DIR ? [join(HARNESS_DIR, "boards.json")] : [join(LOCAL_HARNESS, "boards.json"), userBoardsPath()]);
 };
 const boardsText = async () => (await boardsFile()).text;
 
-/** O que a leitura em disco precisa ter em comum com a de agora para servir. */
 const epicsKey = async (): Promise<string> => `${(await activeEpicSource())?.id ?? ""}\n${await boardsText()}`;
 
-/** Os épicos do quadro em uso. A leitura leva segundos, então a última boa fica em disco e a tela abre com ela. */
 const openEpics = () =>
   new SlowValue(async () => {
     const source = await activeEpicSource();
@@ -250,14 +233,12 @@ const openEpics = () =>
 let epicsRead = openEpics();
 let epicsSeeded: Promise<void> | undefined;
 
-/** A última leitura boa de outra abertura, se o quadro e a conta ainda são os mesmos. */
 async function seedEpics(): Promise<void> {
   const saved = await readFile(EPICS_PATH, "utf8").then((t) => JSON.parse(t) as { at: number; of: string; epics: import("./epics.js").EpicProgress[] }).catch(() => undefined);
   if (epicsRead.value || !Array.isArray(saved?.epics) || saved.of !== (await epicsKey())) return;
   Object.assign(epicsRead, { value: saved, at: saved.at });
 }
 
-/** As conexões podem ter mudado: nada do que foi lido da conta anterior continua na tela. */
 async function forgetBoardReads(): Promise<void> {
   await reloadConfigEnv();
   epicsRead = openEpics();
@@ -268,12 +249,10 @@ async function forgetBoardReads(): Promise<void> {
 const commitsRead = new SlowValue(() => recentCommits(process.cwd()), 10_000);
 const mcpUsersRead = new SlowValue(async () => (await loadAgents(join(HARNESS_DIR, "agents"))).flatMap((a) => (a.mcp ? [{ agent: a.name, allow: a.mcp }] : [])), 10_000);
 
-/** Quanto o retrato do Maestro espera pelo Jira antes de sair com a última leitura boa. */
 const JIRA_WAIT_MS = 15_000;
 
 let factsReader: ReturnType<typeof import("./card-facts.js").cardFactsReader> | undefined;
 
-/** Movimentação, PR e impedimento dos cards abertos, para o retrato do Maestro e do coordenador. */
 async function loadCardFacts(data: import("./tui.js").TuiData): Promise<import("./card-facts.js").CardFacts> {
   const { cardFactsReader } = await import("./card-facts.js");
   if (!factsReader) {
@@ -284,13 +263,11 @@ async function loadCardFacts(data: import("./tui.js").TuiData): Promise<import("
   return factsReader((data.epics ?? []).flatMap((e) => [e.epic.key, ...(e.open ?? []).map((c) => c.key)]), data.questions ?? []);
 }
 
-/** `scrum.json`, ou nada quando a cobrança de cards não foi configurada. */
 async function scrumConfig(): Promise<import("./scrum.js").ScrumConfig | undefined> {
   const text = await readFile(join(HARNESS_DIR, "scrum.json"), "utf8").catch(() => "");
   return text.trim() ? (await import("./scrum.js")).parseScrum(JSON.parse(text)) : undefined;
 }
 
-/** Os cards atrás do trabalho. Leitura que falhou lança: meia leitura viraria cobrança errada. */
 async function readGaps(cfg: import("./scrum.js").ScrumConfig): Promise<import("./scrum.js").Gap[]> {
   const { findGaps } = await import("./scrum.js");
   const board = await loadBoardData({ jiraWaitMs: JIRA_WAIT_MS });
@@ -302,12 +279,9 @@ async function readGaps(cfg: import("./scrum.js").ScrumConfig): Promise<import("
 
 let deliveriesRead: Promise<SlowValue<import("./deliveries.js").Deliveries> | undefined> | undefined;
 
-/** De onde as PRs podem vir e quem as revisa. */
 const pullConfig = async (): Promise<import("./revisor.js").RevisorConfig> => pullScope(await loadConfig(), await harnessJson("revisor.json"));
-/** O mesmo para o que roda ao fundo: arquivo com erro aparece na aba Revisor, e não derruba o painel. */
 const quietPullConfig = async (): Promise<import("./revisor.js").RevisorConfig> => pullConfig().catch(async () => pullScope(await loadConfig(), {}));
 
-/** As PRs da linha do tempo. Sem organização não há busca: ela varreria o GitHub inteiro. */
 async function openDeliveries(): Promise<SlowValue<import("./deliveries.js").Deliveries> | undefined> {
   const { deliveriesReader, epicsOf } = await import("./deliveries.js");
   const { KeyedReader } = await import("./card-facts.js");
@@ -326,11 +300,6 @@ async function openDeliveries(): Promise<SlowValue<import("./deliveries.js").Del
 
 const childrenReads = new Map<string, SlowValue<import("./tracker.js").TrackerIssue[]>>();
 
-/**
- * Dados do dashboard (board/TUI): runs locais + commits + épicos do tracker +
- * detalhe do épico aberto. Com `background`, nada de rede segura a resposta:
- * vem o último valor lido, e o novo aparece na próxima chamada.
- */
 async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; background?: boolean }): Promise<import("./tui.js").TuiData> {
   let epics: import("./epics.js").EpicProgress[] | undefined;
   let boards: import("./boards.js").BoardStatus[] | undefined;
@@ -348,7 +317,6 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
       if (late) unread.push(`${late}${epicsRead.value ? `; os épicos acima são da leitura das ${new Date(epicsRead.at).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : ""}`);
     }
     ({ epics, boards } = { boards: undefined, ...epicsRead.value });
-    // boards.json com erro precisa aparecer: a pessoa acabou de editá-lo.
     if (epicsRead.error?.startsWith("boards.json")) boards = [{ projeto: "", nome: "boards.json", error: epicsRead.error }];
   }
   for (const b of boards ?? []) if (b.error && b.projeto) unread.push(`quadro ${b.nome}: ${b.error}`);
@@ -394,14 +362,12 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
 
 let diffCache: { at: number; diff: Promise<import("./tui/detail-data.js").WorkDiff> } | undefined;
 
-/** O diff do diretório de trabalho pra aba [2]; o quadro recarrega a cada 1s e o git não precisa. */
 async function workDiff(): Promise<import("./tui/detail-data.js").WorkDiff> {
   const { readWorkDiff } = await import("./tui/detail-data.js");
   if (!diffCache || Date.now() - diffCache.at > 3_000) diffCache = { at: Date.now(), diff: readWorkDiff(process.cwd()) };
   return diffCache.diff;
 }
 
-/** Aprova ou rejeita um run parado no gate: o caminho único dos comandos approve/reject e da aba [2] da TUI. */
 async function decide(request: import("./tui.js").RunDecision & { commitMessage?: string }): Promise<string> {
   const { TraceStore } = await import("./trace.js");
   const { defaultCommit } = await import("./commit.js");
@@ -415,7 +381,6 @@ async function decide(request: import("./tui.js").RunDecision & { commitMessage?
   }
 }
 
-/** `HARNESS_HOLD=0`: a fila anda mesmo com a máquina sobrecarregada. */
 const machineNote = (): string => (process.env.HARNESS_HOLD === "0" ? "" : machineContext(machineInfo()));
 
 const foldersContext = (dirs: Record<string, string>): string =>
@@ -424,19 +389,13 @@ const foldersContext = (dirs: Record<string, string>): string =>
 const waitingContext = (waiting: { id: string; agent: string; epic?: string; card?: string; why: string }[]): string =>
   waiting.length ? `\n\nJÁ DESPACHADOS, ESPERANDO A VEZ (não despache de novo):\n${waiting.map((w) => `- ${w.id} · ${w.agent} · ${w.card ?? w.epic ?? "sem épico"} · ${w.why}`).join("\n")}` : "";
 
-/** O time desta sessão: o escalonador e um coordenador por épico. */
 interface Team {
   dispatch(actions: MaestroAction[], viaCoordinator: boolean): Promise<string[]>;
-  /** Fala direta com o coordenador, a partir da conversa dele. */
   order(epic: string, message: string, root: string): Promise<void>;
-  /** Recado ao coordenador em atividade; falso quando não há quem leia. */
   nudge(epic: string, message: string): boolean;
   waiting(): ReturnType<Scheduler["waiting"]>;
-  /** Retoma quem o último fechamento interrompeu; devolve quem voltou. */
   reopen(): Promise<string[]>;
-  /** A importância dos épicos mudou: a fila se reordena. */
   prioritize(next: Priorities): void;
-  /** O harness vai sair: guarda a fila como está e não começa mais ninguém. */
   close(): void;
   idle(): Promise<void>;
 }
@@ -457,7 +416,6 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
     if (!pending) return;
     const epics: import("./pending.js").Pending = {};
     const of = (epic: string) => (epics[epic] ??= { waiting: [], news: [] });
-    // Quem retoma uma conversa já volta pelo próprio registro.
     for (const { epic, agent, card, task, resume } of scheduler.waiting()) if (epic && !resume) of(epic).waiting.push({ agent, card, task });
     for (const { epic, news } of coordinators.unread()) of(epic).news.push(...news);
     pending.save(epics);
@@ -479,8 +437,6 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
   };
 
   let priorities: Priorities = await loadPriorities(PRIORITY_PATH);
-  // Nada avisa quando a máquina alivia: enquanto houver fila, confere de tempos em tempos.
-  // Na mesma volta, quem espera um agente cujo provider saiu do ar deixa a fila em vez de ficar preso.
   setInterval(() => void scheduler.sweep().then(() => scheduler.poke()), 10_000).unref();
 
   const scheduler = new Scheduler({
@@ -496,7 +452,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
     onChange: () => savePending(),
     gone: async ({ action }) => unavailable((await loadAgents(join(HARNESS_DIR, "agents"))).find((a) => a.name === action.agent), getProvider),
     onSettled: ({ job, record, error, dropped, continues }) => {
-      if (record && runOutcome(record) === "cancelled") return; // quem cancelou foi a pessoa: ninguém decide por cima
+      if (record && runOutcome(record) === "cancelled") return;
       const { agent, epic, card, task } = job.action;
       const extra = [
         `Parte do plano: ${job.id}${job.dir ? `, em ${job.dir}` : ""}.`,
@@ -505,7 +461,6 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       ].join(" ");
       const startedAt = new Date().toISOString();
       const shown: RunRecord = record ?? { id: `${startedAt.replace(/[:.]/g, "-")}-${agent}`, agent, epic, card, task, provider: "", mode: "dispatch", startedAt, durationMs: 0, exitCode: 1, output: `não começou: ${error}` };
-      // Sem registro, o motivo só passaria pela conversa: gravado, ele fica na aba Atenção.
       if (!record) void loadAgents(join(HARNESS_DIR, "agents")).then((all) => saveRun({ ...shown, provider: all.find((a) => a.name === agent)?.provider ?? "" }), () => saveRun(shown));
       if (coordinators.leads(epic)) coordinators.news(epic!, agentDoneMessage(shown, extra), job.state === "failed");
       else if (!continues) opts.report({ record: shown, extra });
@@ -569,7 +524,6 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       const byEpic = new Map<string, MaestroAction[]>();
       for (const a of actions) if (a.epic) byEpic.set(a.epic, [...(byEpic.get(a.epic) ?? []), a]);
       const orders = [...byEpic].map(async ([epic, list]) => {
-        // Despacho direto dentro de um épico vira ordem ao coordenador dele: é ele quem comanda o time.
         const text = list.map((a) => (a.agent === COORDINATOR ? a.task : `${a.agent}${a.card ? ` no ${a.card}` : ""}: ${a.task}`)).join("\n\n");
         try {
           await coordinators.order(epic, text);
@@ -589,7 +543,6 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       const found = interruptedRuns(recordsOf(source, records), Date.now()).filter(({ last }) => agents.some((a) => a.name === last.agent));
       const me = { pid: process.pid, start: processStart(process.pid) ?? "" };
       for (const item of found) {
-        // Dono morto à força: o agente pode ter sobrado, e dois não podem mexer na mesma pasta.
         if (item.last.status === "running") await cancelRunById(RUNS_DIR, item.last.id);
         const saved = asSaved(item.last);
         item.last = { ...saved, status: saved.status === "running" ? "cancelled" : saved.status, retry: undefined, interrupted: true, resumer: me };
@@ -603,7 +556,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
         if (root) coordinators.adopt(last.epic!, root);
       }
       const births = scheduler.add(workers.map(({ root, last }) => {
-        const talks = !blockedReason(last); // sem a conversa guardada, a tarefa recomeça
+        const talks = !blockedReason(last);
         return {
           action: { agent: last.agent, epic: last.epic, card: last.card, task: talks ? reopenMessage() : last.task },
           writes: !agents.find((a) => a.name === last.agent)?.readOnly,
@@ -611,8 +564,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
           resume: talks ? root : undefined,
         };
       }));
-      for (const birth of births) birth.catch(() => {}); // o motivo chega pelo onSettled
-      // O coordenador volta se foi interrompido ou se sobrou fila ou notícia no épico dele: é ele quem decide o que ainda vale.
+      for (const birth of births) birth.catch(() => {});
       const left = agents.some((a) => a.name === COORDINATOR) ? await takePending(PENDING_DIR, Date.now(), MAX_AGE_MS) : {};
       const leads = new Map(found.filter((f) => f.last.agent === COORDINATOR).map((f) => [f.last.epic!, f]));
       const woken = [...new Set([...leads.keys(), ...Object.keys(left).filter((epic) => source?.owns(epic) ?? true)])];
@@ -643,14 +595,8 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
   };
 }
 
-/** O time da TUI aberta neste processo, se houver uma. */
 let liveTeam: Team | undefined;
 
-/**
- * O Maestro da TUI e do comando `maestro`: monta o retrato vivo,
- * conversa pelo provedor do agente maestro e EXECUTA os despachos
- * que ele emitir (pelo caminho normal, registrados como runs).
- */
 async function maestroAnswer(
   message: string,
   history: import("./tui.js").ChatEntry[],
@@ -665,7 +611,6 @@ async function maestroAnswer(
   if (!availability.ok) throw new Error(`Maestro indisponível: provedor ${provider.id} — ${availability.detail}`);
   const data = await loadBoardData({ jiraWaitMs: JIRA_WAIT_MS });
   const cards = await loadCardFacts(data);
-  // Épico oculto sai do retrato, a não ser que ainda tenha agente trabalhando nele.
   const hidden = (data.hidden ?? []).filter((key) => !data.records.some((r) => r.epic === key && r.status === "running" && !r.orphan));
   data.epics = data.epics?.filter((e) => !hidden.includes(e.epic.key));
   let context = buildMaestroContext({ epics: data.epics, records: data.records.filter((r) => !hidden.includes(r.epic ?? "")), v2runs: data.v2runs, cards, board: data.source, org: (await quietPullConfig()).org, unread: data.unread }) + hiddenContext(data.hidden ?? []);
@@ -682,26 +627,22 @@ async function maestroAnswer(
     const preset = await loadPreset(HARNESS_DIR);
     context += teamsContext(teams, preset.epicTeamRules, (data.epics ?? []).map((e) => ({ key: e.epic.key, summary: e.epic.summary })));
   } catch {
-    // sem preset instalado, o Maestro trabalha só com o board
   }
   try {
     const { discoverPlugins, pluginsContext } = await import("./plugins.js");
     context += pluginsContext(await discoverPlugins());
   } catch {
-    // sem plugins do Claude Code, o retrato segue sem o bloco
   }
   try {
     const { AiMemoryClient, memoryContext } = await import("./aimemory.js");
     context += await memoryContext(new AiMemoryClient(), (data.epics ?? []).map((e) => e.epic.key));
   } catch {
-    // sem o BRAIN (ai-memory), o Maestro trabalha com a memória local
   }
   try {
     const { parseIdeias, ideiasContext } = await import("./ideias.js");
     const { readFile } = await import("node:fs/promises");
     context += ideiasContext(parseIdeias(await readFile(join(HARNESS_DIR, "IDEIAS.md"), "utf8").catch(() => "")));
   } catch {
-    // sem IDEIAS.md, nada a pesar
   }
   const { loadQuestions, questionsContext, updateQuestions } = await import("./questions.js");
   context += questionsContext(await loadQuestions(QUESTIONS_PATH));
@@ -716,7 +657,7 @@ async function maestroAnswer(
     if (provider.id === refused) throw err;
     return ask();
   });
-  if (opts?.live?.closed) return reply; // a TUI fechou enquanto o Maestro pensava: despacho sem tela não sai
+  if (opts?.live?.closed) return reply;
   const notes: string[] = questions.asked.map((q) => `- ❓ ${q.text} (responda aqui, ou com s/n na aba Atenção)`);
   if (questions.asked.length || questions.solved.length) await updateQuestions(QUESTIONS_PATH, questions).catch(() => {});
   if (ideias.length) {
@@ -731,23 +672,16 @@ async function maestroAnswer(
       }
       await writeFile(path, maskSecrets(md));
     } catch {
-      // registrar ideia nunca quebra a conversa
     }
   }
   const team = opts?.team ?? (await createTeam({ live: opts?.live, report: ({ record }) => console.log(`\n[${record.agent}${record.epic ? ` · ${record.epic}` : ""}]\n${record.output}`) }));
   notes.push(...(await team.dispatch(actions.map((a) => resolveTarget(a, data.epics)), hasCoordinator)));
-  // Fora da TUI o processo acaba junto com a resposta: ela espera o time terminar.
   if (!opts?.team) await team.idle();
   const full = notes.length ? `${reply}\n\n${notes.join("\n")}`.trim() : reply;
   await logMaestro(logPath, { role: "maestro", text: full });
   return full;
 }
 
-/**
- * A linha de comando da TUI (`:`): roda o comando do harness sem sair
- * do dashboard. Comandos comuns executam como processo filho com a
- * saída capturada; o `connect` (wizard interativo) recebe o terminal.
- */
 async function tuiCommand(line: string): Promise<import("./tui.js").CommandResult> {
   const { parseCommandLine, isInteractiveCommand, runCaptured } = await import("./executor.js");
   const argv = parseCommandLine(line);
@@ -768,7 +702,6 @@ async function tuiCommand(line: string): Promise<import("./tui.js").CommandResul
   return { output: result.exitCode === 0 ? result.output : `${result.output}\n⚠ saiu com código ${result.exitCode}` };
 }
 
-/** A tecla x do detalhe, depois do sim: cancela exatamente o run que a pergunta nomeou. */
 async function cancelRun(runId: string): Promise<string> {
   const target = (await readAllRuns()).find((r) => r.id === runId);
   const result = await cancelRunById(RUNS_DIR, runId);
@@ -781,10 +714,8 @@ async function cancelRun(runId: string): Promise<string> {
   return `⛔ Cancelando ${what}\n${how} O run aparece como cancelado quando o agente sair.\nPra retomar: despache de novo pelo Maestro (i) ou pela linha de comando (:).`;
 }
 
-/** O canal vivo da TUI aberta neste processo, se houver uma. */
 let liveHub: LiveHub | undefined;
 
-/** Nenhum agente sobrevive ao harness: nega os pedidos pendentes e encerra os deste processo e os dos comandos que a TUI abriu. */
 async function shutdown(): Promise<number> {
   liveTeam?.close();
   mcpHub?.close();
@@ -794,7 +725,6 @@ async function shutdown(): Promise<number> {
   return runs + commands;
 }
 
-/** Ctrl+C, kill ou terminal fechado: encerra os agentes em ordem. O segundo sinal sai na hora (o SIGKILL dos agentes ainda roda). */
 function stopAgentsOnSignals(): void {
   let asked = false;
   for (const [name, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
@@ -806,7 +736,6 @@ function stopAgentsOnSignals(): void {
   }
 }
 
-/** O que a conversa sugere: agentes do harness e arquivos do projeto (os ignorados pelo git ficam fora). */
 async function loadCompletion(): Promise<import("./tui/complete.js").CompletionSource> {
   const { execFile } = await import("node:child_process");
   const files = await new Promise<string[]>((done) =>
@@ -816,7 +745,6 @@ async function loadCompletion(): Promise<import("./tui/complete.js").CompletionS
   return { files, agents };
 }
 
-/** Os arquivos do run para a árvore do épico; sem commit só entra se ninguém trabalhou na pasta depois dele. */
 async function loadFiles(run: RunRecord): Promise<import("./filetree.js").AgentFiles> {
   const { loadAgentFiles } = await import("./filetree.js");
   const { TranscriptReader } = await import("./transcript.js");
@@ -824,7 +752,6 @@ async function loadFiles(run: RunRecord): Promise<import("./filetree.js").AgentF
   return loadAgentFiles(run, new TranscriptReader(join(RUNS_DIR, `${run.id}.jsonl`)).read(), run.status === "running" || !later);
 }
 
-/** As etapas do time para o diagrama; sem o arquivo, o diagrama segue a ordem em que os agentes apareceram. */
 async function loadFlow(): Promise<import("./flow.js").FlowStage[] | undefined> {
   const text = await readFile(join(HARNESS_DIR, "fluxo.json"), "utf8").catch(() => undefined);
   if (text === undefined) return undefined;
@@ -834,7 +761,6 @@ async function loadFlow(): Promise<import("./flow.js").FlowStage[] | undefined> 
 
 let sharedMemory: { at: number; ok: boolean } | undefined;
 
-/** O texto das abas Ideias, Memória e Agentes da TUI. */
 async function loadInfo(): Promise<string> {
   const { memoriaPage } = await import("./info.js");
   const agents = await loadAgents(join(HARNESS_DIR, "agents"));
@@ -855,12 +781,10 @@ async function loadInfo(): Promise<string> {
   return memoriaPage({ lessons, skills, agents, records, dirs: await loadWorkdirs(), shared: sharedMemory.ok, skillsPath });
 }
 
-/** Onde cada épico ou card é trabalhado; sem o arquivo, todos rodam na pasta em que o harness abriu. */
 async function loadWorkdirs(): Promise<Record<string, string>> {
   return JSON.parse(await readFile(join(HARNESS_DIR, "workdirs.json"), "utf8").catch(() => "{}")) as Record<string, string>;
 }
 
-/** Os plugins que o agente do run declara, para a continuação carregar os mesmos. */
 async function agentPluginDirs(record: RunRecord): Promise<string[] | undefined> {
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), record.agent).catch(() => undefined);
   if (!agent?.plugins?.length) return undefined;
@@ -868,25 +792,23 @@ async function agentPluginDirs(record: RunRecord): Promise<string[] | undefined>
   return resolvePluginDirs(await discoverPlugins(), agent.plugins).dirs;
 }
 
-/** As conexões MCP deste harness aberto e o canal por onde os agentes as usam. */
 let mcpHub: { pool: import("./mcp.js").McpPool; path?: string; close: () => void } | undefined;
 
 async function openMcpHub(): Promise<NonNullable<typeof mcpHub>> {
   const { discoverMcp, McpPool } = await import("./mcp.js");
   const { openHub } = await import("./mcp-hub.js");
   const pool = new McpPool(await discoverMcp({ harnessDir: HARNESS_DIR }));
-  const hub = await openHub(pool).catch(() => undefined); // sem o canal, cada agente abre os servidores que usa
+  const hub = await openHub(pool).catch(() => undefined);
   return (mcpHub = { pool, path: hub?.path, close: () => (hub?.close(), pool.close()) });
 }
 
-/** O acesso MCP declarado por um agente, igual para qualquer provider. O comando do portão leva só nomes, nunca credencial. */
 async function mcpAccess(allow: string[] = []): Promise<import("./mcp.js").McpAccess | undefined> {
   const { discoverMcp, McpGateway, onlyCentral } = await import("./mcp.js");
   const only = await onlyCentral(HARNESS_DIR);
   if (!allow.length) return only ? { only, open: () => new McpGateway([], []) } : undefined;
   const defs = await discoverMcp({ harnessDir: HARNESS_DIR });
   const used = new Set(allow.map((a) => a.split("/")[0]));
-  const vars = new Set(["HARNESS_DIR", "DOCKER_HOST", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "HARNESS_MCP_TOKENS", ...defs.filter((d) => used.has(d.name)).flatMap((d) => d.vars)]);
+  const vars = new Set(["HARNESS_DIR", "HARNESS_ORG", "DOCKER_HOST", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "HARNESS_MCP_TOKENS", ...defs.filter((d) => used.has(d.name)).flatMap((d) => d.vars)]);
   const hub = mcpHub;
   return {
     only,
@@ -899,7 +821,6 @@ async function agentMcp(record: RunRecord): Promise<import("./mcp.js").McpAccess
   return mcpAccess((await loadAgent(join(HARNESS_DIR, "agents"), record.agent).catch(() => undefined))?.mcp);
 }
 
-/** Abre um endereço no navegador da pessoa, sem passar pelo shell. */
 function openInBrowser(url: string): void {
   if (!/^https?:/.test(url)) return;
   spawn(process.platform === "darwin" ? "open" : "xdg-open", [url], { stdio: "ignore", detached: true }).on("error", () => {}).unref();
@@ -914,7 +835,6 @@ const harnessJson = async <T>(file: string): Promise<T> => {
   }
 };
 
-/** O leitor de logs, com o servidor do Grafana conectado só no primeiro uso. */
 async function openLogs(): Promise<{ reader: import("./logs.js").LogReader; close: () => void }> {
   const { DEFAULT_LOGS, LogReader } = await import("./logs.js");
   const { discoverMcp, McpGateway } = await import("./mcp.js");
@@ -923,24 +843,20 @@ async function openLogs(): Promise<{ reader: import("./logs.js").LogReader; clos
   return { reader: new LogReader(() => gateway.client(config.servidor), config), close: () => gateway.close() };
 }
 
-/** Sem terminal interativo, o estado das conexões em texto. */
 async function printConnections(): Promise<void> {
   const { checkAll } = await import("./connections/catalog.js");
   const { connectionReport } = await import("./connections/report.js");
   console.log(connectionReport(await checkAll()));
 }
 
-/** Marca o comando que o painel abriu por cima dele: ao terminar, a pessoa já volta para lá. */
 const INSIDE_PANEL = "HARNESS_INSIDE_PANEL";
 
-/** A tela de conexões e, se a pessoa pedir, o painel em seguida. */
 async function connectThenOpen(): Promise<void> {
   const { runConnect } = await import("./tui/connect/app.js");
   const insidePanel = process.env[INSIDE_PANEL] === "1";
   if ((await runConnect({ insidePanel })) === "panel" && !insidePanel) await openDashboard();
 }
 
-/** O destino de quem abre o harness: o dashboard TUI (ou o board estático sem TTY). */
 async function openDashboard(): Promise<void> {
   if (process.stdout.isTTY) {
     const { runTui } = await import("./tui.js");
@@ -948,7 +864,6 @@ async function openDashboard(): Promise<void> {
     const { SessionStore, continueRun, withMaestroTranscript } = await import("./tui/session-data.js");
     const { openTranscript } = await import("./transcript.js");
     const live = (liveHub = new LiveHub());
-    // Uma transcrição do main por abertura da TUI: é o que o Maestro também lembra da conversa.
     const mainPath = join(RUNS_DIR, "..", "maestro", `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}.jsonl`);
     const mainLog = openTranscript(mainPath);
     const store = new SessionStore(RUNS_DIR, mainPath);
@@ -1076,7 +991,6 @@ async function openDashboard(): Promise<void> {
     logs.close();
     const stopped = await shutdown();
     if (stopped) console.log(`[harness] ${stopped} agente(s) interrompido(s) na saída. Quem trabalhava num épico volta quando você abrir de novo.`);
-    // Tudo já foi encerrado em ordem: uma leitura de rede pendente não segura o terminal da pessoa.
     process.exit(0);
   } else {
     const data = await loadBoardData();
@@ -1097,7 +1011,6 @@ async function main() {
       !["--provider", "--model", "--epic", "--k", "--agent", "--verify", "--max-attempts", "--budget", "--message", "--allow", "--harness", "--nivel", "--desde", "--texto", "--limite", "--filtro"].includes(rest[i - 1]),
   );
 
-  // Sem comando: o painel. Sem o essencial (uma IA e o quadro), as conexões vêm antes.
   if (!cmd) {
     const { readyLocally } = await import("./connections/catalog.js");
     if (!process.stdin.isTTY) return printConnections();
@@ -1225,8 +1138,6 @@ async function main() {
       const title = isKey ? restText || first : [first, restText].filter(Boolean).join(" ");
       if (!title) throw new Error(`Uso: gaqno-harness work <KEY|título> [--agent dev] [--verify "npm test"]`);
 
-      // Context Loader: o item do BOARD ATIVO (Jira, GitHub Projects…)
-      // vira contexto do Planner.
       let context = "";
       const tracker = new JiraRestTracker(jiraConfigFromEnv());
       const { createBoardProvider, STATUS_LABEL } = await import("./boardprovider.js");
@@ -1248,7 +1159,6 @@ async function main() {
       const agent = await loadAgent(join(HARNESS_DIR, "agents"), agentName);
       const skillTexts: string[] = [];
       for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
-      // Item rejeitado no gate: o motivo do humano entra no plano e em cada passo da nova tentativa.
       const { lastRejection } = await import("./tui/detail-data.js");
       const rejection = isKey ? await lastRejection(store, itemKey) : undefined;
       if (rejection) {
@@ -1336,7 +1246,6 @@ async function main() {
       }
       const result = await cancelRunById(RUNS_DIR, runId);
       if (result === "requested") {
-        // O dono é outro processo: só afirma que cancelou depois de o record fechar.
         const closed = await waitClosed(RUNS_DIR, runId, 10_000);
         console.log(closed ? `⛔ Run ${runId} cancelado.` : `Pedido feito, mas o dono do run ${runId} ainda não respondeu. Confira com: gaqno-harness status`);
         if (!closed) process.exitCode = 1;
@@ -1492,6 +1401,16 @@ async function main() {
       const message = positional.join(" ");
       if (!message) throw new Error(`Uso: gaqno-harness maestro "<mensagem>"`);
       console.log(await maestroAnswer(message, []));
+      break;
+    }
+    case "orgs": {
+      const orgs = await listOrgs();
+      if (!orgs.length) console.log("Nenhuma organização separada. Crie uma com: gaqno-harness --org <nome>");
+      for (const { name, config } of orgs) {
+        const { jira, github, org } = await loadConfig(config);
+        const board = jira ? `Jira ${jira.project ?? jira.baseUrl}` : github ? `GitHub Projects ${github.owner}` : "sem quadro";
+        console.log(`${name === currentOrg() ? "●" : "○"} ${name} · ${board} · ${org ? `PRs de ${org}` : "sem organização de PRs"}`);
+      }
       break;
     }
     case "boards": {

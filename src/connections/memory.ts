@@ -9,7 +9,6 @@ import type { Connection, Step, Terminal } from "./types.js";
 
 const answers = (): Promise<boolean> => new AiMemoryClient().available().catch(() => false);
 
-/** Agentes em que o `setup` mantém o endereço antigo quando a porta muda. */
 const KEEPS_OLD_ADDRESS = [
   { command: "claude", id: "claude-code" },
   { command: "opencode", id: "open-code" },
@@ -23,7 +22,6 @@ async function updateAddress(terminal: Terminal, binary: string): Promise<void> 
   }
 }
 
-/** O que o `setup` exige e não resolve sozinho: a configuração, os arquivos dos agentes e uma porta livre. */
 async function prepare(terminal: Terminal, binary: string): Promise<number | undefined> {
   if (!existsSync(join(memoryDataDir(), "hooks"))) {
     terminal.say("Baixando os arquivos que ligam os agentes à memória…");
@@ -35,7 +33,6 @@ async function prepare(terminal: Terminal, binary: string): Promise<number | und
   return port;
 }
 
-/** O `setup` do ai-memory mostra o que vai mudar e pede a confirmação dele. */
 async function turnOn(terminal: Terminal): Promise<void> {
   const binary = await aiMemoryBinary();
   if (!binary) throw new Error("o ai-memory não foi encontrado depois de instalado");
@@ -62,7 +59,6 @@ const installMemory: Step = {
   },
 };
 
-/** O BRAIN é opcional: sem ele, o harness usa a memória local. */
 export const memoryConnection: Connection = {
   id: "ai-memory",
   label: "BRAIN",

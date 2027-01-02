@@ -46,7 +46,6 @@ describe("o servidor da memória", () => {
 });
 
 describe("ligar a memória", () => {
-  /** Um ai-memory de mentira: fora do ar até o `setup` rodar. */
   async function turnOn(dir: string) {
     const bin = mkdtempSync(join(tmpdir(), "harness-bin-"));
     for (const name of ["ai-memory", "claude"]) {

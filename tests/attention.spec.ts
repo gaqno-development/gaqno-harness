@@ -19,7 +19,7 @@ const record = (partial: Partial<RunRecord>): RunRecord => ({
 });
 const v2 = (partial: Partial<HarnessRun>): HarnessRun => ({
   runId: "v",
-  itemKey: "MTPLK-1",
+  itemKey: "PROJX-1",
   title: "título",
   state: "done",
   attempt: 1,

@@ -54,19 +54,19 @@ describe("diffLines (redraw por diferença — performance)", () => {
 
 describe("layout em duas colunas (diagramação)", () => {
   const epic: EpicProgress = {
-    epic: { key: "MTPLK-1", summary: "Nova tela de Campanhas", status: "Em desenvolvimento", type: "Epic", category: "indeterminate", created: "2026-12-10T10:00:00.000Z", updated: "2026-12-29T10:00:00.000Z" },
+    epic: { key: "PROJX-1", summary: "Nova tela de Campanhas", status: "Em desenvolvimento", type: "Epic", category: "indeterminate", created: "2026-12-10T10:00:00.000Z", updated: "2026-12-29T10:00:00.000Z" },
     childrenTotal: 10,
     childrenDone: 3,
   };
   const record: RunRecord = {
-    id: "1", agent: "dev", provider: "claude-code", mode: "dispatch", epic: "MTPLK-1", task: "t",
+    id: "1", agent: "dev", provider: "claude-code", mode: "dispatch", epic: "PROJX-1", task: "t",
     startedAt: new Date().toISOString(), durationMs: 1000, exitCode: 0, costUsd: 1.5, tokensUsed: 900, output: "",
   };
   const data: TuiData = { records: [record], commits: [], epics: [epic] };
 
   it("tela larga (150): providers viram painel lateral, na mesma linha da tabela", () => {
     const out = renderTui(data, initialTuiState(), Date.now(), 150);
-    const shared = out.split("\n").some((line) => line.includes("MTPLK-1") && line.includes("claude-code"));
+    const shared = out.split("\n").some((line) => line.includes("PROJX-1") && line.includes("claude-code"));
     expect(shared).toBe(true);
   });
 

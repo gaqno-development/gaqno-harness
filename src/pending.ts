@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { processStart } from "./children.js";
 import { excerpt } from "./maestro.js";
 
-/** O que só existia na memória do harness: quem esperava a vez e as notícias que o coordenador ainda não leu. */
 export interface PendingEpic {
   waiting: { agent: string; card?: string; task: string }[];
   news: string[];
@@ -21,11 +20,9 @@ interface PendingFile {
 
 export interface PendingStore {
   save(epics: Pending): void;
-  /** O harness está saindo: vale o último retrato, não o time sendo desmontado. */
   freeze(): void;
 }
 
-/** Um arquivo por janela aberta, regravado só quando muda. Síncrono porque o processo pode cair em seguida. */
 export function openPending(dir: string): PendingStore {
   const path = join(dir, `${process.pid}.json`);
   let last = "{}";
@@ -44,21 +41,18 @@ export function openPending(dir: string): PendingStore {
         }
         last = text;
       } catch {
-        // disco cheio ou sem permissão: o trabalho em curso não pode parar por causa disto
       }
     },
     freeze: () => void (frozen = true),
   };
 }
 
-/** Recolhe o que janelas já fechadas deixaram, sem o que passou da idade. Cada arquivo só é entregue uma vez. */
 export async function takePending(dir: string, now: number, maxAgeMs: number): Promise<Pending> {
   const all: Pending = {};
   for (const name of (await readdir(dir).catch(() => [] as string[])).filter((f) => f.endsWith(".json"))) {
     const path = join(dir, name);
     const file = await readFile(path, "utf8").then((t) => JSON.parse(t) as PendingFile).catch(() => undefined);
-    if (file && processStart(file.pid) === file.start) continue; // a janela dona ainda está aberta
-    // Duas janelas abrindo juntas: só quem consegue apagar fica com ele.
+    if (file && processStart(file.pid) === file.start) continue;
     if (!(await rm(path).then(() => true, () => false))) continue;
     if (!file || now - file.at > maxAgeMs) continue;
     for (const [epic, { waiting, news }] of Object.entries(file.epics ?? {})) {

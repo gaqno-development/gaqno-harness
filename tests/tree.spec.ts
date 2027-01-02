@@ -27,14 +27,14 @@ const record = (partial: Partial<RunRecord>): RunRecord => ({
 describe("epicTree (filhas com os subagentes embaixo)", () => {
   it("run entra na filha quando a tarefa cita a chave dela ou o run é da filha", () => {
     const tree = epicTree(
-      [child("MTPLK-11"), child("MTPLK-12")],
+      [child("PROJX-11"), child("PROJX-12")],
       [
-        record({ epic: "MTPLK-1", task: "MTPLK-11: montar a grade", agent: "clara" }),
-        record({ epic: "MTPLK-12", task: "direto na filha", agent: "rafa" }),
-        record({ epic: "MTPLK-1", task: "tarefa do épico sem filha", agent: "dev" }),
+        record({ epic: "PROJX-1", task: "PROJX-11: montar a grade", agent: "clara" }),
+        record({ epic: "PROJX-12", task: "direto na filha", agent: "rafa" }),
+        record({ epic: "PROJX-1", task: "tarefa do épico sem filha", agent: "dev" }),
       ],
       [],
-      "MTPLK-1",
+      "PROJX-1",
     );
     expect(tree.children[0].runs.map((r) => r.agent)).toEqual(["clara"]);
     expect(tree.children[1].runs.map((r) => r.agent)).toEqual(["rafa"]);

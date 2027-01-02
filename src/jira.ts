@@ -1,13 +1,5 @@
 import type { Tracker, TrackerIssue } from "./tracker.js";
 
-/**
- * Adaptador Jira REST (API v3). Configuração só por ambiente, nada é
- * gravado em arquivo:
- *   JIRA_BASE_URL  ex.: https://suaempresa.atlassian.net
- *   JIRA_EMAIL     e-mail da conta Atlassian
- *   JIRA_API_TOKEN token gerado em id.atlassian.com (API tokens)
- *   HARNESS_BOARD  o quadro em uso; outro que não o Jira desliga este
- */
 export interface JiraConfig {
   baseUrl: string;
   email: string;
@@ -15,7 +7,7 @@ export interface JiraConfig {
 }
 
 export function jiraConfigFromEnv(env: NodeJS.ProcessEnv = process.env): JiraConfig | null {
-  if (env.HARNESS_BOARD && env.HARNESS_BOARD !== "jira") return null; // a pessoa usa outro quadro
+  if (env.HARNESS_BOARD && env.HARNESS_BOARD !== "jira") return null;
   const baseUrl = env.JIRA_BASE_URL?.replace(/\/$/, "");
   const email = env.JIRA_EMAIL;
   const token = env.JIRA_API_TOKEN;
@@ -23,7 +15,6 @@ export function jiraConfigFromEnv(env: NodeJS.ProcessEnv = process.env): JiraCon
   return { baseUrl, email, token };
 }
 
-/** Corpo de comentário no formato ADF mínimo (um parágrafo por linha do texto). */
 export function adfBody(text: string) {
   return {
     body: {
@@ -49,7 +40,6 @@ interface RawIssue {
   };
 }
 
-/** O bastante para subir de um card até o épico. */
 export interface ParentIssue {
   key: string;
   summary: string;
@@ -68,10 +58,6 @@ const toIssue = (raw: RawIssue): TrackerIssue => ({
   duedate: raw.fields.duedate,
 });
 
-/**
- * Troca cada segredo por *** na mensagem. Também a forma codificada em URL, que o servidor pode ecoar:
- * ali o %XX casa em qualquer caixa (%2f%2B); o literal segue exato. As mais longas primeiro, para a menor não cortar a maior ao meio.
- */
 export function maskSecrets(msg: string, secrets: string[]): string {
   const encoded = (s: string) =>
     new RegExp(encodeURIComponent(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%[0-9A-F]{2}/g, (m) => m.replace(/[A-F]/g, (c) => `[${c}${c.toLowerCase()}]`)), "g");
@@ -96,7 +82,6 @@ export class JiraRestTracker implements Tracker {
     if (!this.config) throw new Error(`Jira não configurado: ${this.configured().detail}.`);
     const { baseUrl, token } = this.config;
     const auth = Buffer.from(`${this.config.email}:${token}`).toString("base64");
-    // O motivo vai para a tela e para o stderr: nunca com a credencial, mesmo que o servidor a devolva.
     const fail = (why: string) => new Error(maskSecrets(`Jira em ${baseUrl} ${why}`, [token, auth]));
     let res: Response;
     try {
@@ -131,13 +116,11 @@ export class JiraRestTracker implements Tracker {
     return data.issues.map(toIssue);
   }
 
-  /** Os projetos que a conta enxerga, do mexido há menos tempo ao mais antigo. */
   async listProjects(): Promise<{ key: string; name: string }[]> {
     const data = (await this.call("/rest/api/3/project/search?orderBy=-lastIssueUpdatedTime&maxResults=100")) as { values: { key: string; name: string }[] };
     return data.values.map(({ key, name }) => ({ key, name }));
   }
 
-  /** Busca genérica por JQL — a base do BoardProvider do Jira. */
   async search(jql: string, maxResults = 50): Promise<TrackerIssue[]> {
     const data = (await this.call(
       `/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&fields=summary,status,issuetype,created,updated,duedate&maxResults=${maxResults}`,
@@ -145,7 +128,6 @@ export class JiraRestTracker implements Tracker {
     return data.issues.map(toIssue);
   }
 
-  /** Pai e nível de cada issue, em qualquer status. */
   async parents(keys: string[]): Promise<ParentIssue[]> {
     const jql = encodeURIComponent(`key in (${keys.join(", ")})`);
     const data = (await this.call(`/rest/api/3/search/jql?jql=${jql}&fields=summary,issuetype,parent&maxResults=100`)) as {

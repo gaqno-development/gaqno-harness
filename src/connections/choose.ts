@@ -2,7 +2,6 @@ import type { Terminal } from "./types.js";
 
 const MAX_SHOWN = 20;
 
-/** Lista numerada: um número escolhe, um texto filtra, vazio desiste. */
 export async function chooseFrom(terminal: Terminal, title: string, options: string[]): Promise<string | undefined> {
   let shown = options;
   for (;;) {

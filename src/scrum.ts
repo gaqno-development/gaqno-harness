@@ -7,27 +7,19 @@ import { runOutcome, type RunRecord } from "./types.js";
 import { parseVerdict } from "./verdict.js";
 import { WindowLock } from "./window-lock.js";
 
-/** As colunas de um projeto, na ordem do quadro, e até onde cada prova leva o card. */
 export interface BoardRules {
   ordem: string[];
-  /** Alguém já trabalhou no card. */
   trabalho?: string;
-  /** Há PR aberta ou em rascunho. */
   pr?: string;
-  /** Todas as PRs do card foram mescladas. */
   mesclada?: string;
 }
-/** `scrum.json` no diretório do harness: confere se o quadro acompanha o trabalho. */
 export interface ScrumConfig {
   ligado?: boolean;
-  /** O agente que confere a prova e move o card quando o coordenador não moveu. */
   agente: string;
   intervaloMin?: number;
-  /** Só os projetos listados são conferidos. */
   projetos: Record<string, BoardRules>;
 }
 
-/** Um card atrás do que as provas dizem. */
 export interface Gap {
   key: string;
   epic: string;
@@ -35,7 +27,6 @@ export interface Gap {
   status: string;
   to: string;
   why: string;
-  /** Muda quando a prova muda: a mesma situação é tratada uma vez só. */
   sign: string;
 }
 
@@ -52,7 +43,6 @@ export function parseScrum(raw: ScrumConfig): ScrumConfig {
 const label = (p: CardPull): string => `${p.repo.split("/")[1] ?? p.repo}#${p.number}`;
 const isOpen = (p: CardPull): boolean => p.state === "aberta" || p.state === "rascunho";
 
-/** Até onde as provas levam um card. Leitura que falhou ou veio pela metade não vira prova. */
 function proof(rules: BoardRules, runs: RunRecord[], pulls: Read<CardPulls> | undefined): { to: string; why: string; of: string } | undefined {
   const list = pulls?.value.list ?? [];
   const open = list.filter(isOpen);
@@ -60,14 +50,12 @@ function proof(rules: BoardRules, runs: RunRecord[], pulls: Read<CardPulls> | un
   const merged = list.filter((p) => p.state === "mesclada");
   if (merged.length && rules.mesclada && !open.length && !pulls?.value.partial) {
     const last = Math.max(...merged.map((p) => p.updatedAt));
-    // Trabalho começado depois do merge é parte que ainda não tem PR.
     if (!runs.some((r) => Date.parse(r.startedAt) > last)) return { to: rules.mesclada, why: `PRs mescladas e nenhuma aberta: ${merged.map((p) => `${label(p)} (para ${p.base})`).join(", ")}`, of: merged.map(label).sort().join("+") };
   }
   const worked = runs.at(-1);
   return worked && rules.trabalho ? { to: rules.trabalho, why: `${worked.agent} trabalhou nele em ${new Date(worked.startedAt).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}`, of: "trabalho" } : undefined;
 }
 
-/** Os cards abertos que ficaram para trás. Só aponta para a frente; coluna que o projeto não listou fica fora. */
 export function findGaps(cfg: ScrumConfig, data: { epics: EpicProgress[]; facts: CardFacts; records: RunRecord[]; writers: string[] }): Gap[] {
   return data.epics.flatMap(({ epic, childrenTotal, open }) =>
     (childrenTotal ? open ?? [] : [epic]).flatMap((card) => {
@@ -112,9 +100,7 @@ interface Entry {
 
 export interface ScrumDeps {
   cfg: ScrumConfig;
-  /** Lê o quadro e as provas; lança quando a leitura não é confiável. */
   gaps: () => Promise<Gap[]>;
-  /** Deixa o recado para o coordenador que está trabalhando; falso quando não há ninguém para ler. */
   nudge: (epic: string, message: string) => boolean;
   run: (task: string) => Promise<RunRecord | undefined>;
   closing: () => boolean;
@@ -124,15 +110,9 @@ export interface ScrumDeps {
 }
 
 const MAX_TRIES = 2;
-/** Cards por rodada do agente: o que sobrar vai na próxima. */
 const MAX_CARDS = 10;
 const KEEP_MS = 30 * 86_400_000;
 
-/**
- * Cobra a mudança dos cards em três passos, um por conferência: nota o
- * atraso, cobra o coordenador e, se nada mudou, põe o agente para mover.
- * Conferir é só leitura, sem modelo; o agente roda apenas no último passo.
- */
 export class ScrumMaster {
   private busy = false;
   private timer?: NodeJS.Timeout;
@@ -171,7 +151,7 @@ export class ScrumMaster {
   private async check(): Promise<void> {
     const gaps = await this.deps.gaps();
     const state = await this.load();
-    const due = (at: number) => this.now() - at >= this.every * 0.9; // o relógio do intervalo pode adiantar um pouco
+    const due = (at: number) => this.now() - at >= this.every * 0.9;
     const fresh: Gap[] = [];
     const late: Gap[] = [];
     for (const gap of gaps) {

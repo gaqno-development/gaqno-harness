@@ -3,12 +3,6 @@ import type { TrackerIssue } from "./tracker.js";
 import { COORDINATOR } from "./coordinator.js";
 import type { RunRecord } from "./types.js";
 
-/**
- * A árvore do épico: cada filha com os agentes (runs) que trabalharam
- * nela embaixo. Um run pertence a uma filha quando foi despachado
- * direto nela (epic = chave da filha) ou quando a tarefa cita a chave
- * da filha. O que não casa com filha nenhuma fica no épico.
- */
 export interface ChildNode {
   issue: TrackerIssue;
   runs: RunRecord[];
@@ -29,7 +23,6 @@ export function epicTree(children: TrackerIssue[], records: RunRecord[], v2runs:
       unassigned.push(record);
       continue;
     }
-    // O card declarado no despacho manda; sem ele, vale a filha citada primeiro na tarefa.
     const mentioned = () => record.task.match(/[A-Z][A-Z0-9]*-\d+/g)?.find((key) => nodes.has(key));
     const node = nodes.get(record.card ?? "") ?? nodes.get(record.epic ?? "") ?? nodes.get(mentioned() ?? "");
     if (node) node.runs.push(record);
@@ -44,7 +37,6 @@ export function epicTree(children: TrackerIssue[], records: RunRecord[], v2runs:
   return { children: [...nodes.values()], unassigned, unassignedV2 };
 }
 
-/** A última mensagem do agente: a última linha não vazia da saída dele, truncada. */
 export function lastMessage(output: string, max = 80): string {
   const lines = output.split("\n").map((l) => l.trim()).filter(Boolean);
   const last = lines[lines.length - 1] ?? "";

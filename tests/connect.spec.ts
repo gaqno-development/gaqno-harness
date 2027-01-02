@@ -89,11 +89,11 @@ describe("validadores do wizard", () => {
     const ok = vi.fn(async () => ({
       ok: true,
       status: 200,
-      json: async () => ({ displayName: "Gabriel Aquino", emailAddress: "g@x.c" }),
+      json: async () => ({ displayName: "Ana Souza", emailAddress: "g@x.c" }),
     })) as unknown as typeof fetch;
     const v = await validateJira({ baseUrl: "https://x.atlassian.net", email: "g@x.c", apiToken: "t" }, ok);
     expect(v.ok).toBe(true);
-    expect(v.detail).toContain("Gabriel Aquino");
+    expect(v.detail).toContain("Ana Souza");
     const bad = vi.fn(async () => ({ ok: false, status: 401, text: async () => "" })) as unknown as typeof fetch;
     expect((await validateJira({ baseUrl: "https://x.atlassian.net", email: "g@x.c", apiToken: "t" }, bad)).ok).toBe(false);
   });

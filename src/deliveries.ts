@@ -3,16 +3,13 @@ import { gh, type ReviewState } from "./revisor.js";
 import { accentSoft, bold, faint, muted, ok, visibleWidth, warn } from "./theme.js";
 import { clip, oneLine, spread, wrapCells } from "./tui/text.js";
 
-/** As PRs da conta, abertas e mescladas, dia a dia, com o épico de cada uma: o avanço das frentes no tempo. */
 export interface EpicRef {
   key: string;
   name: string;
 }
 export interface Reviewer {
   who: string;
-  /** Ausente: pediram o review e ele ainda não veio. */
   state?: ReviewState;
-  /** O voto é de um commit anterior ao atual. */
   old?: boolean;
 }
 export interface Delivery {
@@ -20,33 +17,27 @@ export interface Delivery {
   number: number;
   title: string;
   base: string;
-  /** Quando foi mesclada; a aberta conta pelo dia em que abriu. */
   at: number;
   open?: boolean;
   draft?: boolean;
-  /** Quem revisa a PR aberta; vazio, ninguém foi chamado. */
   reviewers?: Reviewer[];
   card?: string;
-  /** O épico, ou o próprio card quando ele não tem um. `null`: o card não existe no Jira. Ausente: não foi lido. */
   epic?: EpicRef | null;
 }
 export interface Deliveries {
-  /** Da mais nova para a mais antiga. */
   list: Delivery[];
-  /** O período tem mais PRs do que a busca trouxe. */
   partial: boolean;
   epicsUnread: boolean;
 }
 
 export const DELIVERY_DAYS = 7;
-/** Título, dia, épico, uma PR e a contagem do resto: menos que isso não é uma linha do tempo. */
 export const TIMELINE_MIN = 5;
 const DAY_MS = 86_400_000;
 const ZONE = "America/Sao_Paulo";
+const LEGEND_BRANCH = 12;
 const MAIN = /^(main|master)$/;
 const KEY = /(?<![A-Z0-9])([A-Z][A-Z0-9_]*)-\d+(?!\d)/gi;
 
-/** O card da PR: o título manda, a branch completa. Só projeto acompanhado, quando há lista: "UTF-8" também parece chave. */
 export function cardOf(title: string, branch: string, projects: string[]): string | undefined {
   for (const text of [title, branch]) {
     for (const [key, project] of text.matchAll(KEY)) if (!projects.length || projects.includes(project.toUpperCase())) return key.toUpperCase();
@@ -54,13 +45,11 @@ export function cardOf(title: string, branch: string, projects: string[]): strin
   return undefined;
 }
 
-/** O título sem o prefixo do commit e sem a chave, que o bloco já mostra. */
 export const shortTitle = (title: string): string =>
   title.replace(/^[a-z]+(\([^)]*\))?(\[[^\]]*\])?!?:\s*/, "").replace(/^\[?[A-Z][A-Z0-9_]*-\d+\]?\s*[·:—-]?\s*/, "") || title;
 
 const REVIEW = "nodes{author{__typename login} state commit{oid}}";
 
-/** `also` são repositórios fora da organização, no formato dono/nome. */
 export function pullsQuery(org: string, me: string, now: number, also: string[] = []): string {
   const since = new Date(now - DELIVERY_DAYS * DAY_MS).toISOString().slice(0, 10);
   const scope = [`org:${org}`, ...also.filter((r) => /^[\w.-]+\/[\w.-]+$/.test(r)).map((r) => `repo:${r}`)].join(" ");
@@ -79,7 +68,6 @@ interface RawReviews {
   latest: { nodes: RawVote[] };
 }
 
-/** O pedido em aberto vale mais que o voto antigo; aprovar ou pedir mudança vale mais que comentar depois. Robô só conta se votou. */
 function reviewersOf(r: Raw, me: string): Reviewer[] {
   const out = new Map<string, Reviewer>();
   const vote = ({ author, state, commit }: RawVote) => author && author.login !== me && out.set(author.login, { who: author.login, state, old: commit?.oid !== r.headRefOid });
@@ -94,7 +82,6 @@ export function deliveriesReader(deps: { org: string; me?: string; also?: string
     const answer = await (deps.gh ?? gh)(["api", "graphql", "-f", `query=${pullsQuery(deps.org, deps.me ?? "@me", now, deps.also)}`]);
     type Page = { issueCount: number; nodes: Raw[] };
     const { merged, open } = (JSON.parse(answer) as { data: { merged: Page; open: Page } }).data;
-    // Mesclada entre uma busca e a outra, a PR vem nas duas: vale a mesclada.
     const seen = new Map([...open.nodes, ...merged.nodes].filter((n) => n?.number).map((n) => [`${n.repository.nameWithOwner}#${n.number}`, n]));
     const list = [...seen.values()]
       .map((n): Delivery => ({ repo: n.repository.nameWithOwner.split("/")[1], number: n.number, title: n.title, base: n.baseRefName, at: Date.parse(n.mergedAt ?? n.createdAt), open: !n.mergedAt, ...(n.mergedAt ? {} : { draft: n.isDraft, reviewers: reviewersOf(n, deps.me ?? "") }), card: cardOf(n.title, n.headRefName, deps.projects) }))
@@ -106,7 +93,6 @@ export function deliveriesReader(deps: { org: string; me?: string; also?: string
   };
 }
 
-/** Uma chave inexistente faz o Jira recusar o lote inteiro: aí o lote é dividido até sobrar só ela. */
 async function readParents(tracker: Pick<JiraRestTracker, "parents">, keys: string[]): Promise<ParentIssue[]> {
   try {
     return await tracker.parents(keys);
@@ -118,7 +104,6 @@ async function readParents(tracker: Pick<JiraRestTracker, "parents">, keys: stri
   }
 }
 
-/** O épico de cada card, inclusive dos já concluídos. Subtarefa sobe pela história; card solto é a própria frente, como no board. */
 export async function epicsOf(tracker: Pick<JiraRestTracker, "parents">, keys: string[]): Promise<Map<string, EpicRef | null>> {
   const known = new Map<string, ParentIssue>();
   let asking = [...new Set(keys)];
@@ -137,13 +122,17 @@ export async function epicsOf(tracker: Pick<JiraRestTracker, "parents">, keys: s
 const dayOf = (at: number): string => new Date(at).toLocaleDateString("pt-BR", { timeZone: ZONE, day: "2-digit", month: "2-digit" });
 const hourOf = (at: number): string => new Date(at).toLocaleTimeString("pt-BR", { timeZone: ZONE, hour: "2-digit", minute: "2-digit" });
 
+export function integrationBranch(list: Delivery[]): string | undefined {
+  const sizes = [...groupBy(list.filter((d) => !MAIN.test(d.base)), (d) => d.base)].map(([base, group]) => ({ base, size: group.length }));
+  return sizes.sort((a, b) => b.size - a.size)[0]?.base;
+}
+
 function groupBy<T>(list: T[], key: (item: T) => string): Map<string, T[]> {
   const groups = new Map<string, T[]>();
   for (const item of list) groups.set(key(item), [...(groups.get(key(item)) ?? []), item]);
   return groups;
 }
 
-/** O nome curto do repositório: o começo que vários repetem ("empresa-") só gasta a coluna. */
 function shortRepos(repos: string[]): (repo: string) => string {
   const heads = [...new Set(repos)].filter((r) => /^[^-]+-./.test(r)).map((r) => r.slice(0, r.indexOf("-") + 1));
   return (repo) => {
@@ -152,7 +141,6 @@ function shortRepos(repos: string[]): (repo: string) => string {
   };
 }
 
-/** A frente que andou. Card que o Jira não devolveu se explica pelo título da última PR. */
 function front(group: Delivery[], unread: boolean): string {
   const [d] = group;
   if (d.epic) return `${accentSoft(bold(d.epic.key))} ${oneLine(d.epic.name)}`;
@@ -161,19 +149,16 @@ function front(group: Delivery[], unread: boolean): string {
   return `${accentSoft(bold(d.card))}${note && muted(` ${note}`)}`;
 }
 
-/** As PRs de um épico no dia, as abertas antes, até onde couber. Sozinha, a PR leva o título. */
-function pullsLine(group: Delivery[], short: (repo: string) => string, width: number): string {
+function pullsLine(group: Delivery[], short: (repo: string) => string, width: number, usual?: string): string {
   let line = "";
   let last = "";
   let shown = 0;
   for (const d of [...group.filter((d) => d.open), ...group.filter((d) => !d.open)]) {
     const main = MAIN.test(d.base);
-    const base = (main && !d.open) || d.base === "staging" ? "" : muted(`→${oneLine(d.base)}`);
-    // Destino e repositório só se repetem quando mudam.
+    const base = (main && !d.open) || d.base === usual ? "" : muted(`→${oneLine(d.base)}`);
     const place = `${d.open ? warn("◇") : main ? ok("●") : "○"} ${short(d.repo)}${base}`;
     const next = place === last ? `${line} #${d.number}` : `${line}${line && "  "}${place} #${d.number}`;
     const left = group.length - shown - 1;
-    // A que não cabe entra na soma, e uma mais curta ainda pode entrar.
     if (shown && visibleWidth(next) + (left ? ` +${left}`.length : 0) > width) continue;
     line = next;
     last = place;
@@ -183,15 +168,12 @@ function pullsLine(group: Delivery[], short: (repo: string) => string, width: nu
   return clip(group.length > 1 ? line : `${line} ${muted(oneLine(shortTitle(group[0].title)))}`, width);
 }
 
-/** Os mesmos sinais da aba Revisor. */
 const VOTE: Partial<Record<ReviewState, string>> = { APPROVED: "✅", CHANGES_REQUESTED: "🔴", COMMENTED: "💬" };
 
-/** A PR aberta em duas linhas: o que é, e o que cada revisor respondeu. */
-function openLines(d: Delivery, short: (repo: string) => string, width: number): string[] {
-  const base = d.base === "staging" ? "" : muted(`→${oneLine(d.base)}`);
+function openLines(d: Delivery, short: (repo: string) => string, width: number, usual?: string): string[] {
+  const base = d.base === usual ? "" : muted(`→${oneLine(d.base)}`);
   const title = `${warn("◇")} ${short(d.repo)}${base} #${d.number} ${muted(`${d.draft ? "rascunho · " : ""}${oneLine(shortTitle(d.title))}`)}`;
   const people = d.reviewers ?? [];
-  // Todos aparecem: faltando largura, cada nome cede um pedaço.
   const room = Math.max(4, Math.floor((width - 2 * people.length) / Math.max(1, people.length)) - 3);
   const votes = people.map(({ who, state, old }) => {
     const note = state && old ? " (antigo)" : "";
@@ -201,23 +183,19 @@ function openLines(d: Delivery, short: (repo: string) => string, width: number):
   return [clip(title, width), clip(`  ${people.length ? votes.join("  ") : warn("sem revisor chamado")}`, width)];
 }
 
-/** A hora e o trilho ocupam sempre as mesmas colunas, e o texto começa depois deles. */
 const RAIL = 8;
-/** Com esta altura, as frentes do dia ganham uma linha de respiro entre elas. */
 const ROOMY = 30;
 
-/**
- * O bloco da coluna lateral: o dia abre um trilho, e cada épico é um ponto nele,
- * com a hora da última PR à esquerda. `◇` está aberta, `○` foi para staging, `●` para main.
- */
 export function timelineLines(read: Deliveries | undefined, now: number, width: number, height: number, error?: string): string[] {
   if (height < TIMELINE_MIN || (!read && !error)) return [];
-  const lines = [clip(spread(muted(`PRS · ${DELIVERY_DAYS}${width >= 48 ? " DIAS" : "D"}`), `${warn("◇")} ${muted("aberta")} ○ ${muted("staging")} ${ok("●")} ${muted("main")}`, width), width)];
+  const usual = integrationBranch(read?.list ?? []);
+  const primary = read?.list.find((d) => MAIN.test(d.base))?.base ?? "main";
+  const legend = [`${warn("◇")} ${muted("aberta")}`, ...(usual ? [`○ ${muted(clip(oneLine(usual), LEGEND_BRANCH))}`] : []), `${ok("●")} ${muted(primary)}`].join(" ");
+  const lines = [clip(spread(muted(`PRS · ${DELIVERY_DAYS}${width >= 48 ? " DIAS" : "D"}`), legend, width), width)];
   if (!read) return [...lines, ...wrapCells(`não li o GitHub: ${oneLine(error!)}`, width - 2).slice(0, TIMELINE_MIN - 1).map((line) => `  ${warn(line)}`)];
   if (!read.list.length) return [...lines, muted(`  nenhuma em ${DELIVERY_DAYS} dias`)];
 
   const roomy = height >= ROOMY;
-  // Com pouca altura, o detalhe das abertas não pode tomar o lugar da própria linha do tempo.
   const detailed = roomy ? 3 : height >= 12 ? 1 : 0;
   const rail = (left: string, mark: string, text = "") => clip(`${left.padEnd(5)} ${faint(mark)}${text && ` ${text}`}`, width);
   const short = shortRepos(read.list.map((d) => d.repo));
@@ -225,7 +203,6 @@ export function timelineLines(read: Deliveries | undefined, now: number, width: 
   const names = new Map([[dayOf(now), "hoje"], [dayOf(now - DAY_MS), "ontem"]]);
   const blocks: { lines: string[]; pulls: number }[] = [];
   days.forEach(([day, list], i) => {
-    // A busca parcial pode ter cortado o dia mais antigo no meio.
     const cut = read.partial && i === days.length - 1;
     const count = `${list.length}${cut ? "+" : ""} ${list.length === 1 && !cut ? "PR" : "PRs"}`;
     const rule = `┬${"─".repeat(Math.max(1, width - RAIL - count.length))}`;
@@ -234,7 +211,7 @@ export function timelineLines(read: Deliveries | undefined, now: number, width: 
       const hour = muted(hourOf(group[0].at));
       const own = group.filter((d) => d.open).slice(0, detailed);
       const others = group.filter((d) => !own.includes(d));
-      const body = [...own.flatMap((d) => openLines(d, short, width - RAIL)), ...(others.length ? [pullsLine(others, short, width - RAIL)] : [])];
+      const body = [...own.flatMap((d) => openLines(d, short, width - RAIL, usual)), ...(others.length ? [pullsLine(others, short, width - RAIL, usual)] : [])];
       blocks.push({ lines: [...before, rail(hour, "├", front(group, read.epicsUnread)), ...body.map((line) => rail("", "│", line))], pulls: group.length });
       before = roomy ? [rail("", "│")] : [];
     }

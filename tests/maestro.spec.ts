@@ -6,7 +6,7 @@ import type { Provider } from "../src/types.js";
 const epics: EpicProgress[] = [
   {
     epic: {
-      key: "MTPLK-2464",
+      key: "PROJX-2464",
       summary: "Nova tela de Campanhas",
       status: "Em desenvolvimento",
       type: "Epic",
@@ -29,7 +29,7 @@ describe("buildMaestroContext (o retrato vivo)", () => {
           agent: "dev",
           provider: "claude-code",
           mode: "dispatch",
-          epic: "MTPLK-2464",
+          epic: "PROJX-2464",
           status: "running",
           task: "montar a grade",
           startedAt: new Date(Date.now() - 90_000).toISOString(),
@@ -40,7 +40,7 @@ describe("buildMaestroContext (o retrato vivo)", () => {
       ],
       now: Date.now(),
     });
-    expect(ctx).toContain("MTPLK-2464");
+    expect(ctx).toContain("PROJX-2464");
     expect(ctx).toContain("2/10 filhas");
     expect(ctx).toContain("início 05/12");
     expect(ctx).toContain("ETA 14/01");
@@ -51,8 +51,8 @@ describe("buildMaestroContext (o retrato vivo)", () => {
 
 describe("parseMaestroActions / stripActions", () => {
   it("extrai despachos da resposta e limpa o texto", () => {
-    const reply = "Vou despachar.\n[[dispatch: agente=dev, epico=MTPLK-2464, tarefa=Montar a grade de campanhas]]";
-    expect(parseMaestroActions(reply)).toEqual([{ agent: "dev", epic: "MTPLK-2464", task: "Montar a grade de campanhas" }]);
+    const reply = "Vou despachar.\n[[dispatch: agente=dev, epico=PROJX-2464, tarefa=Montar a grade de campanhas]]";
+    expect(parseMaestroActions(reply)).toEqual([{ agent: "dev", epic: "PROJX-2464", task: "Montar a grade de campanhas" }]);
     expect(stripActions(reply)).toBe("Vou despachar.");
   });
   it("tarefa com vírgula chega inteira", () => {
@@ -95,7 +95,7 @@ describe("askMaestro", () => {
       available: async () => ({ ok: true, detail: "" }),
       run: async (input) => {
         seenPrompt = input.prompt;
-        return { text: "Está em 2/10.\n[[dispatch: agente=dev, epico=MTPLK-2464, tarefa=X]]", exitCode: 0, durationMs: 1 };
+        return { text: "Está em 2/10.\n[[dispatch: agente=dev, epico=PROJX-2464, tarefa=X]]", exitCode: 0, durationMs: 1 };
       },
     };
     const out = await askMaestro("como está?", [{ role: "user", text: "oi" }], "RETRATO", { provider, agentPrompt: "Você é o Maestro.", skills: [] });

@@ -3,11 +3,6 @@ import type { SubagentStatus, TaskStatus, TranscriptEvent } from "../transcript.
 import type { RunRecord } from "../types.js";
 import type { TuiData } from "./state.js";
 
-/**
- * O que a view de sessão enxerga: `main` (o Maestro), as conversas dos
- * agentes e os subagentes que cada run criou. Uma conversa é a cadeia
- * de runs ligados por `continues`; o id dela é o do primeiro run.
- */
 export type ItemStatus = "idle" | SubagentStatus | "cancelled";
 
 export interface SessionItem {
@@ -19,17 +14,11 @@ export interface SessionItem {
   status: ItemStatus;
   ms?: number;
   tokens?: number;
-  /** Id da conversa dona da transcrição ("main" ou o primeiro run). */
   owner: string;
-  /** Só em subagente: o id dele dentro da transcrição. */
   scope?: string;
-  /** Subagentes recolhidos: o run terminou e não está aberto. */
   hiddenSubagents?: number;
-  /** O run mais recente da conversa. */
   last?: RunRecord;
-  /** Por que esta sessão não recebe mensagem agora; ausente = recebe. */
   blocked?: string;
-  /** O run em execução que recebe a mensagem na hora, pelo canal vivo. */
   live?: string;
 }
 
@@ -49,10 +38,8 @@ function runStatus(r: RunRecord): ItemStatus {
   return r.exitCode === 0 ? "done" : "failed";
 }
 
-/** Data ISO já ordena como texto; o localeCompare custa muito mais e roda duas vezes por segundo. */
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-/** Agrupa os runs em conversas, cada uma na ordem em que aconteceu. */
 export function buildChains(records: RunRecord[]): Chain[] {
   const byId = new Map(records.map((r) => [r.id, r]));
   const rootOf = (r: RunRecord): string => {
@@ -74,7 +61,6 @@ export function buildChains(records: RunRecord[]): Chain[] {
   return [...chains.values()];
 }
 
-/** As conversas que cabem na lista: quem roda, os recentes e a que está aberta. */
 export function visibleChains(records: RunRecord[], open: string): Chain[] {
   const last = (c: Chain) => c.runs[c.runs.length - 1];
   const sorted = buildChains(records).sort((a, b) => byText(last(b).startedAt, last(a).startedAt));
@@ -83,7 +69,6 @@ export function visibleChains(records: RunRecord[], open: string): Chain[] {
   return [...running, ...finished.filter((c, i) => i < RECENT || c.id === open.split(SEP)[0])];
 }
 
-/** Por que a conversa não aceita mensagem agora. */
 export function blockedReason(last: RunRecord): string | undefined {
   if (isRunning(last)) return "em execução, mas não recebe mensagem por esta tela";
   if (!PROVIDERS[last.provider]?.resumable) return `o provider ${last.provider} ainda não retoma conversa pelo harness`;
@@ -102,7 +87,6 @@ interface Subagent {
   startedAt?: number;
 }
 
-/** Junta os eventos de cada subagente na ordem de criação. */
 export function subagentsOf(events: TranscriptEvent[]): Map<string, Subagent> {
   const out = new Map<string, Subagent>();
   for (const e of events) {
@@ -125,7 +109,6 @@ export interface AgentTask {
   status: TaskStatus;
 }
 
-/** A lista de tarefas de um escopo, na ordem de criação, com o estado mais recente de cada uma. */
 export function tasksOf(events: TranscriptEvent[], scope?: string): AgentTask[] {
   const out = new Map<string, AgentTask>();
   for (const e of events) {
@@ -148,7 +131,6 @@ function subagentItems(owner: string, events: TranscriptEvent[], live: boolean, 
         depth,
         name: s.name ?? "subagente",
         task: s.task ?? "",
-        // Dono encerrado com subagente aberto: foi interrompido junto.
         status: s.status === "running" && !live ? "cancelled" : s.status,
         ms: running && s.startedAt ? now - s.startedAt : s.ms,
         tokens: s.tokens,
@@ -163,7 +145,6 @@ function subagentItems(owner: string, events: TranscriptEvent[], live: boolean, 
   return items;
 }
 
-/** A transcrição de uma conversa: a do main ou a dos runs da cadeia, em sequência. */
 export function ownerEvents(data: TuiData, owner: string): TranscriptEvent[] {
   if (owner === "main") return data.sessions?.main ?? [];
   const runs = buildChains(data.sessions?.records ?? []).find((c) => c.id === owner)?.runs ?? [];
@@ -172,7 +153,6 @@ export function ownerEvents(data: TuiData, owner: string): TranscriptEvent[] {
   return runs.flatMap((r) => eventsOf(r, transcripts[r.id]));
 }
 
-/** Run anterior à transcrição: o que o record guardou, dito como tal. */
 function eventsOf(r: RunRecord, events: TranscriptEvent[] | undefined): TranscriptEvent[] {
   if (events?.length) return events;
   const out: TranscriptEvent[] = [
@@ -185,10 +165,8 @@ function eventsOf(r: RunRecord, events: TranscriptEvent[] | undefined): Transcri
   return out;
 }
 
-/** A lista navegável, na ordem da tela. */
 export function sessionItems(data: TuiData, open: string, maestroPending: number, now: number): SessionItem[] {
   const main = data.sessions?.main ?? [];
-  // Do main, só os subagentes da última pergunta: os de antes já viraram história.
   const lastQuestion = main.map((e) => e.t === "user" && !e.scope).lastIndexOf(true);
   const items: SessionItem[] = [
     { id: "main", kind: "main", depth: 0, name: "main", task: "Maestro", status: maestroPending > 0 ? "running" : "idle", owner: "main" },

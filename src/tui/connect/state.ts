@@ -1,6 +1,5 @@
 import { isUsable, type Connection, type Health, type Step } from "../../connections/types.js";
 
-/** O teste de resposta de uma conexão. */
 export interface TestStatus {
   state: "running" | "ok" | "failed";
   detail: string;
@@ -8,7 +7,6 @@ export interface TestStatus {
 
 export interface ConnectRow {
   connection: Connection;
-  /** Ausente enquanto a verificação corre. */
   health?: Health;
   test?: TestStatus;
 }
@@ -16,13 +14,10 @@ export interface ConnectRow {
 export interface ConnectState {
   rows: ConnectRow[];
   selected: number;
-  /** A pessoa já escolheu uma linha: a seleção não anda mais sozinha. */
   moved: boolean;
-  /** O resultado do último passo que não deu certo. */
   error?: string;
 }
 
-/** O que a pessoa pediu, sem dizer como se faz. */
 export type Intent = { type: "step"; step: Step } | { type: "test" } | { type: "refresh" } | { type: "panel" } | { type: "leave" } | { type: "quit" };
 
 export const initialConnectState = (connections: Connection[]): ConnectState => ({ rows: connections.map((connection) => ({ connection })), selected: 0, moved: false });
@@ -38,7 +33,6 @@ export function updateRow(state: ConnectState, id: string, change: Partial<Omit<
   return focusFirstPending({ ...state, rows: state.rows.map((row) => (row.connection.id === id ? { ...row, ...change } : row)) });
 }
 
-/** Com tudo verificado, o cursor espera na primeira pendência que tem solução aqui. */
 function focusFirstPending(state: ConnectState): ConnectState {
   if (state.moved || state.rows.some((row) => !row.health)) return state;
   const pending = state.rows.findIndex((row) => !isUsable(row.health) && nextStepOf(row));
@@ -50,7 +44,6 @@ function move(state: ConnectState, by: number): ConnectState {
   return { ...state, selected, moved: true, error: undefined };
 }
 
-/** Enter faz o que falta; sem nada faltando, testa. */
 function primaryIntent(row: ConnectRow): Intent | undefined {
   const step = nextStepOf(row);
   if (step) return { type: "step", step };
@@ -73,9 +66,7 @@ const KEYS: Record<string, (state: ConnectState) => { state: ConnectState; inten
 };
 const ALIASES: Record<string, string> = { k: "\u001b[A", j: "\u001b[B", q: "\u001b" };
 
-/** Redutor puro das teclas: devolve a tela seguinte e o que fazer fora dela. */
 export function applyConnectKey(state: ConnectState, key: string): { state: ConnectState; intent?: Intent } {
   const result = KEYS[ALIASES[key] ?? key]?.(state) ?? { state };
-  // Quem agiu numa linha continua nela para ver o resultado.
   return result.intent?.type === "step" || result.intent?.type === "test" ? { ...result, state: { ...result.state, moved: true } } : result;
 }

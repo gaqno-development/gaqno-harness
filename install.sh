@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Abre o gaqno-harness numa máquina nova: instala o Node se faltar e vai direto às conexões.
-#   curl -fsSL https://raw.githubusercontent.com/gaqno-development/gaqno-harness/master/install.sh | bash
 set -o pipefail
 
 NODE_MAJOR=22
@@ -12,7 +10,6 @@ fail() {
   exit 1
 }
 
-# O comando que instala pacotes neste sistema, sem sudo para quem já é root.
 install_command() {
   local sudo=sudo
   [ "$(id -u)" -eq 0 ] && sudo=
@@ -35,7 +32,6 @@ require_tools() {
   bash -c "$command" </dev/tty || fail "não consegui instalar ${missing[*]}"
 }
 
-# No WSL, o Node do Windows aparece no PATH em /mnt: ele não serve aqui.
 has_node() {
   local node
   node="$(command -v node)" || return 1
@@ -64,7 +60,6 @@ install_node() {
   nvm install "$NODE_MAJOR" && has_node || fail "o Node $NODE_MAJOR não foi instalado"
 }
 
-# O Node do nvm só vale nos próximos terminais se o shell carregar o nvm e a versão padrão servir.
 keep_nvm_node() {
   local rc="$HOME/.bashrc" default
   case "${SHELL:-}" in */zsh) rc="$HOME/.zshrc" ;; esac
@@ -76,7 +71,6 @@ keep_nvm_node() {
   [ "${default%%.*}" -ge "$NODE_MAJOR" ] 2>/dev/null || nvm alias default "$NODE_MAJOR" >/dev/null
 }
 
-# Dentro de uma função, o bash lê o arquivo inteiro antes de começar: download cortado não roda pela metade.
 main() {
   [ "$(uname -s)" = Linux ] || [ "$(uname -s)" = Darwin ] || fail "rode dentro do Linux, do macOS ou do WSL"
   : 2>/dev/null </dev/tty || fail "abra num terminal interativo"

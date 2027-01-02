@@ -6,19 +6,12 @@ import { applyPermissionKey, editText, initialPermissionUi, openPermission, rend
 import { PASTE_END, PASTE_START } from "./input.js";
 import type { TuiState } from "./state.js";
 
-/**
- * A camada viva por cima de qualquer tela: contador de permissões, cartão
- * focado e a linha de mensagem para um agente em execução. O loop entrega
- * cada tecla aqui primeiro; `undefined` devolve a tecla para a tela.
- */
-/** Ctrl+P: não é letra, então abre o cartão até com o input em foco. */
 export const PERMISSION_KEY = "\u0010";
 export const MESSAGE_KEY = "m";
 
 export interface LiveUi {
   permission: PermissionUi;
   message?: { runId: string; agent: string; text: string };
-  /** Colagem em curso nesta camada: vira texto de mensagem ou de motivo, nunca decisão nem envio. */
   pasting?: boolean;
   notice?: string;
 }
@@ -32,12 +25,10 @@ export interface LiveScreen {
 
 export const initialLiveUi = (): LiveUi => ({ permission: initialPermissionUi() });
 
-/** Pergunta aberta ou colagem em curso na tela de baixo: nenhuma tecla é desviada. */
 const answering = (s: TuiState) => Boolean(s.confirm || s.detailUi?.prompt) || s.edit.paste !== undefined;
 const typing = (s: TuiState) => s.mode === "input" || s.mode === "command";
 const inEpic = (s: TuiState) => (s.view === "detail" || s.view === "thinking") && Boolean(s.detailKey);
 
-/** Abre a linha de mensagem para um run. É o ponto de entrada de outra tela (a view de sessão). */
 export function openMessage(ui: LiveUi, target: { runId: string; agent: string }): LiveUi {
   return { ...ui, notice: undefined, message: { runId: target.runId, agent: target.agent, text: "" } };
 }
@@ -80,7 +71,6 @@ export function liveKey(ui: LiveUi, key: string, ctx: LiveScreen): LiveUi | unde
   return undefined;
 }
 
-/** Os avisos do topo. O loop desconta a altura deles da tela de baixo. */
 export function bannerLines(ui: LiveUi, ctx: LiveScreen): string[] {
   const { hub, state, size } = ctx;
   const lines: string[] = [];
@@ -101,7 +91,6 @@ export function bannerLines(ui: LiveUi, ctx: LiveScreen): string[] {
   return lines;
 }
 
-/** Compõe a tela com a camada viva. Com aviso no topo, corta embaixo para o terminal não rolar o aviso para fora. */
 export function decorateScreen(screen: string, ui: LiveUi, ctx: LiveScreen): string {
   const permission = syncPermission(ui.permission, ctx.hub.pending());
   if (permission.open) return renderPermissionCard(ctx.hub.pending(), permission, ctx.size);

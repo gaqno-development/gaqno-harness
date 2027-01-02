@@ -1,11 +1,5 @@
 import type { HarnessRun } from "./contract.js";
 
-/**
- * Planner do v2: pede ao provedor um plano em JSON (tarefas + critérios
- * de aceite por tarefa). Parse tolerante (cerca de código, texto ao
- * redor); sem JSON válido, o plano é a tarefa única com o critério
- * padrão — o loop nunca trava por formato.
- */
 export type Plan = NonNullable<HarnessRun["plan"]>;
 
 export function plannerPrompt(itemKey: string, title: string, context: string): string {
@@ -34,7 +28,6 @@ export function parsePlan(text: string, fallbackTitle: string): Plan {
         };
       }
     } catch {
-      // cai pro fallback abaixo
     }
   }
   return { tasks: [{ id: "t1", title: fallbackTitle, acceptance: ["entrega responde ao item e passa na verificação"] }] };

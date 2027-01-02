@@ -1,7 +1,6 @@
 import type { McpClient } from "./mcp.js";
 import { resultText } from "./mcp.js";
 
-/** Os logs do Grafana (Loki), lidos pelo servidor MCP: a mesma consulta serve à tela, ao comando e aos agentes. */
 export interface LogFilter {
   labels: Record<string, string>;
   level?: string;
@@ -21,18 +20,13 @@ export interface LogsPage {
   lines: LogLine[];
   at: number;
   error?: string;
-  /** A consulta que produziu a página, para abrir igual no Grafana. */
   query: string;
 }
 
-/** `logs.json` no diretório do harness. */
 export interface LogsConfig {
   servidor: string;
-  /** Labels que viram filtro, na ordem da tela. */
   filtros: string[];
-  /** Valor inicial de cada filtro. */
   inicial: Record<string, string>;
-  /** Restringe os valores oferecidos (ex.: só dois namespaces). */
   opcoes: Record<string, string[]>;
 }
 export const DEFAULT_LOGS: LogsConfig = { servidor: "grafana", filtros: ["namespace", "app"], inicial: {}, opcoes: {} };
@@ -57,7 +51,6 @@ interface LokiEntry {
   structuredMetadata?: Record<string, string>;
 }
 
-/** Uma linha do Loki na forma da tela: a mensagem do JSON na frente, os campos depois. */
 export function parseEntry(e: LokiEntry): LogLine {
   const raw = e.line ?? "";
   let message = raw;
@@ -68,7 +61,6 @@ export function parseEntry(e: LokiEntry): LogLine {
     const head = msg ?? m;
     if (head !== undefined) message = [String(head), ...Object.entries(rest).map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`)].join(" ");
   } catch {
-    // linha de texto comum
   }
   return { at: Number(BigInt(e.timestamp) / 1_000_000n), level: level ?? "", message, labels: e.labels ?? {}, raw };
 }
@@ -84,7 +76,6 @@ async function callJson<T>(client: McpClient, tool: string, args: Record<string,
   }
 }
 
-/** Leitura dos logs com a fonte descoberta uma vez e as opções de filtro guardadas por cinco minutos. */
 export class LogReader {
   private source?: Promise<string>;
   private readonly cache = new Map<string, { at: number; values: string[] }>();
@@ -113,7 +104,6 @@ export class LogReader {
     }
   }
 
-  /** Os valores de um filtro, já restritos pelos filtros que vêm antes dele. */
   async options(label: string, filter: LogFilter): Promise<string[]> {
     if (this.config.opcoes[label]) return this.config.opcoes[label];
     const before = this.config.filtros.slice(0, this.config.filtros.indexOf(label)).filter((l) => filter.labels[l]);

@@ -10,18 +10,11 @@ import { blockedReason, buildChains, isRunning, visibleChains } from "./session-
 
 export interface SessionsData {
   records: RunRecord[];
-  /** Transcrição por id de run, só das conversas que a lista mostra. */
   transcripts: Record<string, TranscriptEvent[]>;
   main: TranscriptEvent[];
-  /** Runs deste processo que recebem mensagem enquanto trabalham. */
   live?: string[];
 }
 
-/**
- * Os dados da view de sessão, só do disco local (sem tracker, para o
- * acompanhamento não esperar rede). Relê apenas o que mudou: record por
- * mtime e tamanho, transcrição pelo que cresceu.
- */
 export class SessionStore {
   private readonly files: RunFiles;
   private readonly readers = new Map<string, TranscriptReader>();
@@ -39,22 +32,16 @@ export class SessionStore {
       this.readers.set(run.id, reader);
       transcripts[run.id] = reader.read();
     }
-    // Conversa que saiu da lista não fica ocupando memória.
     for (const id of this.readers.keys()) if (!(id in transcripts)) this.readers.delete(id);
     return { records, transcripts, main: this.main?.read() ?? [] };
   }
 }
 
-/**
- * Manda a próxima mensagem de uma conversa terminada: retoma a sessão
- * do provider num run novo, ligado ao anterior. Resolve quando o run
- * nasceu; daí em diante quem mostra o andamento é o record.
- */
 export async function continueRun(
   runsDir: string,
   id: string,
   message: string,
-  deps: { getProvider: (id: string) => Provider; /** Quem atende agora: o provider do agente ou, sem cota, outro. */ pick?: (last: RunRecord) => Promise<{ provider: Provider; takeover: boolean } & Pick<AgentDef, "model" | "effort">>; /** O papel e as regras do agente, para uma conversa que começa do zero. */ brief?: (last: RunRecord, text: string) => Promise<string>; /** Recomeçar com um resumo, em vez de retomar. */ restart?: (last: RunRecord) => boolean; pluginDirs?: (record: RunRecord) => Promise<string[] | undefined>; mcp?: (record: RunRecord) => Promise<import("../mcp.js").McpAccess | undefined>; live?: LiveHub; clean?: (text: string) => string; onRaw?: (text: string) => void; onDone?: (record: RunRecord) => void; onFail?: (err: Error) => void },
+  deps: { getProvider: (id: string) => Provider; pick?: (last: RunRecord) => Promise<{ provider: Provider; takeover: boolean } & Pick<AgentDef, "model" | "effort">>; brief?: (last: RunRecord, text: string) => Promise<string>; restart?: (last: RunRecord) => boolean; pluginDirs?: (record: RunRecord) => Promise<string[] | undefined>; mcp?: (record: RunRecord) => Promise<import("../mcp.js").McpAccess | undefined>; live?: LiveHub; clean?: (text: string) => string; onRaw?: (text: string) => void; onDone?: (record: RunRecord) => void; onFail?: (err: Error) => void },
 ): Promise<void> {
   const runs = buildChains(new SessionStore(runsDir).load(id).records).find((c) => c.id === id)?.runs ?? [];
   const last = runs.at(-1);
@@ -66,7 +53,6 @@ export async function continueRun(
   const restarting = !switched && Boolean(deps.brief && deps.restart?.(last));
   const blocked = switched || restarting ? undefined : blockedReason(last);
   if (blocked) throw new Error(blocked);
-  // Trocou de provider: volta à conversa que ele já teve aqui ou começa uma, sabendo o que os outros fizeram.
   const own = restarting ? undefined : switched ? runs.filter((r) => r.provider === provider.id && r.sessionId).at(-1) : last;
   const resumed = (from: RunRecord) => (switched ? handoff(runsDir, runs.slice(runs.indexOf(from) + 1), message, "returning") : message);
   const text = own ? resumed(own) : await deps.brief!(last, handoff(runsDir, runs, message, restarting ? "restart" : "takeover"));
@@ -96,15 +82,10 @@ export async function continueRun(
       clean: deps.clean,
       onRaw: deps.onRaw,
       onStart: resolve,
-    }).then((record) => (resolve(), deps.onDone?.(record)), (err: Error) => (reject(err), deps.onFail?.(err))); // depois de nascer, só o onFail avisa
+    }).then((record) => (resolve(), deps.onDone?.(record)), (err: Error) => (reject(err), deps.onFail?.(err)));
   });
 }
 
-/**
- * Grava a conversa com o Maestro como transcrição. O texto do stream
- * fica de fora: ele traz a linha de despacho crua, e a resposta final
- * (com o que foi despachado) entra quando chega.
- */
 export async function withMaestroTranscript(log: TranscriptLog, message: string, answer: (onEvents: (events: TranscriptEvent[]) => void) => Promise<string>, automatic = false): Promise<string> {
   log.write([automatic ? { t: "note", text: message } : { t: "user", text: message }]);
   try {

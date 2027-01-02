@@ -1,12 +1,6 @@
 import { bold, muted } from "./theme.js";
 import { runOutcome, type RunRecord } from "./types.js";
 
-/**
- * Prestígio derivado dos runs — a regra do office: **10 pontos por
- * entrega verificada**. No harness, entrega verificada = run concluído
- * com exit 0. Run rodando, falho ou cancelado não pontua; nada é editado à mão,
- * o placar é sempre a soma do que os runs provam.
- */
 export function prestigeFromRuns(records: RunRecord[]): Map<string, number> {
   const table = new Map<string, number>();
   for (const record of records) {

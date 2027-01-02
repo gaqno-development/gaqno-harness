@@ -19,7 +19,6 @@ const record = (partial: Partial<RunRecord>): RunRecord => ({
   ...partial,
 });
 
-/** N épicos locais, do mais recente (EP-1) pro mais antigo. */
 const manyEpics = (n: number, extra: Partial<TuiData> = {}): TuiData => ({
   records: Array.from({ length: n }, (_, i) => record({ id: `${i}`, epic: `EP-${i + 1}`, costUsd: 1, tokensUsed: 500, startedAt: new Date(NOW - (i + 1) * 60_000).toISOString() })),
   commits: ["abc123 um commit", "def456 outro commit"],
@@ -88,7 +87,6 @@ describe("a seleção segue a chave do épico", () => {
     let state = anchorSelection(initialTuiState(), boardKeys(data, initialTuiState()));
     state = applyKey(state, "j", boardKeys(data, state)).state;
     expect(state.selectedKey).toBe("EP-2");
-    // EP-3 ganha um run novo e sobe pro topo.
     data = { ...data, records: [...data.records, record({ epic: "EP-3", startedAt: new Date(NOW).toISOString() })] };
     const keys = boardKeys(data, state);
     expect(keys).toEqual(["EP-3", "EP-1", "EP-2"]);
@@ -158,7 +156,6 @@ describe("colunas por largura", () => {
     expect(header(118).indexOf("PROGRESSO")).toBe(header(110).indexOf("PROGRESSO") + 8);
   });
 
-
   it("em 160 o painel de providers quebra a linha entre valores e não toma a largura do NOME", () => {
     const out = renderTui({ ...data, budgets: { fake: { tokens: 60_000 } } }, initialTuiState(), NOW, 160);
     expect(out).toMatch(/limite 60,0k tok \S{10} /);
@@ -227,7 +224,6 @@ describe("fila de atenção no board", () => {
     const head = lines.findIndex((l) => l.includes("PEDE A SUA ATENÇÃO"));
     expect(head).toBeGreaterThanOrEqual(0);
     expect(lines[head]).toContain("PEDE A SUA ATENÇÃO (3) · g abre");
-    // Uma linha por item, logo abaixo do título (no painel da direita quando há duas colunas), na ordem de attentionItems.
     const rowOf = (re: RegExp) => lines.findIndex((l) => re.test(l));
     const question = rowOf(/EP-1\s+Posso apagar a branch/);
     const stuck = rowOf(/EP-3\s+migrar o banco/);

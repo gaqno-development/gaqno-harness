@@ -14,7 +14,6 @@ const run = (partial: Partial<RunRecord>): RunRecord => ({
   id: "r1", agent: "dev", provider: "fake", mode: "dispatch", epic: "E-1", task: "t", startedAt: new Date().toISOString(), durationMs: 0, exitCode: 0, output: "", status: "running", ...partial,
 });
 const numbered = (n: number, prefix = "linha") => Array.from({ length: n }, (_, i) => `${prefix} ${i + 1}.`).join("\n");
-/** Um passo do loop: tecla, medida e quadro. */
 const step = (state: TuiState, data: TuiData, key?: string, width = 80, height = 24) => {
   const next = measurePanel(data, key ? applyKey(state, key, []).state : state, Date.now(), width, height);
   return { state: next, out: renderTui(data, next, Date.now(), width, height) };
@@ -104,7 +103,7 @@ describe("input nos modos i e :", () => {
   it("colagem fora do input é descartada: nenhuma letra vira atalho", () => {
     let s = initialTuiState();
     for (const key of ["\u001b[200~", "q", "p", "\r", "\u001b[201~"]) s = applyKey(s, key, ["E-1"]).state;
-    expect(s).toEqual({ ...initialTuiState(), selectedKey: "E-1" }); // a seleção se prende ao épico
+    expect(s).toEqual({ ...initialTuiState(), selectedKey: "E-1" });
   });
 
   it("o histórico do Maestro e o do comando são separados", () => {

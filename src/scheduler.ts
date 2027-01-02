@@ -2,30 +2,23 @@ import { resolve as resolvePath } from "node:path";
 import { excerpt, type MaestroAction } from "./maestro.js";
 import { runOutcome, type RunRecord } from "./types.js";
 
-/** Quantos agentes trabalham ao mesmo tempo; o resto espera vaga. */
 export const DEFAULT_MAX_AGENTS = 4;
 
 export interface Job {
   id: string;
   action: MaestroAction;
-  /** Muda arquivos. Quem só lê pode dividir a pasta com outros que só leem. */
   writes: boolean;
-  /** A pasta declarada para o trabalho; sem ela, só quem escreve disputa a pasta padrão. */
   dir?: string;
-  /** Conversa interrompida que este trabalho retoma, em vez de começar outra. */
   resume?: string;
   state: "waiting" | "running" | "done" | "failed" | "dropped";
   record?: RunRecord;
 }
 
-/** O que aconteceu quando um agente acabou: quem deixou de rodar por causa dele e se o plano segue sozinho. */
 export interface Settled {
   job: Job;
   record?: RunRecord;
-  /** Não chegou a começar. */
   error?: string;
   dropped: Job[];
-  /** Há etapa do mesmo plano começando ou esperando: o Maestro não precisa decidir nada agora. */
   continues: boolean;
 }
 
@@ -34,28 +27,17 @@ export interface SchedulerDeps {
   cwd: string;
   run: (job: Job, context: string, onStart: () => void) => Promise<RunRecord | undefined>;
   onSettled?: (event: Settled) => void;
-  /** Quanto o épico importa: maior entra antes. Quem já trabalha não é interrompido. */
   priority?: (epic: string | undefined) => number;
-  /** Motivo para não começar mais ninguém agora (máquina sobrecarregada). Nunca segura o único agente. */
   hold?: () => string | undefined;
-  /** Aviso que vale para todo agente que começa agora. */
   note?: () => string;
-  /** A fila mudou. */
   onChange?: () => void;
-  /** Motivo para quem espera não começar mais (o provider do agente saiu do ar); undefined é que ainda pode. */
   gone?: (job: Job) => Promise<string | undefined>;
 }
 
 const BLOCKED = /^\W*BLOQUEADO\b/m;
-/** Cada épico tem os próprios nomes: "api" de um não é "api" do outro. */
 const scope = (job: Job) => job.action.epic ?? "";
 const nameOf = (job: Job) => `${job.action.agent} (${job.id})`;
 
-/**
- * Distribui os agentes de um plano: independentes andam juntos, quem tem
- * `depois` espera, e dois agentes nunca mexem na mesma pasta ao mesmo
- * tempo. Falha, cancelamento ou "BLOQUEADO" param só quem dependia dele.
- */
 export class Scheduler {
   private readonly jobs: Job[] = [];
   private readonly births = new Map<Job, Promise<void>>();
@@ -65,14 +47,12 @@ export class Scheduler {
 
   constructor(private readonly deps: SchedulerDeps) {}
 
-  /** Aceita os despachos de uma resposta. Cada um resolve quando nasce (undefined) ou com o motivo da espera; recusa lança. */
   add(actions: { action: MaestroAction; writes: boolean; dir?: string; resume?: string }[]): Promise<string | undefined>[] {
     const batch = actions.map(({ action, writes, dir, resume }): Job => ({ id: action.id ?? `t${++this.count}`, action, writes, dir: dir && resolvePath(dir), resume, state: "waiting" }));
     const refused = new Map<Job, string>();
     batch.forEach((job, i) => {
       if (batch.findIndex((j) => j.id === job.id) !== i || this.jobs.some((j) => j.id === job.id && scope(j) === scope(job) && (j.state === "waiting" || j.state === "running"))) refused.set(job, `o id "${job.id}" já está em uso`);
     });
-    // Dependência que não existe, foi recusada ou fecha um ciclo nunca se resolveria: recusa em vez de esperar para sempre.
     const settled = new Set(this.jobs.filter((j) => batch.some((b) => scope(b) === scope(j))).map((j) => j.id));
     for (let changed = true; changed; ) {
       changed = false;
@@ -93,22 +73,18 @@ export class Scheduler {
     });
   }
 
-  /** O harness está saindo: a vaga de quem é encerrado agora não chama o próximo. */
   close(): void {
     this.closed = true;
   }
 
-  /** Quem ainda não começou, e o que falta. */
   waiting(): { id: string; agent: string; epic?: string; card?: string; task: string; why: string; resume?: string }[] {
     return this.jobs.filter((j) => j.state === "waiting").map((j) => ({ id: j.id, agent: j.action.agent, epic: j.action.epic, card: j.action.card, task: j.action.task, why: this.why(j), resume: j.resume }));
   }
 
-  /** Há gente deste épico trabalhando ou esperando. */
   active(epic: string): boolean {
     return this.jobs.some((j) => j.action.epic === epic && (j.state === "running" || j.state === "waiting"));
   }
 
-  /** Resolve quando não sobra ninguém trabalhando nem esperando (uso fora da TUI). */
   async idle(): Promise<void> {
     for (let running = this.running(); running.length; running = this.running()) await Promise.all(running.map((j) => this.ends.get(j)));
   }
@@ -119,7 +95,6 @@ export class Scheduler {
   private children = (job: Job) => this.jobs.filter((j) => this.parents(j).includes(job));
   private blockers = (job: Job) => this.parents(job).filter((p) => p.state === "failed" || p.state === "dropped");
 
-  /** Quem está usando a pasta de um jeito que não combina com este trabalho. */
   private rival(job: Job): Job | undefined {
     const place = (j: Job) => j.dir ?? resolvePath(this.deps.cwd);
     return this.running().find((j) => place(j) === place(job) && ((j.writes && job.writes) || (Boolean(j.dir && job.dir) && (j.writes || job.writes))));
@@ -136,12 +111,10 @@ export class Scheduler {
 
   private held = () => (this.running().length ? this.deps.hold?.() : undefined);
 
-  /** Tenta de novo quem espera: a máquina aliviou ou a prioridade mudou. */
   poke(): void {
     if (this.jobs.some((j) => j.state === "waiting")) this.pump();
   }
 
-  /** Quem espera um agente que não pode mais trabalhar sai da fila como falha, com o motivo; quem dependia dele não começa. */
   async sweep(): Promise<void> {
     const gone = this.deps.gone;
     if (!gone) return;
@@ -156,7 +129,7 @@ export class Scheduler {
   private pump(): void {
     if (this.closed) return;
     const rank = (job: Job) => this.deps.priority?.(job.action.epic) ?? 0;
-    const queue = this.jobs.filter((j) => j.state === "waiting").sort((a, b) => rank(b) - rank(a)); // empate: ordem de chegada
+    const queue = this.jobs.filter((j) => j.state === "waiting").sort((a, b) => rank(b) - rank(a));
     for (let changed = true; changed; ) {
       changed = false;
       for (const job of queue) {
@@ -178,7 +151,7 @@ export class Scheduler {
     let born!: () => void;
     let failed!: (err: Error) => void;
     const birth = new Promise<void>((ok, no) => ((born = ok), (failed = no)));
-    birth.catch(() => {}); // quem nasceu depois da resposta não tem ninguém esperando; o motivo sai no onSettled
+    birth.catch(() => {});
     this.births.set(job, birth);
     const end = this.deps.run(job, this.contextFor(job), born).then(
       (record) => (born(), this.settle(job, record)),
@@ -196,7 +169,6 @@ export class Scheduler {
     this.deps.onSettled?.({ job, record, error, dropped, continues: this.children(job).some((j) => j.state === "waiting" || j.state === "running") });
   }
 
-  /** O que o agente precisa saber além da tarefa: o que veio antes, quem trabalha junto e como parar a fila. */
   private contextFor(job: Job): string {
     const parts: string[] = [];
     const note = this.deps.note?.().trim();

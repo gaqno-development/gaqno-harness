@@ -37,7 +37,7 @@ describe("leitura dos registros", () => {
     expect([a.id, b.id]).toEqual(["a", "b"]);
     save("b", { task: "outra tarefa, maior" });
     const again = files.read();
-    expect(again[0]).toBe(a); // o mesmo objeto: não foi relido
+    expect(again[0]).toBe(a);
     expect(again[1].task).toBe("outra tarefa, maior");
     rmSync(join(dir, "a.json"));
     expect(files.read().map((r) => r.id)).toEqual(["b"]);
@@ -47,9 +47,7 @@ describe("leitura dos registros", () => {
     const at = (id: string, costUsd?: number, over = {}) => run({ id, sessionId: "s1", costUsd, ...over });
     const list = [at("a", 1), at("x", 5, { sessionId: "s2" }), at("b", 1.5), at("c"), at("d", 4)];
     expect(ownCosts(list).map((r) => r.costUsd)).toEqual([1, 5, 0.5, undefined, 2.5]);
-    // Regravar o que foi lido não pode trocar o acumulado pela diferença.
     expect(ownCosts(list).map(asSaved)).toEqual(list);
-    // Quem não acumula vale como veio.
     expect(ownCosts([at("a", 2), at("b", 1)]).map((r) => r.costUsd)).toEqual([2, 1]);
     expect(ownCosts([at("a", 1, { provider: "openai" }), at("b", 3, { provider: "openai" })]).map((r) => r.costUsd)).toEqual([1, 3]);
   });
@@ -88,7 +86,6 @@ describe("valor lento", () => {
     slow.peek(Date.now() + 2_000);
     await slow.refresh();
     expect([slow.value, slow.error]).toEqual([1, "fora do ar"]);
-    // Falhou agora: espera o prazo antes de insistir.
     slow.peek();
     expect(read).toHaveBeenCalledTimes(2);
   });

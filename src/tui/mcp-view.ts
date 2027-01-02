@@ -10,14 +10,12 @@ import { clip, fit, oneLine, wrapCells, wrapItems } from "./text.js";
 
 const PAINT: Record<McpState, (t: string) => string> = { ok, checking: muted, missing: muted, auth: warn, failed: danger };
 
-/** O que fazer em cada estado, para a tela não parar no diagnóstico. */
 const FIX: Partial<Record<McpState, string>> = {
   missing: "Defina essas variáveis no ambiente em que você abre o harness e aperte r.",
   auth: "Aperte Enter: o login abre no navegador e vale para os agentes de qualquer provider.",
   failed: "Corrija o motivo acima e aperte Enter para reconectar.",
 };
 
-/** A aba MCP: cada servidor com o estado medido, e o escolhido aberto. */
 export function renderMcpView(data: TuiData, state: TuiState, now: number, fullWidth = 100, height = Infinity): string {
   const width = Math.max(20, fullWidth - 1);
   const all = data.mcp ?? [];

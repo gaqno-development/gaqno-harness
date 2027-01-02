@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardOf, deliveriesReader, epicsOf, pullsQuery, shortTitle, timelineLines, type Deliveries, type Delivery } from "../src/deliveries.js";
+import { cardOf, deliveriesReader, epicsOf, pullsQuery, shortTitle, integrationBranch, timelineLines, type Deliveries, type Delivery } from "../src/deliveries.js";
 import { JiraRestTracker } from "../src/jira.js";
 import { visibleWidth } from "../src/theme.js";
 import { initialTuiState, renderTui, type TuiData } from "../src/tui.js";
@@ -88,7 +88,7 @@ describe("linha do tempo", () => {
     pr(9, "2026-12-31T18:00:00Z", { base: "main" }),
     pr(8, "2026-12-31T17:00:00Z", { epic: null, card: "DEMO-7", repo: "acme-api" }),
     pr(7, "2026-12-31T16:00:00Z"),
-    pr(6, "2026-12-31T02:30:00Z"), // 23:30 do dia 30 em Brasília
+    pr(6, "2026-12-31T02:30:00Z"),
   ];
   it("um degrau por dia no fuso de Brasília, PRs juntas por épico e destino no marcador", () => {
     expect(timelineLines(read(list), NOW, 38, 20)).toEqual([
@@ -110,7 +110,7 @@ describe("linha do tempo", () => {
     expect(lines.slice(1, 7).map((l) => l.trim().slice(0, 9))).toEqual(["", "hoje  ┬──", "15:00 ├ D", "│ ● panel", "│", "14:00 ├ D"]);
     expect(lines.filter((l) => l === "")).toHaveLength(2);
   });
-  it("a aberta vem primeiro, com marcador próprio e a base quando não é staging", () => {
+  it("a aberta vem primeiro, com marcador próprio e a base quando não é a mais usada", () => {
     const mixed = [pr(3, "2026-12-31T18:00:00Z"), pr(2, "2026-12-31T17:00:00Z", { open: true, base: "main" }), pr(1, "2026-12-31T16:00:00Z", { open: true })];
     expect(timelineLines(read(mixed), NOW, 56, 9)[3]).toBe("      │ ◇ acme-panel→main #2  ◇ acme-panel #1 +1");
   });
@@ -160,8 +160,8 @@ describe("linha do tempo", () => {
     expect(timelineLines(read(list, true), NOW, 38, 5).at(-1)).toMatch(/^\+\d+ ou mais/);
     expect(timelineLines(read(list, true), NOW, 38, 20).find((l) => l.startsWith("ontem"))).toMatch(/1\+ PRs$/);
   });
-  it("base fora de staging e main aparece escrita, e épico não lido não vira 'sem épico'", () => {
-    expect(timelineLines(read([pr(1, "2026-12-31T18:00:00Z", { base: "epic/x" })]), NOW, 60, 9).join("\n")).toContain("→epic/x");
+  it("base diferente da mais usada aparece escrita, e épico não lido não vira 'sem épico'", () => {
+    expect(timelineLines(read([pr(1, "2026-12-31T18:00:00Z", { base: "epic/x" }), pr(2, "2026-12-31T17:00:00Z"), pr(3, "2026-12-31T16:00:00Z")]), NOW, 60, 9).join("\n")).toContain("→epic/x");
     expect(timelineLines({ ...read([pr(1, "2026-12-31T18:00:00Z", { epic: undefined })]), epicsUnread: true }, NOW, 60, 9).join("\n")).toContain("DEMO-2 épico não lido");
   });
   it("nenhuma PR e erro de leitura são coisas diferentes", () => {
@@ -199,5 +199,22 @@ describe("no board", () => {
   });
   it("sem leitura, a tela é a de antes", () => {
     expect(renderTui(data({ deliveries: undefined }), initialTuiState(), NOW, 160, 45)).not.toContain("PRS · 7");
+  });
+});
+
+describe("o fluxo de branches vem das PRs, não do código", () => {
+  it("a base mais usada fora da principal dá nome à legenda", () => {
+    const list = [pr(1, "2026-12-31T18:00:00Z", { base: "develop" }), pr(2, "2026-12-31T17:00:00Z", { base: "develop" }), pr(3, "2026-12-31T16:00:00Z", { base: "epic/x" })];
+    expect(integrationBranch(list)).toBe("develop");
+    const text = timelineLines(read(list), NOW, 80, 20).join("\n");
+    expect(text).toContain("○ develop");
+    expect(text).not.toContain("→develop");
+    expect(text).toContain("→epic/x");
+  });
+
+  it("quem só usa a principal não vê outra na legenda", () => {
+    const list = [pr(1, "2026-12-31T18:00:00Z", { base: "master" })];
+    expect(integrationBranch(list)).toBeUndefined();
+    expect(timelineLines(read(list), NOW, 80, 20)[0]).toMatch(/aberta ● master$/);
   });
 });

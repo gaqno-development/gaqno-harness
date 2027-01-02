@@ -18,18 +18,11 @@ interface CaptureResult {
   peakMemMb?: number;
 }
 
-/**
- * Spawn com medição de recursos do filho via /proc (Linux): amostra o
- * VmHWM (pico de RAM) a cada 200ms e lê utime+stime no fim. Fora do
- * Linux, os campos voltam ausentes — nunca estimados.
- */
 export function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs = STEP_TIMEOUT_MS, onStdoutChunk?: (chunk: string) => void, env?: NodeJS.ProcessEnv, onChild?: ProviderRunInput["onChild"], onStdin?: (child: ChildProcess) => void): Promise<CaptureResult> {
   return new Promise((resolve, reject) => {
     if (isStopping()) return reject(new Error("o harness está encerrando: nenhum agente novo começa."));
-    // Grupo próprio: o Ctrl+C do terminal chega só ao harness, que encerra
-    // o agente e os filhos dele em ordem (ver children.ts).
     const child = spawn(cmd, args, { cwd, stdio: [onStdin ? "pipe" : "ignore", "pipe", "pipe"], env: env ?? agentEnv(), detached: process.platform !== "win32" }) as ChildProcessWithoutNullStreams;
-    child.stdout.setEncoding("utf8"); // acento partido entre dois chunks não pode virar outro caractere
+    child.stdout.setEncoding("utf8");
     const terminate = supervise(child);
     const start = child.pid ? processStart(child.pid) : undefined;
     onStdin?.(child);
@@ -45,12 +38,9 @@ export function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs
           try {
             const kb = parseVmHwmKb(readFileSync(`/proc/${child.pid}/status`, "utf8"));
             if (kb && kb > peakKb) peakKb = kb;
-            // O /proc some quando o processo fecha: guarda os ticks a cada
-            // amostra em vez de tentar ler no close (erro ≤ 200ms, honesto).
             const ticks = parseCpuTicks(readFileSync(`/proc/${child.pid}/stat`, "utf8"));
             if (ticks !== undefined) lastTicks = ticks;
           } catch {
-            // processo já saiu ou /proc indisponível: para de amostrar
             clearInterval(sampler);
           }
         }, 200)
@@ -74,7 +64,6 @@ export function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs
   });
 }
 
-/** O mesmo processo com o stdin aberto e ligado à sessão viva; o tempo esperando a pessoa não conta no limite. */
 async function runLive(live: LiveSession, args: string[], input: ProviderRunInput, env: NodeJS.ProcessEnv, progress?: (chunk: string) => void): Promise<CaptureResult> {
   let stopLimit = () => {};
   let expired = false;
@@ -96,10 +85,8 @@ async function runLive(live: LiveSession, args: string[], input: ProviderRunInpu
   }
 }
 
-/** Plugins do Claude Code que os agentes não usam: cada um pesa no começo de toda conversa. */
 const skippedPlugins = (): string[] => (process.env.HARNESS_CLAUDE_SKIP_PLUGINS ?? "").split(",").map((p) => p.trim()).filter(Boolean);
 
-/** Claude Code via o CLI `claude -p` com saída JSON (traz custo e uso). */
 export const claudeCodeProvider: Provider = {
   id: "claude-code",
   resumable: true,
@@ -111,9 +98,7 @@ export const claudeCodeProvider: Provider = {
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
     const started = Date.now();
     const live = input.live && new LiveSession(input.live);
-    // Mensagem começando com "-" seria lida como opção pelo CLI: o espaço na frente evita.
     const prompt = input.prompt.startsWith("-") ? ` ${input.prompt}` : input.prompt;
-    // No modo -p o CLI só oferece a lista de tarefas quando ela é pedida pelo nome; ela não toca em nada fora da sessão.
     const args = [...(live ? LIVE_ARGS : ["-p", prompt, "--output-format", "stream-json", "--verbose"]), "--forward-subagent-text", "--allowedTools", [...TASK_TOOLS, ...(input.mcp?.gateway ? ["mcp__harness"] : [])].join(",")];
     if (input.mcp) args.push("--mcp-config", claudeGatewayConfig(input.mcp.gateway), ...(input.mcp.only ? ["--strict-mcp-config"] : []));
     if (input.resume) args.unshift("--resume", input.resume);
@@ -122,34 +107,25 @@ export const claudeCodeProvider: Provider = {
     const skipped = skippedPlugins();
     if (skipped.length) args.push("--settings", JSON.stringify({ enabledPlugins: Object.fromEntries(skipped.map((p) => [p, false])) }));
     for (const dir of input.pluginDirs ?? []) args.push("--plugin-dir", dir);
-    // Sem pedir, o Claude em modo -p não emite blocos de thinking: o
-    // MAX_THINKING_TOKENS liga o raciocínio estendido (HARNESS_THINKING_TOKENS ajusta; 0 desliga).
     const env = { ...agentEnv(), MAX_THINKING_TOKENS: process.env.HARNESS_THINKING_TOKENS ?? "10000" };
     const feed = streamFeed(input, claudeParser());
     const { stdout, stderr, code, cpuMs, peakMemMb } = live
       ? await runLive(live, args, input, env, feed.chunk)
       : await spawnCapture("claude", args, input.cwd, input.timeoutMs, feed.chunk, env, input.onChild);
     const parsed = feed.end();
-    // Stream sem texto do run (cancelado cedo, por exemplo) não pode despejar o JSONL cru na saída.
     let text = live?.resultText() || parsed.text || (parsed.sawJson ? "" : stdout.trim());
     if (code !== 0 && stderr) text = `${text}\n[stderr] ${stderr.trim()}`.trim();
     return { text, thinking: parsed.thinking, activity: parsed.activity, exitCode: code, durationMs: Date.now() - started, costUsd: parsed.costUsd, tokensUsed: parsed.tokensUsed, limits: parsed.limits, sessionId: parsed.sessionId, cpuMs, peakMemMb };
   },
 };
 
-/** Parser do stream-json do Claude Code (a lógica incremental mora em transcript.ts). */
 export const parseClaudeStream = (stdout: string): StreamSnapshot => parseAll(claudeParser(), stdout);
 
-/** Parser do --json do Codex. Sem JSONL, o stdout cru é o texto. */
 export function parseCodexStream(stdout: string): StreamSnapshot {
   const parsed = parseAll(codexParser(), stdout);
   return parsed.sawJson ? parsed : { ...parsed, text: stdout.trim() };
 }
 
-/**
- * Sem pedir, o `codex exec` só lê. Quem assume o trabalho de outro provider grava
- * na pasta do trabalho e no .git dela, que numa worktree mora fora da pasta.
- */
 const codexSandbox = async (cwd: string): Promise<string[]> => ["--sandbox", "workspace-write", ...(await gitDirArgs(cwd))];
 
 async function gitDirArgs(cwd: string): Promise<string[]> {
@@ -157,7 +133,6 @@ async function gitDirArgs(cwd: string): Promise<string[]> {
   return git?.code === 0 ? ["--add-dir", git.stdout.trim()] : [];
 }
 
-/** Codex via o CLI `codex exec`. */
 export const codexProvider: Provider = {
   id: "codex",
   resumable: true,
@@ -168,7 +143,6 @@ export const codexProvider: Provider = {
   },
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
     const started = Date.now();
-    // A pasta de trabalho pode juntar vários repositórios sem ser um: sem a opção, o Codex a recusa. O sandbox continua o mesmo.
     const args = ["exec", "--skip-git-repo-check", ...(input.takeover ? await codexSandbox(input.cwd) : []), ...(input.mcp?.gateway ? codexGatewayArgs(input.mcp.gateway) : []), ...(input.model ? ["--model", input.model] : []), ...(input.effort ? ["--effort", input.effort] : [])];
     if (input.resume) args.push("resume", "--json", "--", input.resume, input.prompt);
     else args.push("--json", "--", input.prompt);
@@ -180,13 +154,11 @@ export const codexProvider: Provider = {
   },
 };
 
-/** Mensagem começando com "-" seria lida como opção pelo CLI. */
 const asArgument = (prompt: string): string => (prompt.startsWith("-") ? ` ${prompt}` : prompt);
 
 const OPENCODE_MAJOR = 2;
 let opencodeChecked = false;
 
-/** A versão instalada do OpenCode, se for anterior à que o harness sabe usar: a 1 recusa as opções daqui. */
 export async function outdatedOpencode(): Promise<string | undefined> {
   if (opencodeChecked) return undefined;
   const { stdout } = await spawnCapture("opencode", ["--version"], process.cwd(), 10_000).catch(() => ({ stdout: "" }));
@@ -196,11 +168,6 @@ export async function outdatedOpencode(): Promise<string | undefined> {
   return undefined;
 }
 
-/**
- * OpenCode via `opencode run`. `--standalone`: um servidor só deste run, que
- * recebe a configuração daqui e morre com ele. `--auto`: não há quem aprove no
- * meio do caminho; o que a configuração recusa continua recusado.
- */
 export const opencodeProvider: Provider = {
   id: "opencode",
   resumable: true,
@@ -224,11 +191,6 @@ export const opencodeProvider: Provider = {
   },
 };
 
-/**
- * Antigravity via `agy -p`. Modo `auto`: trabalha na pasta e roda comandos na
- * sandbox dele; o que pediria aprovação é recusado, e o aviso vai para o stderr.
- * O CLI não aceita MCP por rodada, então o agente roda sem o portão.
- */
 export const antigravityProvider: Provider = {
   id: "antigravity",
   resumable: true,
@@ -244,13 +206,11 @@ export const antigravityProvider: Provider = {
     const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("agy", args, input.cwd, input.timeoutMs, feed.chunk, undefined, input.onChild);
     const parsed = feed.end();
     let text = parsed.text || (parsed.sawJson ? "" : stdout.trim());
-    // Com saída 0, o stderr só interessa quando diz que uma ferramenta foi recusada.
     if (stderr.trim() && (code !== 0 || /denied|permission/i.test(stderr))) text = `${text}\n[stderr] ${stderr.trim()}`.trim();
     return { text, thinking: parsed.thinking, activity: parsed.activity, exitCode: code, durationMs: Date.now() - started, tokensUsed: parsed.tokensUsed, sessionId: parsed.sessionId, cpuMs, peakMemMb };
   },
 };
 
-/** OpenRouter via API (chat completions). Modelo vem do agente; sem agente, o default é um mini barato. */
 export const openRouterProvider: Provider = {
   id: "openrouter",
   async available() {
@@ -300,7 +260,6 @@ export const openRouterProvider: Provider = {
   },
 };
 
-/** Provedor de mentira pra teste e smoke: devolve o prompt montado, sem gastar token. */
 export const fakeProvider: Provider = {
   id: "fake",
   async available() {
@@ -313,22 +272,14 @@ export const fakeProvider: Provider = {
 
 const ollamaHost = (): string => process.env.OLLAMA_HOST ?? "http://localhost:11434";
 
-/** Os modelos baixados no servidor do Ollama. */
 async function pulledModels(host: string): Promise<string[]> {
   const res = await fetch(`${host}/api/tags`, { signal: AbortSignal.timeout(3_000) });
   if (!res.ok) throw new Error(`Ollama respondeu ${res.status} em ${host}`);
   return ((await res.json()) as { models?: { name: string }[] }).models?.map((m) => m.name) ?? [];
 }
 
-/** Sem a etiqueta, o Ollama entende `:latest`. */
 const sameModel = (a: string, b: string): boolean => (a.includes(":") ? a : `${a}:latest`) === (b.includes(":") ? b : `${b}:latest`);
 
-/**
- * Ollama: IA local, sem chave e sem custo. Fala com o servidor em
- * OLLAMA_HOST (default http://localhost:11434); o modelo vem do
- * frontmatter do agente, de OLLAMA_MODEL ou, sem os dois, é o primeiro
- * que estiver baixado.
- */
 export const ollamaProvider: Provider = {
   id: "ollama",
   async available() {

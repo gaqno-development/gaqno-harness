@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/** HOME, HARNESS_DIR e PATH temporários antes do import: nada lê o ~/.config de verdade. */
 let root: string;
 let bin: string;
 let agentsDir: string;

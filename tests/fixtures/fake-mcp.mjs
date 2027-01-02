@@ -1,4 +1,3 @@
-// Servidor MCP de mentira: fala o protocolo por stdio e imita as três ferramentas de log do Grafana.
 import { createInterface } from "node:readline";
 if (process.env.FAKE_CRASH) {
   console.error(`recusado com a chave ${process.env.FAKE_TOKEN}`);

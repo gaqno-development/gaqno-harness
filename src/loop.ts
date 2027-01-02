@@ -7,17 +7,6 @@ import { parsePlan, plannerPrompt } from "./plan.js";
 import { TraceStore } from "./trace.js";
 import type { Provider } from "./types.js";
 
-/**
- * Control Plane do Harness v2: o loop de estados
- * queued → planning → running → verifying → waiting_approval → done|failed.
- * Todo estado muda SÓ pela máquina (machine.ts, eventos do blueprint);
- * este arquivo é o wrapper que persiste (TraceStore), emite o trace no
- * formato legível de sempre e roda planner/executor/verifier de verdade.
- * Circuit breakers: orçamento de tokens (TRIP), tentativas do run e
- * retry de passo no lugar com backoff exponencial (CircuitBreaker).
- * O Verifier roda comandos de verdade (teste/lint) — nunca confia
- * só no texto do modelo.
- */
 export interface WorkDeps {
   planner: Provider;
   executor: Provider;
@@ -30,9 +19,7 @@ export interface WorkDeps {
   approve: (run: HarnessRun) => Promise<{ decision: "approve" | "reject"; commitMessage?: string }>;
   commit: (run: HarnessRun, store: TraceStore) => Promise<string[]>;
   context?: string;
-  /** Ajuste fino do disjuntor; os defaults estão em DEFAULT_BREAKER. */
   breaker?: Partial<CircuitBreakerConfig>;
-  /** Injetável pros testes não esperarem o backoff de verdade. */
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -56,7 +43,6 @@ export const defaultVerifyRunner = (command: string, cwd: string): Promise<{ cod
     child.on("close", (code) => resolve({ code: code ?? 1, output }));
   });
 
-/** Aplica o evento na máquina, persiste o snapshot e registra o estado no trace (formato de sempre). */
 async function apply(run: HarnessRun, store: TraceStore, event: HarnessEvent, detail: string): Promise<HarnessRun> {
   const next = machineTransition(run, event);
   await store.save(next);
@@ -64,7 +50,6 @@ async function apply(run: HarnessRun, store: TraceStore, event: HarnessEvent, de
   return next;
 }
 
-/** Falha terminal: evento do disjuntor + TRIP pra failed, com o motivo no run.error. */
 async function trip(run: HarnessRun, store: TraceStore, reason: string): Promise<HarnessRun> {
   await store.emit({ runId: run.runId, type: "breaker", detail: reason });
   return apply(run, store, { type: "TRIP", reason }, reason);
@@ -106,7 +91,6 @@ export async function runWork(
   await store.save(run);
   await store.emit({ runId: run.runId, type: "state", detail: "queued · run criado" });
 
-  // 1–2. Context Loader (contexto injetado pelo chamador) + Planner
   run = await apply(run, store, { type: "START" }, "gerando o plano");
   const planned = await deps.planner.run({ prompt: plannerPrompt(input.itemKey, input.title, deps.context ?? ""), cwd: deps.cwd });
   run.usedTokens += planned.tokensUsed ?? 0;
@@ -119,14 +103,11 @@ export async function runWork(
   const hitAfterPlan = budgetHit(run);
   if (hitAfterPlan) return trip(run, store, hitAfterPlan);
 
-  // 3. Runner + Verifier, com retry realimentado até maxAttempts
   let feedback = "";
   for (run.attempt = 1; run.attempt <= run.maxAttempts; run.attempt++) {
     await store.emit({ runId: run.runId, type: "state", detail: `running · tentativa ${run.attempt}/${run.maxAttempts}` });
     for (const stepRef of run.steps) {
       const task = plan.tasks.find((t) => t.id === stepRef.id)!;
-      // Retry do passo NO LUGAR: falha transitória do executor não
-      // queima a tentativa inteira do run; o disjuntor dá o backoff.
       for (let stepTry = 1; ; stepTry++) {
         const started = Date.now();
         const brief = buildBrief(`${task.title}\n\nCritérios de aceite:\n${task.acceptance.map((a) => `- ${a}`).join("\n")}${feedback ? `\n\nA tentativa anterior FALHOU na verificação:\n${feedback}\nCorrija o que a verificação apontou.` : ""}`);
@@ -173,8 +154,6 @@ export async function runWork(
     run = await apply(run, store, { type: "VERIFY_FAIL", reason: "verificação reprovou", retryable: true }, "verificação reprovou — nova tentativa com o erro realimentado");
   }
 
-  // 4. Approval Gate (HITL) — o snapshot fica em waiting_approval
-  // ANTES de chamar o approve: se ele adiar (throw), o run espera aqui.
   run = await apply(run, store, { type: "APPROVAL_REQ", diff: run.diff ?? "" }, "aguardando o humano");
   const decision = await deps.approve(run);
   await store.emit({ runId: run.runId, type: "approval", detail: decision.decision });
@@ -185,13 +164,11 @@ export async function runWork(
   run = await apply(run, store, { type: "APPROVAL_RES", decision: "approve" }, "aprovado no gate");
   if (decision.commitMessage) run.commitMessage = decision.commitMessage;
 
-  // 5. Committer (idempotente via trace) — COMMIT_OK só depois dele.
   const done = await deps.commit(run, store);
   run.diff = done.join(" · ");
   return apply(run, store, { type: "COMMIT_OK" }, run.diff || "concluído sem mutação externa");
 }
 
-/** Retoma um run parado no Approval Gate (resume a partir do snapshot). */
 export async function resumeApproval(
   runId: string,
   decision: { decision: "approve" | "reject"; commitMessage?: string },

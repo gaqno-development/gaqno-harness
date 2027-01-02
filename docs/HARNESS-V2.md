@@ -1,4 +1,4 @@
-# AGENT HARNESS v2 — blueprint (Gabriel, 2026-12-30)
+# AGENT HARNESS v2 — blueprint (2026-12-30)
 
 ```
 [Goal / Ticket]
