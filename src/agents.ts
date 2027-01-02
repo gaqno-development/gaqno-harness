@@ -23,6 +23,7 @@ export function parseAgentFile(content: string, file: string): AgentDef {
     name: meta.name,
     provider: meta.provider,
     model: meta.model || undefined,
+    effort: meta.effort || undefined,
     skills: meta.skills ? meta.skills.split(",").map((s) => s.trim()).filter(Boolean) : [],
     plugins: meta.plugins ? meta.plugins.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
     mcp: meta.mcp ? meta.mcp.split(",").map((s) => s.trim()).filter(Boolean) : undefined,

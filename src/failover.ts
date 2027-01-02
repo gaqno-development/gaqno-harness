@@ -56,14 +56,24 @@ export async function nextTry(own: Provider, deps: FailoverDeps): Promise<number
 }
 
 /** O que outro modelo precisa para seguir uma conversa que não é dele. */
-export function handoff(runsDir: string, runs: RunRecord[], message: string, returning = false): string {
+/** Por que outra conversa segue o trabalho. */
+export type HandoffReason = "takeover" | "returning" | "restart";
+
+const OPENING: Record<HandoffReason, string> = {
+  takeover: "Você assume um trabalho já começado: o modelo anterior ficou sem limite de uso. Confira o que já existe e continue de onde parou, sem recomeçar. Seu papel é só o desta mensagem, mesmo que as instruções da pasta deem outro nome a você.",
+  returning: "Enquanto você estava sem limite de uso, outro modelo seguiu este trabalho. Parta do que ele deixou.",
+  restart: "Você já conduzia este trabalho, e a conversa anterior foi encerrada para não carregar o histórico inteiro. Abaixo está o que importa dela. Continue de onde parou, sem refazer o que foi feito; decisão que não estiver aqui está no passo a passo gravado.",
+};
+
+export function handoff(runsDir: string, runs: RunRecord[], message: string, reason: HandoffReason = "takeover"): string {
+  const returning = reason === "returning";
   // O que foi pedido e morreu sem resposta, por falta de cota.
   let answered = runs.length;
   while (answered > 0 && outOfQuota(runs[answered - 1])) answered--;
   const asked = runs.slice(Math.max(answered, returning ? 0 : 1)).map((r) => excerpt(r.task, 6_000));
   const said = runs.filter((r) => !outOfQuota(r) && r.output).slice(-5);
   return [
-    returning ? "Enquanto você estava sem limite de uso, outro modelo seguiu este trabalho. Parta do que ele deixou." : "Você assume um trabalho já começado: o modelo anterior ficou sem limite de uso. Confira o que já existe e continue de onde parou, sem recomeçar. Seu papel é só o desta mensagem, mesmo que as instruções da pasta deem outro nome a você.",
+    OPENING[reason],
     ...(returning ? [] : [`TAREFA ORIGINAL:\n${runs[0].task}`]),
     ...(said.length ? [`O QUE JÁ FOI RESPONDIDO:\n${said.map((r) => `--- ${r.startedAt}, ${r.agent} via ${r.provider}\n${excerpt(r.output, 3_000)}`).join("\n")}`] : []),
     ...(asked.length ? [`PEDIDOS AINDA SEM RESPOSTA:\n${asked.join("\n---\n")}`] : []),

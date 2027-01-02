@@ -3,6 +3,7 @@ import { renderBoardView } from "./board-view.js";
 import { renderEpicDetail } from "./detail-view.js";
 import { renderIdeas } from "./ideas-view.js";
 import { renderLogs } from "./logs-view.js";
+import { renderAgentsView } from "./agents-view.js";
 import { renderMcpView } from "./mcp-view.js";
 import { renderRevisor } from "./revisor-view.js";
 import { renderPanel } from "./panels.js";
@@ -23,6 +24,7 @@ function renderView(data: TuiData, state: TuiState, now: number, width: number, 
   if (state.view === "ideias") return renderIdeas(data, state, now, width, height);
   if (state.view === "logs") return renderLogs(data, state, now, width, height);
   if (state.view === "revisor") return renderRevisor(data, state, now, width, height);
+  if (state.view === "agentes") return renderAgentsView(data, state, now, width, height);
   if (state.view === "mcp") return renderMcpView(data, state, now, width, height);
   if (state.view === "attention") return renderAttention(data, state, now, width, height);
   if (state.view === "detail" && state.detailKey) return renderEpicDetail(data, state, now, width, height);

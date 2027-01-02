@@ -248,7 +248,7 @@ export async function askMaestro(
   message: string,
   history: { role: "user" | "maestro"; text: string }[],
   context: string,
-  deps: { provider: Provider; agentPrompt: string; skills: string[]; onEvents?: (events: TranscriptEvent[]) => void; protocol?: string; mcp?: import("./mcp.js").McpAccess; takeover?: boolean },
+  deps: { provider: Provider; agentPrompt: string; skills: string[]; onEvents?: (events: TranscriptEvent[]) => void; protocol?: string; mcp?: import("./mcp.js").McpAccess; takeover?: boolean; model?: string; effort?: string },
 ): Promise<{ reply: string; actions: MaestroAction[]; ideias: IdeiaAction[]; questions: QuestionActions }> {
   const historyText = history
     .slice(-6)
@@ -266,7 +266,7 @@ export async function askMaestro(
     ``,
     `Responda como o Maestro: curto, direto, com os dados do retrato (nunca invente número que não está nele). ${deps.protocol ?? DISPATCH_PROTOCOL}`,
   ].join("\n");
-  const result = await deps.provider.run({ prompt, cwd: process.cwd(), onEvents: deps.onEvents, mcp: deps.mcp, takeover: deps.takeover });
+  const result = await deps.provider.run({ prompt, model: deps.model, effort: deps.effort, cwd: process.cwd(), onEvents: deps.onEvents, mcp: deps.mcp, takeover: deps.takeover });
   rememberLimits(deps.provider.id, result.limits);
   if (result.exitCode !== 0) throw new Error(`o provedor do Maestro respondeu exit ${result.exitCode}: ${result.text.slice(0, 200)}`);
   return { reply: stripQuestions(stripActions(result.text)), questions: parseQuestions(result.text), actions: parseMaestroActions(result.text), ideias: parseIdeiaActions(result.text) };

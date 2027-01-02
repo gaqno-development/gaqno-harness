@@ -5,6 +5,8 @@ import { applyLogsKey, initialLogsUi, type LogsData, type LogsUi } from "./logs-
 import { revisorPulls, type RevisorData } from "./revisor-view.js";
 import { followUpMessage, type Pull } from "../revisor.js";
 import { orderedIdeias } from "./ideas-view.js";
+import type { AgentRow } from "../agent-rows.js";
+import { applyAgentsKey, type ChoiceRequest } from "./agents-view.js";
 import { goTab, isInfoView, openTab, type InfoView } from "./tabs.js";
 import { SORT_KEYS, type SortKey } from "../board.js";
 import type { HarnessRun, TraceEvent } from "../contract.js";
@@ -47,6 +49,7 @@ export interface TuiData {
   /** Servidores MCP com o estado medido; ausente até a primeira medida. */
   mcp?: import("../mcp.js").McpStatus[];
   /** Quem declarou acesso a quais servidores. */
+  agents?: AgentRow[];
   mcpUsers?: { agent: string; allow: string[] }[];
   ideias?: Ideia[];
   /** Perguntas do Maestro esperando resposta. */
@@ -87,7 +90,7 @@ export interface TuiState {
   /** Posição na lista ordenada; quem manda é `selectedKey`, e a posição só vale quando a chave não está na lista. */
   selected: number;
   selectedKey?: string;
-  view: "board" | "detail" | "console" | "thinking" | "attention" | "session" | "ideias" | "revisor" | "logs" | "mcp" | InfoView;
+  view: "board" | "detail" | "console" | "thinking" | "attention" | "session" | "ideias" | "revisor" | "logs" | "mcp" | "agentes" | InfoView;
   detailKey?: string;
   /** Aba, rolagem e aprovação do épico aberto (detail-state.ts). */
   detailUi?: DetailUi;
@@ -128,6 +131,7 @@ export interface TuiState {
   board?: string;
   logs: LogsUi;
   mcpSelected: number;
+  agentSelected: number;
   revisorSelected: number;
   /** O board mostra os épicos ocultos, em vez dos outros. */
   showHidden?: boolean;
@@ -155,6 +159,7 @@ export interface KeyContext {
   ideias?: Ideia[];
   logs?: LogsData;
   mcpCount?: number;
+  agents?: AgentRow[];
   revisor?: RevisorData;
   boards?: string[];
   cancelTargets?: CancelTarget[];
@@ -170,6 +175,8 @@ export interface KeyResult {
   command?: string;
   /** Id da pergunta do Maestro que esta tecla respondeu. */
   answered?: string;
+  /** O modelo ou o esforço que um agente passa a usar. */
+  modelChoice?: ChoiceRequest;
   /** A decisão tomada sobre uma ideia. */
   ideia?: { index: number; titulo: string; estado: string };
   /** Reler os logs ou medir os servidores de novo, a pedido. */
@@ -214,6 +221,7 @@ export const initialTuiState = (): TuiState => ({
   ideiaSelected: 0,
   logs: initialLogsUi(),
   mcpSelected: 0,
+  agentSelected: 0,
   revisorSelected: 0,
 });
 
@@ -432,6 +440,11 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     if (["j", "k", "v", "m", "r", "\r", "\u001b[A", "\u001b[B", "\u001b[C"].includes(key)) return { state: next, refresh, remeasure: key === "r" };
   }
 
+  if (next.view === "agentes") {
+    const hit = applyAgentsKey(ctx.agents ?? [], next.agentSelected, key);
+    if (hit) return { state: { ...next, agentSelected: hit.selected, notice: hit.notice ?? next.notice }, refresh, modelChoice: hit.request };
+  }
+
   if (next.view === "mcp") {
     const last = Math.max(0, (ctx.mcpCount ?? 0) - 1);
     if (key === "j" || key === "\u001b[B") next.mcpSelected = Math.min(next.mcpSelected + 1, last);
@@ -604,7 +617,7 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
         next.view = "board";
         next.detailKey = undefined;
         refresh = true;
-      } else if (isInfoView(next.view) || next.view === "ideias" || next.view === "revisor" || next.view === "logs" || next.view === "mcp") next.view = "board";
+      } else if (isInfoView(next.view) || next.view === "ideias" || next.view === "revisor" || next.view === "logs" || next.view === "mcp" || next.view === "agentes") next.view = "board";
       break;
     case "s": {
       const i = SORT_KEYS.indexOf(next.sortKey);

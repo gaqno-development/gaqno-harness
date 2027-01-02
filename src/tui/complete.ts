@@ -6,6 +6,7 @@ export const SLASH_COMMANDS: { name: string; hint: string; args?: "agent" | "tex
   { name: "epics", hint: "épicos em andamento associados a você" },
   { name: "items", hint: "itens do board ativo, por status" },
   { name: "agents", hint: "agentes declarativos deste projeto" },
+  { name: "model", hint: "<agente> <modelo|padrao> [esforço] troca o modelo de um agente", args: "agent" },
   { name: "dispatch", hint: '<agente> "<tarefa>" com o brief do office', args: "agent" },
   { name: "run", hint: '<agente> "<tarefa>" direto no provedor', args: "agent" },
   { name: "work", hint: "<KEY|título> pipeline com aprovação e commit", args: "text" },

@@ -25,6 +25,7 @@ export interface PlanLimits {
 export interface ProviderRunInput {
   prompt: string;
   model?: string;
+  effort?: string;
   cwd: string;
   /** Diretórios de plugins do Claude Code a carregar nesta sessão (--plugin-dir). */
   pluginDirs?: string[];
@@ -80,6 +81,8 @@ export interface AgentDef {
   name: string;
   provider: string;
   model?: string;
+  /** Quanto o modelo raciocina antes de responder (`effort` no frontmatter). */
+  effort?: string;
   skills: string[];
   /** Plugins do Claude Code que o agente pede (nomes ou nome@marketplace); valem pro provider claude-code. */
   plugins?: string[];
@@ -97,6 +100,7 @@ export interface RunRecord {
   agent: string;
   provider: string;
   model?: string;
+  effort?: string;
   mode: "run" | "dispatch" | "improve";
   /** Chave do épico no tracker (ex.: GAQ-123) quando o run nasce de um despacho de épico. */
   epic?: string;

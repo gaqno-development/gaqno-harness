@@ -257,6 +257,23 @@ Prompt do papel aqui.
 Skill = `harness/skills/<nome>/SKILL.md`, anexada ao prompt de quem a declara.
 Trocar de provedor é trocar o `provider:` do agente (ou `--provider` na chamada). Modelo idem.
 
+### Modelo e esforço de cada agente
+
+Na aba Agentes, `m` troca o modelo do agente escolhido e `e` troca o esforço (`low` a `max`). Pelo comando:
+
+```bash
+harness model                      # o que cada agente usa
+harness model dev sonnet high      # modelo e esforço
+harness model dev padrao padrao    # volta ao padrão do provedor
+```
+
+A escolha fica em `model:` e `effort:` no arquivo do agente e vale a partir da próxima conversa dele. O esforço funciona no Claude Code e no Codex. Quem assume por falta de cota usa o modelo padrão do próprio provedor.
+
+### Menos tokens por conversa
+
+- O cache do Claude Code dura uma hora. Um coordenador parado por mais tempo recomeça com o retrato do épico e um resumo do que já foi decidido, em vez de reescrever a conversa inteira.
+- `claude.skipPlugins` em `~/.config/gaqno-harness/config.json` (ou `HARNESS_CLAUDE_SKIP_PLUGINS`, separado por vírgula) desliga, só para os agentes, os plugins que eles não usam. Exemplo: `{ "claude": { "skipPlugins": ["nome@marketplace"] } }`.
+
 Provedores: `claude-code` (CLI `claude -p`, custo via saída JSON), `codex` (CLI `codex exec`), `opencode` (CLI `opencode run`), `antigravity` (CLI `agy -p`), `openrouter` (API, exige `OPENROUTER_API_KEY`), `fake` (teste, custo zero).
 
 - **OpenCode** roda com um servidor só do run (`--standalone`) e aprova sozinho o que a configuração dele não recusa (`--auto`). `HARNESS_OPENCODE_MODEL` (`provedor/modelo`) define o modelo de quem não declara um; sem ela vale o padrão do OpenCode. Com `soCentral` no `mcp.json`, os servidores MCP do próprio OpenCode são recusados e só o portão do harness passa.
