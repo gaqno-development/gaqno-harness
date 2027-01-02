@@ -32,7 +32,7 @@ it("as barras das três janelas alinham", () => {
   const out = renderProviderUsage(new Map(), undefined, 60, new Map([["opencode", parseOpencodeLimits(GO, Date.now())!]]));
   const bars = out.split("\n").slice(1);
   expect(bars).toHaveLength(3);
-  expect(new Set(bars.map((line) => visibleWidth(line.slice(0, line.search(/[█░▰▱━─▓]/))))).size).toBe(1);
+  expect(new Set(bars.map((line) => visibleWidth(line.slice(0, line.search(/[█-▏░]/))))).size).toBe(1);
 });
 
 it("pergunta ao Codex, ignora linha solta, e explica a recusa e a saída", async () => {
