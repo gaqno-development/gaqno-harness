@@ -5,6 +5,7 @@ import { LIVE_ARGS, LiveSession } from "./live.js";
 import { isStopping, processStart, supervise } from "./children.js";
 import { parseCpuTicks, parseVmHwmKb } from "./sysinfo.js";
 import { antigravityParser, claudeParser, codexParser, opencodeParser, parseAll, streamFeed, TASK_TOOLS, type StreamSnapshot } from "./transcript.js";
+import { guardHooks } from "./guard/settings.js";
 import { onPath } from "./path.js";
 import { claudeGatewayConfig, codexGatewayArgs, opencodeConfig } from "./mcp.js";
 import { chatWithTools, type ChatMessage } from "./toolloop.js";
@@ -105,7 +106,8 @@ export const claudeCodeProvider: Provider = {
     if (input.model) args.push("--model", input.model);
     if (input.effort) args.push("--effort", input.effort);
     const skipped = skippedPlugins();
-    if (skipped.length) args.push("--settings", JSON.stringify({ enabledPlugins: Object.fromEntries(skipped.map((p) => [p, false])) }));
+    const plugins = skipped.length ? { enabledPlugins: Object.fromEntries(skipped.map((p) => [p, false])) } : {};
+    args.push("--settings", JSON.stringify({ hooks: guardHooks(input.live?.agent), ...plugins }));
     for (const dir of input.pluginDirs ?? []) args.push("--plugin-dir", dir);
     const env = { ...agentEnv(), MAX_THINKING_TOKENS: process.env.HARNESS_THINKING_TOKENS ?? "10000" };
     const feed = streamFeed(input, claudeParser());

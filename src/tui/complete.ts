@@ -23,6 +23,7 @@ export const SLASH_COMMANDS: { name: string; hint: string; args?: "agent" | "tex
   { name: "boards", hint: "provedores de board e o ativo" },
   { name: "tracker", hint: "estado da integração com o tracker" },
   { name: "improve", hint: '<agente> "<tarefa>" evolui o prompt', args: "agent" },
+  { name: "protecao", hint: "o que o guardião bloqueou, liberou e deixou com você" },
   { name: "connect", hint: "wizard de conexão" },
   { name: "doctor", hint: "verifica o harness e conserta o que for seguro (--dry-run só mostra)" },
 ];

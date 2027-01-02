@@ -64,6 +64,7 @@ function usage(): string {
     `  status                       últimos runs registrados em .harness/runs/`,
     `  board [--watch]              a segunda visão: épicos, subagentes, commits e progresso`,
     `  epics                        épicos em andamento associados a você, ao vivo no Jira`,
+    `  protecao                     o que o guardião bloqueou, liberou e deixou com você`,
     `  scrum                        os cards que ficaram atrás do trabalho, pelas PRs e pelos runs (só lê)`,
     `  tracker                      status da integração com o tracker (Jira REST)`,
     `  tracker epic <KEY>           mostra o épico e as issues filhas no Jira`,
@@ -262,6 +263,11 @@ async function loadCardFacts(data: import("./tui.js").TuiData): Promise<import("
     factsReader = cardFactsReader({ org, search: tracker.configured().ok ? (jql) => tracker.search(jql) : undefined });
   }
   return factsReader((data.epics ?? []).flatMap((e) => [e.epic.key, ...(e.open ?? []).map((c) => c.key)]), data.questions ?? []);
+}
+
+async function guardianConfig(): Promise<import("./guard/guardian.js").GuardianConfig | undefined> {
+  const text = await readFile(join(HARNESS_DIR, "guardiao.json"), "utf8").catch(() => "");
+  return text.trim() ? (await import("./guard/guardian.js")).parseGuardian(JSON.parse(text)) : undefined;
 }
 
 async function scrumConfig(): Promise<import("./scrum.js").ScrumConfig | undefined> {
@@ -935,6 +941,15 @@ async function openDashboard(): Promise<void> {
         reviewer.start();
         return reviewer;
       },
+      guardian: async (onUpdate) => {
+        const cfg = await guardianConfig();
+        if (!cfg?.ligado) return undefined;
+        const { Guardian } = await import("./guard/guardian.js");
+        await loadAgent(join(HARNESS_DIR, "agents"), cfg.agente);
+        const guardian = new Guardian({ cfg, hub: live, run: (task) => execute("dispatch", cfg.agente, task, { dryRun: false, quiet: true, live }), onUpdate });
+        guardian.start();
+        return guardian;
+      },
       scrum: async (onUpdate) => {
         const cfg = await scrumConfig();
         if (!cfg?.ligado) return undefined;
@@ -1095,6 +1110,12 @@ async function main() {
       } else {
         await openDashboard();
       }
+      break;
+    }
+    case "protecao": {
+      const { readGuardLog, renderGuardLog } = await import("./guard/log.js");
+      const cfg = await guardianConfig();
+      console.log(renderGuardLog(await readGuardLog(20), cfg?.ligado ? cfg.agente : undefined));
       break;
     }
     case "scrum": {
