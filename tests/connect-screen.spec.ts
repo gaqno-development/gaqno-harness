@@ -45,26 +45,33 @@ describe("teclas da tela de conexões", () => {
     expect(isBusy(testing)).toBe(true);
   });
 
-  it("m ajusta só o que está conectado; r, Esc, q e Ctrl+C", () => {
+  it("m ajusta só o que está conectado; r, p, Esc, q e Ctrl+C", () => {
     expect(press(screen({ claude: ready }), "m").intent?.type).toBe("step");
     expect(press(screen({ claude: loggedOut }), "m").intent).toBeUndefined();
     const removable = initialConnectState([connection("quadro", "board", { remove: step })]);
     expect(press(updateRow(removable, "quadro", { health: { ...loggedOut, linked: true } }), "x").intent?.type).toBe("step");
     expect(press(updateRow(removable, "quadro", { health: loggedOut }), "x").intent).toBeUndefined();
-    expect(["r", "\u001b", "q", "\u0003"].map((key) => press(screen({}), key).intent?.type)).toEqual(["refresh", "leave", "leave", "quit"]);
+    expect(["r", "p", "\u001b", "q", "\u0003"].map((key) => press(screen({}), key).intent?.type)).toEqual(["refresh", "panel", "leave", "leave", "quit"]);
   });
 });
 
 describe("desenho da tela de conexões", () => {
-  const draw = (state: ConnectState, width = 100, height = 40) => renderConnect(state, 0, { width, height }, "abrir o painel");
+  const draw = (state: ConnectState, width = 100, height = 40, insidePanel = false) => renderConnect(state, 0, { width, height }, insidePanel);
 
   it("diz o que falta, o comando que o Enter roda e como sair", () => {
     const out = draw(screen({ claude: loggedOut, codex: loggedOut, quadro: ready }));
     expect(out).toContain("Falta conectar uma IA.");
     expect(out).toContain("Enter vai rodar: x login");
     expect(out).toContain("Enter: entrar na conta");
-    expect(out).toContain("Esc: abrir o painel");
+    expect(out).toContain("p: abrir o painel");
+    expect(out).toContain("Esc: sair");
     expect(draw(screen({ claude: ready, codex: loggedOut, quadro: ready }))).toContain("Pronto para trabalhar.");
+  });
+
+  it("aberta por cima do painel, só oferece voltar a ele", () => {
+    const out = draw(screen({ claude: ready, codex: ready, quadro: ready }), 100, 40, true);
+    expect(out).toContain("Esc: voltar ao painel");
+    expect(out).not.toContain("abrir o painel");
   });
 
   it("o teste que falha aparece com o motivo", () => {
