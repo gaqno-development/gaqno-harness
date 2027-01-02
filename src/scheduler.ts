@@ -1,5 +1,5 @@
 import { resolve as resolvePath } from "node:path";
-import { excerpt, type MaestroAction } from "./maestro.js";
+import { excerpt, type CancelAction, type MaestroAction } from "./maestro.js";
 import { runOutcome, type RunRecord } from "./types.js";
 
 export const DEFAULT_MAX_AGENTS = 4;
@@ -10,7 +10,7 @@ export interface Job {
   writes: boolean;
   dir?: string;
   resume?: string;
-  state: "waiting" | "running" | "done" | "failed" | "dropped";
+  state: "waiting" | "running" | "done" | "failed" | "dropped" | "cancelled";
   record?: RunRecord;
 }
 
@@ -75,6 +75,25 @@ export class Scheduler {
 
   close(): void {
     this.closed = true;
+  }
+
+  cancel(id: string, epic: string | undefined): Job[] {
+    const mine = this.jobs.filter((j) => j.id === id && scope(j) === (epic ?? ""));
+    const job = mine.find((j) => j.state === "waiting");
+    if (!job) {
+      const where = epic ?? "sem épico";
+      if (mine.some((j) => j.state === "running")) throw new Error(`o "${id}" do ${where} já está em andamento; a fila só cancela quem ainda espera a vez`);
+      const elsewhere = this.jobs.find((j) => j.id === id && j.state === "waiting");
+      if (elsewhere) throw new Error(`o "${id}" é do ${scope(elsewhere) || "trabalho sem épico"}, não do ${where}`);
+      throw new Error(`o "${id}" não existe na fila do ${where}`);
+    }
+    const gone: Job[] = [];
+    for (let next: Job[] = [job]; next.length; next = next.flatMap((j) => this.children(j)).filter((j) => j.state === "waiting" && !gone.includes(j))) {
+      for (const j of next) j.state = "cancelled";
+      gone.push(...next);
+    }
+    this.pump();
+    return gone;
   }
 
   waiting(): { id: string; agent: string; epic?: string; card?: string; task: string; why: string; resume?: string }[] {
@@ -180,4 +199,18 @@ export class Scheduler {
     if (this.children(job).length) parts.push(`Outros agentes começam sozinhos quando você terminar. Se eles NÃO devem começar (parecer com mudanças, impedimento, entrega incompleta), escreva uma linha começando com "BLOQUEADO:" e o motivo.`);
     return parts.join("\n\n");
   }
+}
+
+export function cancelQueued(scheduler: Scheduler, actions: CancelAction[], by: string, save: (record: RunRecord) => void): string[] {
+  return actions.map(({ id, epic, reason }) => {
+    try {
+      const gone = scheduler.cancel(id, epic);
+      const why = `cancelado na fila por ${by}${reason ? `: ${reason}` : ""}`;
+      const startedAt = new Date().toISOString();
+      for (const { id: part, action } of gone) save({ id: `${startedAt.replace(/[:.]/g, "-")}-${action.agent}-${part}`, agent: action.agent, epic: action.epic, card: action.card, task: action.task, provider: "", mode: "dispatch", startedAt, durationMs: 0, exitCode: 1, output: `[${why}]`, status: "cancelled", cancelled: true });
+      return `- ⛔ ${gone.map(nameOf).join(", ")} no ${epic ?? "sem épico"}: ${why}`;
+    } catch (err) {
+      return `- ⚠ não cancelei: ${(err as Error).message}`;
+    }
+  });
 }

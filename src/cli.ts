@@ -417,6 +417,7 @@ const waitingContext = (waiting: { id: string; agent: string; epic?: string; car
 
 interface Team {
   dispatch(actions: MaestroAction[], viaCoordinator: boolean): Promise<string[]>;
+  cancel(actions: import("./maestro.js").CancelAction[], by: string): string[];
   order(epic: string, message: string, root: string): Promise<void>;
   nudge(epic: string, message: string): boolean;
   waiting(): ReturnType<Scheduler["waiting"]>;
@@ -428,9 +429,9 @@ interface Team {
 }
 
 async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report: (event: { record: RunRecord; extra?: string }) => void }): Promise<Team> {
-  const { Scheduler, DEFAULT_MAX_AGENTS } = await import("./scheduler.js");
+  const { cancelQueued, Scheduler, DEFAULT_MAX_AGENTS } = await import("./scheduler.js");
   const { Coordinators, DEFAULT_COORDINATOR_TURNS } = await import("./coordinator.js");
-  const { agentDoneMessage, agentsContext, ASK_PROTOCOL, buildMaestroContext, coordinatorBrief, parseMaestroActions, runDispatches, stripActions, workdirFor } = await import("./maestro.js");
+  const { agentDoneMessage, agentsContext, ASK_PROTOCOL, buildMaestroContext, coordinatorBrief, parseCancelActions, parseMaestroActions, runDispatches, stripActions, workdirFor } = await import("./maestro.js");
   const { loadQuestions, parseQuestions, questionsContext, stripQuestions, updateQuestions } = await import("./questions.js");
   const { continueRun } = await import("./tui/session-data.js");
   const { DEFAULT_RETRIES, withRetries } = await import("./retry.js");
@@ -540,7 +541,8 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
     plan: async (epic, raw) => {
       const questions = parseQuestions(raw);
       if (questions.asked.length || questions.solved.length) await updateQuestions(QUESTIONS_PATH, { ...questions, asked: questions.asked.map((q) => ({ ...q, key: q.key ?? epic })) }).catch(() => {});
-      return (await launch(parseMaestroActions(raw).map((a) => ({ ...a, epic })))).filter((note) => note.startsWith("- ⚠"));
+      const cancelled = cancelQueued(scheduler, parseCancelActions(raw).map((c) => ({ ...c, epic })), COORDINATOR, saveRun);
+      return [...cancelled, ...(await launch(parseMaestroActions(raw).map((a) => ({ ...a, epic }))))].filter((note) => note.startsWith("- ⚠"));
     },
   });
 
@@ -561,6 +563,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       });
       return [...(await Promise.all(orders)), ...(direct.length ? await launch(direct) : [])];
     },
+    cancel: (actions, by) => cancelQueued(scheduler, actions, by, saveRun),
     order: (epic, message, root) => coordinators.order(epic, message, root),
     nudge: (epic, message) => coordinators.nudge(epic, message),
     async reopen() {
@@ -678,7 +681,7 @@ async function maestroAnswer(
   await logMaestro(logPath, { role: "user", text: message });
   const mcp = await mcpAccess(agent.mcp);
   const ask = () => askMaestro(message, history, context, { provider, takeover, model, effort, agentPrompt: agent.prompt, skills: skillTexts, onEvents: opts?.onEvents, protocol: hasCoordinator ? CTO_PROTOCOL : undefined, mcp });
-  const { reply, actions, ideias, questions } = await ask().catch(async (err: Error) => {
+  const { reply, actions, cancels, ideias, questions } = await ask().catch(async (err: Error) => {
     const { saysNoQuota } = await import("./retry.js");
     const refused = provider.id;
     if (saysNoQuota(err.message)) ({ provider, takeover } = await providerFor(agent, [refused]));
@@ -703,7 +706,7 @@ async function maestroAnswer(
     }
   }
   const team = opts?.team ?? (await createTeam({ live: opts?.live, report: ({ record }) => console.log(`\n[${record.agent}${record.epic ? ` · ${record.epic}` : ""}]\n${record.output}`) }));
-  notes.push(...(await team.dispatch(actions.map((a) => resolveTarget(a, data.epics)), hasCoordinator)));
+  notes.push(...team.cancel(cancels, "maestro"), ...(await team.dispatch(actions.map((a) => resolveTarget(a, data.epics)), hasCoordinator)));
   if (!opts?.team) await team.idle();
   const full = notes.length ? `${reply}\n\n${notes.join("\n")}`.trim() : reply;
   await logMaestro(logPath, { role: "maestro", text: full });
