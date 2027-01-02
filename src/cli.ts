@@ -1160,6 +1160,7 @@ async function main() {
       const read = await source.read(boards.text);
       console.log(renderEpics(read.epics));
       for (const b of read.boards ?? []) if (b.error) console.error(`⚠ não li o quadro ${b.nome}: ${b.error}`);
+      if (read.boards?.some((b) => b.error)) process.exitCode = 1;
       break;
     }
     case "improve": {
