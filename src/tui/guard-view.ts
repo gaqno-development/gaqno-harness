@@ -8,6 +8,7 @@ import { clip, oneLine } from "./text.js";
 
 export interface GuardData {
   agent?: string;
+  missing?: boolean;
   entries: GuardEntry[];
 }
 
@@ -19,6 +20,11 @@ const ACTION: Record<GuardAction, { label: string; paint: (text: string) => stri
   allowed: { label: "✓ liberado", paint: ok },
   asked: { label: "? com você", paint: warn },
 };
+
+export function guardWarning(guard: GuardData | undefined): string {
+  if (!guard || guard.agent) return "";
+  return warn(guard.missing ? "⚠ Guardião sem guardiao.json" : "⚠ Guardião desligado");
+}
 
 const clock = (iso: string): string => new Date(iso).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" });
 const indented = (text: string, width: number): string[] => wrapText(text.trim(), width - INDENT.length).map((line) => INDENT + line);

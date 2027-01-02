@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import type { LiveHub, PendingPermission } from "../live.js";
 import { runOutcome, type RunRecord } from "../types.js";
 import { logGuard, requestText, type GuardEntry } from "./log.js";
@@ -11,6 +12,16 @@ export interface GuardianConfig {
 export function parseGuardian(raw: GuardianConfig): GuardianConfig {
   if (typeof raw?.agente !== "string" || !raw.agente) throw new Error('guardiao.json: falta "agente"');
   return raw;
+}
+
+export async function loadGuardian(paths: string[]): Promise<{ cfg?: GuardianConfig; agent?: string; missing: boolean }> {
+  for (const path of paths) {
+    const text = await readFile(path, "utf8").catch(() => undefined);
+    if (text === undefined) continue;
+    const cfg = text.trim() ? parseGuardian(JSON.parse(text)) : undefined;
+    return { cfg, agent: cfg?.ligado ? cfg.agente : undefined, missing: false };
+  }
+  return { missing: true };
 }
 
 interface Ruling {

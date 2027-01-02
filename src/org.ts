@@ -14,6 +14,7 @@ export function checkOrgName(name: string | undefined): string {
 export const currentOrg = (env: NodeJS.ProcessEnv = process.env): string | undefined => env.HARNESS_ORG || undefined;
 
 const baseDir = (env: NodeJS.ProcessEnv): string => join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "gaqno-harness");
+export const guardianPath = (env: NodeJS.ProcessEnv = process.env): string => join(baseDir(env), "guardiao.json");
 const orgsDir = (env: NodeJS.ProcessEnv): string => join(baseDir(env), "orgs");
 
 export function configDir(env: NodeJS.ProcessEnv = process.env): string {

@@ -69,13 +69,13 @@ O dashboard é a casa: você não sai do programa pra rodar comando nenhum. Aper
 Duas camadas cuidam do que os agentes fazem:
 
 1. **Regras fixas, sempre ligadas**, conferidas antes de cada comando dos agentes do Claude Code. Bloqueiam push forçado, pular hooks do git, apagar repositório e apagar pastas inteiras do sistema. Param e esperam você em merge, push na branch principal, mudança em cluster ou infraestrutura, publicação de pacote, apagar dados do banco e arquivos de credencial.
-2. **Guardião**, um agente que julga os outros pedidos de permissão: libera a rotina, nega o que foge da tarefa e deixa com você o que é decisão sua. Sem resposta clara dele, o pedido fica com você. Ligue com `guardiao.json` no diretório do harness:
+2. **Guardião**, um agente que julga os outros pedidos de permissão: libera a rotina, nega o que foge da tarefa e deixa com você o que é decisão sua. Sem resposta clara dele, o pedido fica com você. Ligue com `guardiao.json` na pasta de config do harness (`$XDG_CONFIG_HOME/gaqno-harness/` ou `~/.config/gaqno-harness/`), que sobrevive à troca do cache do `npx`. Sem ele, vale o `guardiao.json` do diretório do harness:
 
 ```json
 { "ligado": true, "agente": "guardiao" }
 ```
 
-A aba **Guardião** mostra ao vivo a análise dele nos últimos julgamentos e as decisões, com o motivo de cada uma. `/protecao` mostra as decisões no terminal.
+O cabeçalho da TUI avisa quando o guardião está desligado ou quando nenhum dos dois arquivos existe. A aba **Guardião** mostra ao vivo a análise dele nos últimos julgamentos e as decisões, com o motivo de cada uma. `/protecao` mostra as decisões no terminal.
 
 `ferramentas: nao` no cabeçalho de um agente do Claude Code faz dele só um juiz: sem ferramentas, plugins nem MCP. O guardião vem assim, o que também deixa cada julgamento bem mais barato.
 

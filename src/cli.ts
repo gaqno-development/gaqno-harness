@@ -34,7 +34,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { loadPriorities, priorityContext, setPriority, type Priorities } from "./priority.js";
 import { machineContext, machineInfo, overload } from "./sysinfo.js";
-import { configDir, currentOrg, listOrgs, orgRoles, orgRuns } from "./org.js";
+import { configDir, currentOrg, guardianPath, listOrgs, orgRoles, orgRuns } from "./org.js";
 import { inScope, NO_ORG, pullScope } from "./scope.js";
 import { dispatchable, handsRefusal, unavailable } from "./dispatchable.js";
 import { dismiss, hiddenContext, loadHidden, setHidden } from "./hidden.js";
@@ -280,10 +280,11 @@ async function loadCardFacts(data: import("./tui.js").TuiData): Promise<import("
   return factsReader((data.epics ?? []).flatMap((e) => [e.epic.key, ...(e.open ?? []).map((c) => c.key)]), data.questions ?? []);
 }
 
-async function guardianConfig(): Promise<import("./guard/guardian.js").GuardianConfig | undefined> {
-  const text = await readFile(join(HARNESS_DIR, "guardiao.json"), "utf8").catch(() => "");
-  return text.trim() ? (await import("./guard/guardian.js")).parseGuardian(JSON.parse(text)) : undefined;
+async function guardianState(): ReturnType<typeof import("./guard/guardian.js").loadGuardian> {
+  return (await import("./guard/guardian.js")).loadGuardian([guardianPath(), join(HARNESS_DIR, "guardiao.json")]);
 }
+
+const guardianConfig = async (): Promise<import("./guard/guardian.js").GuardianConfig | undefined> => (await guardianState()).cfg;
 
 async function scrumConfig(): Promise<import("./scrum.js").ScrumConfig | undefined> {
   const text = await readFile(join(HARNESS_DIR, "scrum.json"), "utf8").catch(() => "");
@@ -355,8 +356,8 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
   data.agents = (await import("./agent-rows.js")).agentRows(await loadAgents(join(HARNESS_DIR, "agents")).catch(() => []), data.records);
   data.providersOnPath = await (await import("./connections/catalog.js")).providersOnPath().catch(() => []);
   if (view?.background) data.models = (await modelCatalog()).peek([...data.providersOnPath, ...data.agents.map((a) => a.provider)]);
-  const guardian = await guardianConfig().catch(() => undefined);
-  data.guard = { agent: guardian?.ligado ? guardian.agente : undefined, entries: await (await import("./guard/log.js")).readGuardLog(30) };
+  const { agent, missing } = await guardianState().catch(() => ({ agent: undefined, missing: false }));
+  data.guard = { agent, missing, entries: await (await import("./guard/log.js")).readGuardLog(30) };
   data.hidden = await loadHidden(HIDDEN_PATH);
   data.dismissed = await loadHidden(DISMISSED_PATH);
   if (view?.background) {
