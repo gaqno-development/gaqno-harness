@@ -11,7 +11,7 @@ import { claudeGatewayConfig, codexGatewayArgs, opencodeConfig } from "./mcp.js"
 import { chatWithTools, type ChatMessage } from "./toolloop.js";
 import { STEP_TIMEOUT_MS, TIMED_OUT_EXIT, type Provider, type ProviderRunInput, type ProviderRunResult } from "./types.js";
 
-interface CaptureResult {
+export interface CaptureResult {
   stdout: string;
   stderr: string;
   code: number;

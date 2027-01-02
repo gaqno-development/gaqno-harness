@@ -81,12 +81,13 @@ As regras leem o texto do comando: um script que faça o mesmo por dentro não �
 
 ## Quando algo não funciona
 
-`/doctor` na conversa, ou `gaqno-harness doctor` no terminal, verifica tudo e conserta o que é seguro:
+`/doctor` na conversa, ou `gaqno-harness doctor` no terminal, busca atualizações, verifica tudo e conserta o que é seguro:
 
 - **conserta sozinho**: permissão das credenciais, skill que sumiu e existe no pacote, trabalho sem processo há mais de um dia, registro ilegível (vai para `quarentena`, sem apagar), temporários de processos fechados, memória instalada que não responde (inclusive com a porta ocupada por outro programa) e dependências de `deps.json`;
+- **atualiza**: Claude Code, Codex, OpenCode e Antigravity, pelo atualizador de cada um, se nenhum agente estiver trabalhando; e o próprio harness, se ele roda de um clone limpo e nenhum painel está aberto. Pelo `npx`, ele avisa: basta fechar e abrir, que o `npx` baixa a versão nova;
 - **mostra e diz o que fazer**: JSON inválido, agente com cabeçalho errado, provedor que não está pronto e conexão que caiu.
 
-`doctor --dry-run` só mostra. A saída é 1 enquanto houver algo que dependa de você.
+`doctor --dry-run` só mostra, sem instalar nada; nesse modo, a versão nova do OpenCode e do Antigravity não é conferida. A saída é 1 enquanto houver algo que dependa de você.
 
 ## Várias organizações na mesma máquina
 
