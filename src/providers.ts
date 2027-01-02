@@ -292,6 +292,7 @@ const sameModel = (a: string, b: string): boolean => (a.includes(":") ? a : `${a
 
 export const ollamaProvider: Provider = {
   id: "ollama",
+  resumable: true,
   async available(model?: string) {
     const host = ollamaHost();
     const wanted = model ?? process.env.OLLAMA_MODEL;
@@ -313,13 +314,14 @@ export const ollamaProvider: Provider = {
     input.onChild?.(() => abort.abort());
     const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(input.timeoutMs ?? STEP_TIMEOUT_MS)]);
     const gateway = input.mcp?.gateway && input.mcp.open();
+    const history: ChatMessage[] = input.resume ? JSON.parse(input.resume) : [];
     let failed = false;
     try {
       const reply = await chatWithTools(
         input.prompt,
         gateway,
         async (messages, tools) => {
-          const res = await fetch(`${host}/api/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, messages, tools, stream: false }), signal });
+          const res = await fetch(`${host}/api/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, messages: [...history, ...messages], tools, stream: false }), signal });
           if (!res.ok) {
             failed = true;
             const reason = res.status === 404 ? `não tem o modelo ${model}. Baixe com: ollama pull ${model}` : `respondeu ${res.status}: ${(await res.text()).slice(0, 300)}`;
@@ -330,7 +332,9 @@ export const ollamaProvider: Provider = {
         (name) => void input.onProgress?.({ activity: name }),
         signal,
       );
-      return { text: reply.content ?? "", thinking: (reply.thinking as string) || undefined, exitCode: failed ? 1 : 0, durationMs: Date.now() - started, costUsd: 0 };
+      const text = reply.content ?? "";
+      const sessionId = failed ? undefined : JSON.stringify([...history, { role: "user", content: input.prompt }, { role: "assistant", content: text }]);
+      return { text, thinking: (reply.thinking as string) || undefined, exitCode: failed ? 1 : 0, durationMs: Date.now() - started, costUsd: 0, sessionId };
     } finally {
       gateway?.close();
     }
