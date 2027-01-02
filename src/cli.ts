@@ -718,7 +718,7 @@ async function harnessUpdate(): Promise<import("./doctor/updates.js").PendingUpd
 async function reopenPanel(): Promise<number> {
   const { prepareRelaunch, relaunch } = await import("./restart.js");
   console.log("[harness] reiniciando…");
-  return relaunch(await prepareRelaunch(await harnessUpdate().catch(() => undefined), [process.execPath, process.argv[1]]));
+  return relaunch(await prepareRelaunch(harnessUpdate, [process.execPath, process.argv[1]]));
 }
 
 async function tuiCommand(line: string): Promise<import("./tui.js").CommandResult> {

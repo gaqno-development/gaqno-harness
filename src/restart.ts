@@ -10,16 +10,21 @@ export interface Relaunch {
   note: string;
 }
 
-export async function prepareRelaunch(update: PendingUpdate | undefined, self: string[]): Promise<Relaunch> {
-  const [command, ...args] = self;
+export async function prepareRelaunch(find: () => Promise<PendingUpdate | undefined>, [command, ...args]: string[]): Promise<Relaunch> {
   const same = { command, args };
+  try {
+    return await updated(await find(), same);
+  } catch (err) {
+    return { ...same, note: `painel reiniciado, mas a atualização falhou: ${(err as Error).message}` };
+  }
+}
+
+async function updated(update: PendingUpdate | undefined, same: Omit<Relaunch, "note">): Promise<Relaunch> {
   if (!update) return { ...same, note: "painel reiniciado" };
   if (update.blocked) return { ...same, note: `painel reiniciado na mesma versão: ${update.blocked}` };
   if (update.way === "npx") return { command: "npx", args: ["--yes", PACKAGE], note: "harness atualizado e reiniciado" };
-  return update.apply().then(
-    () => ({ ...same, note: "harness atualizado e reiniciado" }),
-    (err: Error) => ({ ...same, note: `painel reiniciado, mas a atualização falhou: ${err.message}` }),
-  );
+  await update.apply();
+  return { ...same, note: "harness atualizado e reiniciado" };
 }
 
 export function relaunch({ command, args, note }: Relaunch): number {

@@ -122,10 +122,11 @@ describe("versão do harness", () => {
   it("o reinício atualiza antes de reabrir, e reabre mesmo se a atualização falhar", async () => {
     const self = ["node", "cli.js"];
     const update = (over: Partial<PendingUpdate> = {}): PendingUpdate => ({ way: "clone", apply: async () => {}, ...over });
-    expect(await prepareRelaunch(undefined, self)).toEqual({ command: "node", args: ["cli.js"], note: "painel reiniciado" });
-    expect(await prepareRelaunch(update(), self)).toMatchObject({ command: "node", note: "harness atualizado e reiniciado" });
-    expect(await prepareRelaunch(update({ way: "npx" }), self)).toMatchObject({ command: "npx", args: ["--yes", "gaqno-development/gaqno-harness"] });
-    expect(await prepareRelaunch(update({ apply: async () => Promise.reject(new Error("sem rede")) }), self)).toMatchObject({ command: "node", note: expect.stringContaining("sem rede") });
+    expect(await prepareRelaunch(async () => undefined, self)).toEqual({ command: "node", args: ["cli.js"], note: "painel reiniciado" });
+    expect(await prepareRelaunch(async () => update(), self)).toMatchObject({ command: "node", note: "harness atualizado e reiniciado" });
+    expect(await prepareRelaunch(async () => update({ way: "npx" }), self)).toMatchObject({ command: "npx", args: ["--yes", "gaqno-development/gaqno-harness"] });
+    expect((await prepareRelaunch(async () => Promise.reject(new Error("fora do ar")), self)).note).toContain("fora do ar");
+    expect(await prepareRelaunch(async () => update({ apply: async () => Promise.reject(new Error("sem rede")) }), self)).toMatchObject({ command: "node", note: expect.stringContaining("sem rede") });
   });
 
   it("instalação de origem desconhecida não consulta nada", async () => {

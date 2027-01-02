@@ -1,9 +1,10 @@
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { processAlive } from "../children.js";
 import { onPath } from "../path.js";
-import { spawnCapture, type CaptureResult } from "../providers.js";
+import type { CaptureResult } from "../providers.js";
 import { RunFiles } from "../run-files.js";
 import { agentEnv } from "../secrets.js";
 import { mend, type Check, type DoctorContext, type Finding } from "./types.js";
@@ -12,6 +13,7 @@ export const PACKAGE = "gaqno-development/gaqno-harness";
 const REPOSITORY = `https://github.com/${PACKAGE}`;
 const LOOKUP_TIMEOUT_MS = 15_000;
 const UPDATE_TIMEOUT_MS = 180_000;
+const MAX_OUTPUT = 32_000_000;
 const VERSION = /\d+\.\d+\.\d+(?:-[\w.]+)?/;
 const COMMIT = /^[0-9a-f]{40}/;
 const PANEL_SOCKET = /^mcp-(\d+)\.sock$/;
@@ -23,8 +25,17 @@ export interface UpdateHost {
   installed(command: string): Promise<boolean>;
 }
 
+const runOutsideAgents: Run = (command, args, timeout = LOOKUP_TIMEOUT_MS, cwd = process.cwd()) =>
+  new Promise((resolve, reject) => {
+    const child = execFile(command, args, { cwd, timeout, maxBuffer: MAX_OUTPUT, env: { ...agentEnv(), GIT_TERMINAL_PROMPT: "0" } }, (err, stdout, stderr) => {
+      if (child.pid === undefined) reject(err);
+      else resolve({ stdout, stderr, code: child.exitCode ?? 1 });
+    });
+    child.stdin?.end();
+  });
+
 const realHost: UpdateHost = {
-  run: (command, args, timeoutMs = LOOKUP_TIMEOUT_MS, cwd = process.cwd()) => spawnCapture(command, args, cwd, timeoutMs, undefined, { ...agentEnv(), GIT_TERMINAL_PROMPT: "0" }),
+  run: runOutsideAgents,
   installed: onPath,
 };
 
