@@ -452,6 +452,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
   const clean = (text: string) => stripQuestions(stripActions(text));
 
   const saveRun = (record: RunRecord) => writeRecord(join(RUNS_DIR, `${record.id}.json`), record).catch(() => {});
+  const cancel: Team["cancel"] = (actions, by) => cancelQueued(scheduler, actions, by, saveRun, (epic, note) => coordinators.leads(epic) && coordinators.news(epic, note, false));
   const resumeRun = (root: string, message: string, onStart = () => {}) =>
     new Promise<RunRecord>((resolve, reject) => {
       continueRun(RUNS_DIR, root, message, { getProvider, ...switching, pluginDirs: agentPluginDirs, mcp: agentMcp, reach: agentReach, live: opts.live, onDone: resolve, onFail: reject }).then(onStart, reject);
@@ -541,7 +542,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
     plan: async (epic, raw) => {
       const questions = parseQuestions(raw);
       if (questions.asked.length || questions.solved.length) await updateQuestions(QUESTIONS_PATH, { ...questions, asked: questions.asked.map((q) => ({ ...q, key: q.key ?? epic })) }).catch(() => {});
-      const cancelled = cancelQueued(scheduler, parseCancelActions(raw).map((c) => ({ ...c, epic })), COORDINATOR, saveRun);
+      const cancelled = cancel(parseCancelActions(raw).map((c) => ({ ...c, epic })), COORDINATOR);
       return [...cancelled, ...(await launch(parseMaestroActions(raw).map((a) => ({ ...a, epic }))))].filter((note) => note.startsWith("- ⚠"));
     },
   });
@@ -563,7 +564,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       });
       return [...(await Promise.all(orders)), ...(direct.length ? await launch(direct) : [])];
     },
-    cancel: (actions, by) => cancelQueued(scheduler, actions, by, saveRun),
+    cancel,
     order: (epic, message, root) => coordinators.order(epic, message, root),
     nudge: (epic, message) => coordinators.nudge(epic, message),
     async reopen() {

@@ -53,7 +53,7 @@ export class Scheduler {
     batch.forEach((job, i) => {
       if (batch.findIndex((j) => j.id === job.id) !== i || this.jobs.some((j) => j.id === job.id && scope(j) === scope(job) && (j.state === "waiting" || j.state === "running"))) refused.set(job, `o id "${job.id}" já está em uso`);
     });
-    const settled = new Set(this.jobs.filter((j) => batch.some((b) => scope(b) === scope(j))).map((j) => j.id));
+    const settled = new Set(this.jobs.filter((j) => batch.some((b) => scope(b) === scope(j)) && this.byId(j.id, j)?.state !== "cancelled").map((j) => j.id));
     for (let changed = true; changed; ) {
       changed = false;
       for (const job of batch) {
@@ -62,7 +62,7 @@ export class Scheduler {
         changed = true;
       }
     }
-    for (const job of batch) if (!refused.has(job) && !settled.has(job.id)) refused.set(job, `depende de "${job.action.after!.filter((id) => !settled.has(id)).join(", ")}", que não existe, foi recusado ou depende dele`);
+    for (const job of batch) if (!refused.has(job) && !settled.has(job.id)) refused.set(job, `depende de "${job.action.after!.filter((id) => !settled.has(id)).join(", ")}", que não existe, foi cancelado, foi recusado ou depende dele`);
     this.jobs.push(...batch.filter((j) => !refused.has(j)));
     this.pump();
     return batch.map(async (job) => {
@@ -201,14 +201,17 @@ export class Scheduler {
   }
 }
 
-export function cancelQueued(scheduler: Scheduler, actions: CancelAction[], by: string, save: (record: RunRecord) => void): string[] {
+export function cancelQueued(scheduler: Scheduler, actions: CancelAction[], by: string, save: (record: RunRecord) => void, tell: (epic: string, note: string) => void): string[] {
   return actions.map(({ id, epic, reason }) => {
     try {
+      if (!id) throw new Error("falta id=<id do despacho> no [[cancelar]]");
       const gone = scheduler.cancel(id, epic);
       const why = `cancelado na fila por ${by}${reason ? `: ${reason}` : ""}`;
       const startedAt = new Date().toISOString();
       for (const { id: part, action } of gone) save({ id: `${startedAt.replace(/[:.]/g, "-")}-${action.agent}-${part}`, agent: action.agent, epic: action.epic, card: action.card, task: action.task, provider: "", mode: "dispatch", startedAt, durationMs: 0, exitCode: 1, output: `[${why}]`, status: "cancelled", cancelled: true });
-      return `- ⛔ ${gone.map(nameOf).join(", ")} no ${epic ?? "sem épico"}: ${why}`;
+      const note = `- ⛔ ${gone.map(nameOf).join(", ")} no ${epic ?? "sem épico"}: ${why}`;
+      if (epic) tell(epic, `[aviso automático do harness] ${note.slice(2)}`);
+      return note;
     } catch (err) {
       return `- ⚠ não cancelei: ${(err as Error).message}`;
     }

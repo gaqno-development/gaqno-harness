@@ -186,8 +186,7 @@ export function parseCancelActions(reply: string): CancelAction[] {
     const motivo = /(?:^|,)\s*motivo\s*=/.exec(match[1]);
     const head = motivo ? match[1].slice(0, motivo.index) : match[1];
     const field = (name: string) => new RegExp(`(?:^|,)\\s*${name}\\s*=\\s*([^,]*)`).exec(head)?.[1].trim() || undefined;
-    const id = field("id");
-    return id ? [{ id, epic: field("epico"), reason: motivo ? match[1].slice(motivo.index + motivo[0].length).trim() : "" }] : [];
+    return [{ id: field("id") ?? "", epic: field("epico"), reason: motivo ? match[1].slice(motivo.index + motivo[0].length).trim() : "" }];
   });
 }
 
