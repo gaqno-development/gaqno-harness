@@ -12,13 +12,9 @@ export interface EpicsRead {
   boards?: BoardStatus[];
 }
 
-/** De onde a tela tira os épicos: o quadro que a pessoa escolheu, e só ele. */
 export interface EpicSource {
-  /** Muda quando muda o quadro ou a conta: leitura guardada de outra fonte não serve. */
   id: string;
-  /** O que está sendo lido, para a tela e para o Maestro. */
   label: string;
-  /** O card é deste quadro? O histórico da pasta pode ter trabalho de outro. */
   owns(key: string): boolean;
   read(boardsText: string): Promise<EpicsRead>;
   children(key: string): Promise<TrackerIssue[]>;
@@ -32,7 +28,6 @@ function jiraSource(project?: string): EpicSource | undefined {
     id: `jira ${config.baseUrl} ${config.email} ${project ?? ""}`.trim(),
     label: `Jira em ${config.baseUrl}, ${project ? `projeto ${project}` : "épicos em andamento atribuídos a você"}`,
     owns: (key) => !project || !JIRA_KEY.test(key) || boardOf(key) === project,
-    /** Os quadros de boards.json; sem o arquivo, o projeto escolhido; sem projeto, os épicos em andamento da pessoa. */
     async read(boardsText) {
       const boards = parseBoards(boardsText);
       if (boards.length) return fetchBoards(tracker, boards);
@@ -58,7 +53,6 @@ export async function activeEpicSource(config?: HarnessConfig): Promise<EpicSour
   return activeBoard(cfg) === "github" ? cfg.github && githubSource(cfg.github) : jiraSource(cfg.jira?.project);
 }
 
-/** O trabalho guardado na pasta que é do quadro em uso. O que não cita card vale para qualquer um. */
 export function recordsOf(source: Pick<EpicSource, "owns"> | undefined, records: RunRecord[]): RunRecord[] {
   return source ? records.filter(({ epic, card }) => source.owns(card ?? epic ?? "")) : records;
 }

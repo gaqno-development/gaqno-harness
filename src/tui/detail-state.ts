@@ -7,36 +7,28 @@ import { openTab } from "./tabs.js";
 
 export type DetailTab = 1 | 2 | 3;
 
-/** A decisão que o humano confirmou no Approval Gate da aba [2]. */
 export interface RunDecision {
   runId: string;
   decision: "approve" | "reject";
   reason?: string;
 }
 
-/** O estado das abas do épico `key`. */
 export interface DetailUi {
   key: string;
   tab: DetailTab;
-  /** O run escolhido na aba [2], por id: a lista muda sozinha a cada recarga. */
   runId?: string;
-  /** O agente sob o cursor na aba [1], por id do run. */
   agentId?: string;
-  /** Linhas roladas: a partir do topo nas abas [1] e [2], a partir do fim na [3]. */
   scroll: number;
   prompt?: { action: "approve" | "reject"; run: HarnessRun; stage: "reason" | "confirm"; reason: string };
-  /** Run com a decisão em andamento (o commit pode demorar nos hooks). */
   busy?: string;
   notice?: string;
 }
 
-/** As abas do épico aberto; épico diferente do guardado começa do zero, na árvore. */
 export function detailUi(state: TuiState): DetailUi {
   const key = state.detailKey ?? "";
   return state.detailUi?.key === key ? state.detailUi : { key, tab: 1, scroll: 0 };
 }
 
-/** O que as teclas precisam saber da aba: o quanto rola e em que linha está cada agente. */
 export interface DetailScroll {
   max: number;
   page: number;
@@ -56,11 +48,6 @@ const DOWN = "\u001b[B";
 const PAGE_UP = "\u001b[5~";
 const PAGE_DOWN = "\u001b[6~";
 
-/**
- * As teclas próprias do detalhe, antes do applyKey. Redutor puro;
- * null = tecla que não é do detalhe (o applyKey trata). Com um prompt
- * aberto, só Ctrl+C escapa daqui.
- */
 export function applyDetailKey(
   state: TuiState,
   key: string,
@@ -68,7 +55,6 @@ export function applyDetailKey(
   scroll: DetailScroll,
 ): { state: TuiState; decide?: RunDecision } | null {
   if (state.view !== "detail" || !state.detailKey || state.mode !== "nav" || key === "\u0003") return null;
-  // Ajuda ou pergunta por cima, ou texto colado: um "as" colado não pode aprovar um commit.
   if (state.help || state.confirm || key === PASTE_START || state.edit.paste !== undefined) return null;
   const ui = detailUi(state);
   const set = (patch: Partial<DetailUi>) => ({ state: { ...state, detailUi: { ...ui, ...patch } } });
@@ -114,7 +100,6 @@ export function applyDetailKey(
     }
     const next = key === UP || key === "k" ? agents[at - 1] : key === DOWN || key === "j" ? agents[at + 1] : undefined;
     if (next) {
-      // O agente escolhido fica na tela com uma folga de contexto acima e abaixo.
       const top = Math.min(ui.scroll, scroll.max);
       const seen = next.line - 2 < top ? next.line - 2 : next.line + 4 > top + scroll.page ? next.line + 4 - scroll.page : top;
       return set({ agentId: next.id, scroll: Math.max(0, Math.min(scroll.max, seen)) });

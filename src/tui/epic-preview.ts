@@ -7,12 +7,10 @@ import type { TuiData } from "./state.js";
 import { runTitle } from "./task-title.js";
 import { clip, oneLine, wrapCells } from "./text.js";
 
-/** Abaixo disto a prévia diria menos do que a tabela já diz. */
 export const PREVIEW_MIN = 6;
 
 const live = (r: RunRecord): boolean => r.status === "running" && !r.orphan;
 
-/** O épico escolhido na lista, sem precisar abri-lo: nome inteiro, quem trabalha, o que pergunta e o que saiu. */
 export function epicPreview(data: TuiData, key: string, now: number, width: number, height: number): string[] {
   if (height < PREVIEW_MIN) return [];
   const found = data.epics?.find((e) => e.epic.key === key);

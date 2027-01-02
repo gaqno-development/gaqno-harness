@@ -22,7 +22,6 @@ describe("parseVerdict", () => {
     "Comece por Selos.\n\n**Parecer sobre o WIP: MUDANÇAS.** Aproveite só `src/codes`.",
     "Achados acima.\n\n**MUDANÇAS**",
     "MUDANÇAS PEDIDAS: corrija o teste.",
-    // "Bloqueado" ao lado de "mudanças" diz que a entrega não passa: o que falta é a correção.
     "# PARECER: MUDANÇAS · BLOQUEADO",
     "BLOQUEADO: dois critérios falham.\n\nParecer: **MUDANÇAS**. Comece por `a.ts:44`.",
   ])("mudanças: %s", (text) => expect(parseVerdict(text)).toBe("mudanças"));

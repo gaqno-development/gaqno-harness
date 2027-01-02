@@ -25,7 +25,7 @@ A aba Épicos lê só o quadro escolhido. No GitHub Projects, cada item aberto �
 ```bash
 npx github:gaqno-development/gaqno-harness agents
 npx github:gaqno-development/gaqno-harness board
-npx github:gaqno-development/gaqno-harness dispatch dev "sua tarefa" --epic GAQ-123
+npx github:gaqno-development/gaqno-harness dispatch dev "sua tarefa" --epic PRJ-123
 ```
 
 Sem projeto local, os agentes e skills de exemplo que vêm no pacote respondem. Com um `harness/` no diretório atual (ou `HARNESS_DIR` apontado), ele usa os seus declarativos.
@@ -47,9 +47,9 @@ node dist/cli.js board --watch   # idem, redesenho simples a cada 3s (sem intera
 ```
 
 Na TUI: **↑/↓** ou **j/k** navegam entre épicos · **Enter** expande/recolhe os runs do épico · **r** atualiza na hora · **p** pausa a atualização · **?** mostra a ajuda · **q** sai. Cada épico tem barra de progresso (runs ok × total) e custo acumulado; runs em execução aparecem com spinner e tempo decorrido, porque o record nasce `running` e é regravado `done` quando o provedor volta.
-node dist/cli.js dispatch dev "tarefa" --epic GAQ-123   # run ligado a um épico
+node dist/cli.js dispatch dev "tarefa" --epic PRJ-123   # run ligado a um épico
 node dist/cli.js tracker         # status da integração com o Jira
-node dist/cli.js tracker epic GAQ-123   # épico e issues filhas, ao vivo no Jira
+node dist/cli.js tracker epic PRJ-123   # épico e issues filhas, ao vivo no Jira
 node dist/cli.js epics           # épicos em andamento associados a você, ao vivo no Jira
 node dist/cli.js scrum           # cards que ficaram atrás do trabalho, com a prova (só lê)
 node dist/cli.js connect         # conexões: instala, entra na conta, testa e escolhe modelo de cada provedor
@@ -63,6 +63,26 @@ O board abre com tela de loading (logo ASCII + spinner), mostra CPU/RAM da máqu
 O dashboard é a casa: você não sai do programa pra rodar comando nenhum. Aperte **`:`** e digite qualquer comando do harness (`roster`, `preset install exemplos`, `agents`, `dispatch dev "tarefa" --epic X`, `work`, `approve <runId>`…) — ele roda ali mesmo e a saída abre no painel console; `Esc` volta pro board. O `connect` é a única exceção de forma: por ser uma tela própria, ele assume o terminal com a TUI suspensa e devolve ao terminar. A tecla **`i`** continua sendo a conversa com o Maestro.
 
 **Tab** alterna entre o board e as **sessões**: em cima, a transcrição aberta (mensagens, ferramentas, thinking) acompanhando ao vivo; embaixo, o input e a lista com o `main` (Maestro), os agentes e os subagentes deles. **↓** com o input vazio desce para a lista, **Enter** abre, **Esc** volta ao main, **PgUp/PgDn** rolam. Escrever num agente terminado continua a conversa dele (Claude Code); em execução, a tela avisa que ainda não aceita mensagem. A transcrição fica em `.harness/runs/<id>.jsonl`, com permissão 0600.
+
+## Quando algo não funciona
+
+`/doctor` na conversa, ou `gaqno-harness doctor` no terminal, verifica tudo e conserta o que é seguro:
+
+- **conserta sozinho**: permissão das credenciais, skill que sumiu e existe no pacote, trabalho sem processo há mais de um dia, registro ilegível (vai para `quarentena`, sem apagar), temporários de processos fechados, memória instalada que não responde (inclusive com a porta ocupada por outro programa) e dependências de `deps.json`;
+- **mostra e diz o que fazer**: JSON inválido, agente com cabeçalho errado, provedor que não está pronto e conexão que caiu.
+
+`doctor --dry-run` só mostra. A saída é 1 enquanto houver algo que dependa de você.
+
+## Várias organizações na mesma máquina
+
+`--org <nome>` abre o harness com conexões, quadros, papéis e histórico só daquela organização:
+
+```bash
+npx github:gaqno-development/gaqno-harness --org acme
+npx github:gaqno-development/gaqno-harness orgs
+```
+
+Tudo fica em `~/.config/gaqno-harness/orgs/<nome>/`, e o nome aparece no topo da tela. Na primeira vez, as conexões abrem vazias. Os papéis do pacote são copiados para `harness/` dentro dessa pasta, onde você os edita; atualizar o harness só acrescenta os que faltam. `HARNESS_DIR`, `HARNESS_RUNS_DIR` e o `./harness` da pasta atual são ignorados, e a memória é a local, sem o ai-memory. Sem `--org`, nada muda. O login de cada programa (Claude Code, Codex, `gh`) continua sendo o da máquina.
 
 ## Vários quadros do Jira
 
@@ -179,7 +199,7 @@ O dashboard confere `claude`, `gh`, `ai-memory` e os plugins de `deps.json`, e i
 { "plugins": ["nome@marketplace"], "aiMemory": true }
 ```
 
-O `ai-memory` vem numa versão fixa, e o arquivo só é usado se o sha256 conferir. O estado aparece no topo da aba MCP e em `deps`; `deps --instalar` instala pelo terminal.
+O `ai-memory` vem numa versão fixa, e o arquivo só é usado se o sha256 conferir. Se outro programa já ocupa a porta dele (o OpenCode usa a mesma por padrão), o `connect` escolhe a próxima livre. Para usar um servidor que já existe, escreva `server_url` e `bearer_token_file` no `config.toml` do ai-memory: o `connect` não liga outro. O estado aparece no topo da aba MCP e em `deps`; `deps --instalar` instala pelo terminal.
 
 ## Presets de times
 
@@ -206,7 +226,7 @@ No dashboard, **Enter** abre o épico: filhas com status, **início, atualizado,
 
 ```bash
 # no dashboard: aperte i e converse (Enter envia, Esc volta)
-node dist/cli.js maestro "como está o MTPLK-2464? o que está atrasado?"
+node dist/cli.js maestro "como está o PROJX-2464? o que está atrasado?"
 ```
 
 A cada mensagem, o Maestro recebe o retrato vivo do board (épicos, progresso, ETA, quem está trabalhando agora, runs recentes) e responde com os dados reais. Quando a ação certa é despachar, ele emite a linha de dispatch e o harness **executa pelo caminho normal**, registrado como run; a conversa fica logada em `.harness/maestro.jsonl`.
@@ -218,7 +238,7 @@ Embaixo de cada card aberto, o retrato traz a **última movimentação** (Jira, 
 O Harness v2 (blueprint em `docs/HARNESS-V2.md`) roda o item ponta a ponta com controle de estado e aprovação humana:
 
 ```bash
-node dist/cli.js work MTPLK-123 "Título do item" --verify "npm test" --max-attempts 3 --budget 200000
+node dist/cli.js work PROJX-123 "Título do item" --verify "npm test" --max-attempts 3 --budget 200000
 node dist/cli.js runs              # runs v2 e seus estados
 node dist/cli.js approve <runId>   # retoma um run parado no Approval Gate
 node dist/cli.js reject <runId>

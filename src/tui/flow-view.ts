@@ -9,7 +9,6 @@ const MARK = { idle: "○", running: "◐", ok: "✓", failed: "✗", cancelled:
 const NOTE = { idle: "aguarda", ok: "encerrou", failed: "falhou", cancelled: "cancelado", redo: "refazer" };
 const ARROW = " ─▶ ";
 
-/** O diagrama da chamada dos agentes: Maestro e, em ordem, cada agente do fluxo. Sem largura para as caixas, vira uma linha. */
 export function flowLines(title: string, runs: RunRecord[], stages: FlowStage[] | undefined, maestroBusy: boolean, now: number, frame: number, width: number, compact = false): string[] {
   const nodes: FlowNode[] = [{ agent: "maestro", state: maestroBusy ? "running" : runs.length ? "ok" : "idle", runs: 0, working: 0 }, ...flowNodes(runs, stages).filter((n) => n.agent !== "maestro")];
   const retry = (n: FlowNode) => (n.state === "failed" && n.last ? retryLabel(n.last, now) : undefined);
@@ -29,7 +28,6 @@ export function flowLines(title: string, runs: RunRecord[], stages: FlowStage[] 
   const total = boxes.reduce((sum, b) => sum + b.width, 0) + ARROW.length * (boxes.length - 1);
   if (compact || total > width) return [head, clip(`  ${line}`, width), ``];
   const rows = [0, 1, 2, 3].map((i) => boxes.map((b) => b.rows[i]).join(i === 1 ? muted(ARROW) : " ".repeat(ARROW.length)));
-  // O nome da etapa fica sobre a primeira caixa dela.
   let label = "";
   let at = 0;
   boxes.forEach((b, i) => {

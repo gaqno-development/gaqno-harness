@@ -1,3 +1,4 @@
+import { brandTitle } from "./brand.js";
 import { machineLine } from "../sysinfo.js";
 import { accent, bold, dim, muted } from "../theme.js";
 import { runOutcome, type RunRecord } from "../types.js";
@@ -12,10 +13,8 @@ import { spread } from "./text.js";
 import { scrollWindow, wrapText } from "./scroll.js";
 import { inputEditor, type TuiData, type TuiState } from "./state.js";
 
-/** Linhas de thinking que a tela guarda (V12). */
 const THINKING_WINDOW = 500;
 
-/** A ajuda, por assunto. Tecla nova entra aqui. */
 export const HELP_SECTIONS: { title: string; items: [keys: string, text: string][] }[] = [
   {
     title: "FALAR COM O HARNESS",
@@ -103,7 +102,6 @@ export const HELP_SECTIONS: { title: string; items: [keys: string, text: string]
 ];
 
 interface Panel {
-  /** O pé completo da tela, no lugar da linha de atalhos. */
   dock?: string[];
   head: string[];
   body: string[];
@@ -117,21 +115,19 @@ function helpPanel(width: number): Panel {
     ...items.flatMap(([keys, text]) => wrapText(text, width - 13).map((line, i) => `  ${i ? " ".repeat(10) : accent(keys.padEnd(10))} ${line}`)),
     ``,
   ]);
-  return { head: [`${accent("◆")} ${bold("GAQNO HARNESS")} ${muted("· AJUDA")}`, ``], body: body.slice(0, -1), foot: "↑/↓ PgUp/PgDn rolam · Esc fecha", follow: false };
+  return { head: [`${brandTitle()} ${muted("· AJUDA")}`, ``], body: body.slice(0, -1), foot: "↑/↓ PgUp/PgDn rolam · Esc fecha", follow: false };
 }
 
-/** O console: a saída do comando que rodou sem sair da TUI. */
 function consolePanel(state: TuiState, width: number): Panel {
   const output = state.output ?? { title: "", lines: [] };
   return {
-    head: [`${accent("◆")} ${bold("GAQNO HARNESS")} ${muted("· CONSOLE")}`, ``, bold(wrapText(output.title.replace(/\s+/g, " "), width)[0]), ``],
+    head: [`${brandTitle()} ${muted("· CONSOLE")}`, ``, bold(wrapText(output.title.replace(/\s+/g, " "), width)[0]), ``],
     body: wrapText(output.lines.join("\n"), width),
     foot: "↑/↓ PgUp/PgDn Home/End rolam · Esc volta pro board",
     follow: false,
   };
 }
 
-/** O run da tela de thinking: o que está sendo lido (rolagem pausada), senão o que roda agora, senão o último. */
 function thinkingRun(data: TuiData, state: TuiState): RunRecord | undefined {
   const runs = data.records.filter((r) => r.epic === state.detailKey);
   return runs.find((r) => r.id === state.frozen?.runId) ?? runs.find((r) => r.status === "running") ?? runs[runs.length - 1];
@@ -139,10 +135,9 @@ function thinkingRun(data: TuiData, state: TuiState): RunRecord | undefined {
 
 const thinkingText = (run: RunRecord): string => (run.thinking || run.output).split("\n").slice(-THINKING_WINDOW).join("\n");
 
-/** A tela do thinking: o raciocínio do agente mais recente do épico, ao vivo. */
 function thinkingPanel(data: TuiData, state: TuiState, now: number, width: number): Panel {
   const run = thinkingRun(data, state);
-  const head: string[] = [`${accent("◆")} ${bold("GAQNO HARNESS")} ${muted("· THINKING")}`, machineLine(), ``];
+  const head: string[] = [`${brandTitle()} ${muted("· THINKING")}`, machineLine(), ``];
   const foot = "↑/↓ PgUp/PgDn rolam · End segue o fim · Esc volta pro épico";
   if (!run) return { head, body: [muted("nenhum run neste épico ainda, sem thinking pra mostrar")], foot, follow: true };
   const running = run.status === "running";
@@ -158,7 +153,6 @@ function thinkingPanel(data: TuiData, state: TuiState, now: number, width: numbe
   return { head, body: wrapText(state.frozen?.text ?? thinkingText(run), width), foot, follow: true };
 }
 
-/** A aba Memória: texto rolável com o mesmo pé das outras telas. */
 function infoPanel(data: TuiData, state: TuiState, view: InfoView, now: number, fullWidth: number, height: number): Panel {
   const width = Math.max(20, fullWidth - 1);
   const spin = SPINNER[state.frame % SPINNER.length];
@@ -174,7 +168,6 @@ function infoPanel(data: TuiData, state: TuiState, view: InfoView, now: number, 
   };
 }
 
-/** O painel de tela cheia do estado atual, se houver um. */
 function currentPanel(data: TuiData, state: TuiState, now: number, width: number, height: number): Panel | undefined {
   if (state.help) return helpPanel(width);
   if (isInfoView(state.view)) return infoPanel(data, state, state.view, now, width, height);
@@ -183,14 +176,8 @@ function currentPanel(data: TuiData, state: TuiState, now: number, width: number
   return undefined;
 }
 
-/** Linhas do corpo: a altura menos o cabeçalho, a linha de posição, o rodapé e um respiro. */
 const pageSize = (panel: Panel, height: number): number => Math.max(3, height - panel.head.length - (panel.dock?.length ?? 3));
 
-/**
- * Mede o painel antes do desenho e guarda no estado o que a próxima tecla
- * precisa (página e limite da rolagem). Pausar o thinking congela o texto:
- * o run continua gravando, mas quem está lendo não perde o lugar.
- */
 export function measurePanel(data: TuiData, state: TuiState, now: number, width = 100, height = Infinity): TuiState {
   let next = state;
   if (state.view === "thinking") {
@@ -203,7 +190,6 @@ export function measurePanel(data: TuiData, state: TuiState, now: number, width 
   return { ...next, scroll: scrollWindow(panel.body, next.scroll, pageSize(panel, height), panel.follow).scroll };
 }
 
-/** Desenha o painel de tela cheia (ajuda, console, thinking), ou undefined quando a tela é o board ou o épico. */
 export function renderPanel(data: TuiData, state: TuiState, now: number, width = 100, height = Infinity): string | undefined {
   const panel = currentPanel(data, state, now, width, height);
   if (!panel) return undefined;

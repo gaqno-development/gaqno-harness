@@ -21,7 +21,6 @@ const GROUPS: { group: ConnectionGroup; title: string; note: string }[] = [
   { group: "memory", title: "MEMÓRIA", note: "opcional" },
 ];
 
-/** O estado vai em palavra e em cor: a cor sozinha não informa quem não a vê. */
 const STATES: Record<HealthState, { mark: string; word: string; paint: Paint }> = {
   ok: { mark: "●", word: "conectado", paint: ok },
   unverified: { mark: "◐", word: "instalado", paint: warn },
@@ -51,7 +50,6 @@ function rowLine({ connection, health }: ConnectRow, isSelected: boolean, spin: 
   const { mark, word, paint } = health ? STATES[health.state] : { mark: spin, word: "verificando", paint: accent };
   const detail = health && health.state !== "install" ? oneLine(health.detail) : "";
   const cells = [mark, padEndVisible(connection.label, LABEL_WIDTH), padEndVisible(word, WORD_WIDTH), detail];
-  // Sobre o fundo azul, as cores de estado perdem contraste: a linha escolhida usa só a do destaque.
   if (isSelected) return selectedStyle(padEndVisible(clip(`❯ ${cells.join(" ")}`, width), width));
   const paints = [paint, bold, paint, muted];
   return clip(`  ${cells.map((cell, i) => paints[i](cell)).join(" ")}`, width);
@@ -76,7 +74,6 @@ function testNote({ connection, test }: ConnectRow, spin: string): Note | undefi
   return test.state === "ok" ? { text: `✓ ${connection.label} ${test.detail}`, paint: ok } : { text: `✗ ${connection.label} não respondeu: ${oneLine(test.detail)}`, paint: danger };
 }
 
-/** O que a linha escolhida oferece, com altura fixa para a tela não pular ao navegar. */
 function panelLines(state: ConnectState, spin: string, width: number): string[] {
   const row = selectedRow(state);
   const command = nextStepOf(row)?.command;

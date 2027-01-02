@@ -1,15 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 
-/**
- * O fim de um agente, em 2 estágios: o sinal gracioso primeiro e
- * SIGKILL no que sobrar. O agente tem filhos (as ferramentas), e parte
- * deles roda em sessão própria: sinalizar só o processo direto deixa
- * neto órfão trabalhando e segurando o pipe do run, e sinalizar só o
- * grupo não alcança as sessões. Por isso a família é levantada pelo
- * /proc ANTES do sinal, enquanto o parentesco ainda existe. Fora do
- * Linux vale só o grupo; no Windows, só o processo direto.
- */
 const graceMs = () => Number(process.env.HARNESS_KILL_GRACE_MS ?? 5_000);
 
 function procStat(pid: number): { ppid: number; start: string } | undefined {
@@ -22,10 +13,17 @@ function procStat(pid: number): { ppid: number; start: string } | undefined {
   }
 }
 
-/** O instante em que o processo nasceu: com o PID, identifica o processo mesmo que o número seja reaproveitado. */
+export function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 export const processStart = (pid: number): string | undefined => procStat(pid)?.start;
 
-/** O processo e todos os descendentes vivos, cada um com o instante em que nasceu. */
 function familyOf(root: number): Map<number, string> {
   const family = new Map<number, string>();
   const start = processStart(root);
@@ -52,7 +50,6 @@ function signal(pid: number, name: NodeJS.Signals): void {
   try {
     process.kill(pid, name);
   } catch {
-    // já saiu
   }
 }
 
@@ -60,7 +57,6 @@ function killFamily(family: Map<number, string>): void {
   for (const [pid, start] of family) if (processStart(pid) === start) signal(pid, "SIGKILL");
 }
 
-/** Derruba o agente que sobreviveu ao dono; só age se o PID ainda for o mesmo processo do record. */
 export function killSurvivor(pid: number, start: string): void {
   if (processStart(pid) === start) killFamily(familyOf(pid));
 }
@@ -73,10 +69,8 @@ interface Supervised {
 const alive = new Set<Supervised>();
 let stopping = false;
 
-/** Depois que o harness começa a sair, nenhum agente novo nasce. */
 export const isStopping = (): boolean => stopping;
 
-/** Registra o processo (criado com detached: true, ou seja, líder do próprio grupo) e devolve como encerrá-lo. */
 export function supervise(child: ChildProcess): (name: NodeJS.Signals) => void {
   const pid = child.pid;
   if (!pid) return () => {};
@@ -100,7 +94,6 @@ export function supervise(child: ChildProcess): (name: NodeJS.Signals) => void {
     terminate,
     killNow,
     closed: new Promise((resolve) => {
-      // O agente saiu a pedido: quem sobrou da família é neto órfão.
       child.once("exit", () => {
         clearTimeout(timer);
         if (family) killNow();
@@ -115,7 +108,6 @@ export function supervise(child: ChildProcess): (name: NodeJS.Signals) => void {
   return terminate;
 }
 
-/** O harness vai sair: encerra todos os agentes e espera eles fecharem. */
 export async function stopAllChildren(): Promise<void> {
   stopping = true;
   const entries = [...alive];
@@ -124,8 +116,6 @@ export async function stopAllChildren(): Promise<void> {
   await Promise.race([Promise.all(entries.map((entry) => entry.closed)), deadline]);
 }
 
-// Última barreira, síncrona: seja qual for o caminho da saída, nenhum
-// agente continua gastando token sem o harness.
 process.on("exit", () => {
   for (const entry of alive) entry.killNow();
 });

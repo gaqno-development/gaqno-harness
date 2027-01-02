@@ -36,7 +36,6 @@ describe("uma organização só", () => {
 describe("conexão Pull requests", () => {
   afterEach(() => vi.unstubAllEnvs());
 
-  /** Um `gh` de mentira: o login cria o arquivo que faz a conta responder. */
   async function setup(loggedIn: boolean) {
     const dir = mkdtempSync(join(tmpdir(), "harness-gh-"));
     if (loggedIn) writeFileSync(join(dir, "conta"), "");

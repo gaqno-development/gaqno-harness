@@ -2,19 +2,12 @@ import { maskSecrets } from "./secrets.js";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-/**
- * A memória de um papel. Cada épico tem a própria instância do agente,
- * com conversa separada; o que uma aprende fica num arquivo do papel e
- * todas leem. Um acréscimo por linha: várias instâncias gravam juntas.
- */
 export interface Lesson {
   at: number;
-  /** De onde veio: o card ou épico da instância que aprendeu. */
   from: string;
   text: string;
 }
 
-/** Quantas lições entram no prompt: as mais novas. O arquivo guarda todas. */
 const IN_PROMPT = 40;
 const MARK = /\[\[memoria:\s*([^\]]+)\]\]/g;
 const LINE = /^- (\S+) \[([^\]]*)\] (.+)$/;
@@ -43,7 +36,6 @@ export async function saveLessons(runsDir: string, agent: string, from: string, 
 
 const list = (lessons: Lesson[]) => lessons.slice(-IN_PROMPT).map((l) => `- (${l.from || "geral"}, ${new Date(l.at).toISOString().slice(0, 10)}) ${l.text}`).join("\n");
 
-/** O que uma instância nova recebe: o que as outras já aprenderam e como contribuir. */
 export function memoryBlock(lessons: Lesson[]): string {
   return [
     `=== MEMÓRIA DO SEU PAPEL ===`,
@@ -53,7 +45,6 @@ export function memoryBlock(lessons: Lesson[]): string {
   ].join("\n");
 }
 
-/** O que uma instância que já estava conversando ainda não viu. */
 export function memoryNews(lessons: Lesson[], since: number, own: string[]): string {
   const fresh = lessons.filter((l) => l.at > since && !own.includes(l.from));
   return fresh.length ? `\n\n[memória do seu papel: o que outras instâncias suas registraram desde a sua última rodada]\n${list(fresh)}` : "";

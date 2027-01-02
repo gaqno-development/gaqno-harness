@@ -9,13 +9,11 @@ import type { TuiData, TuiState } from "./state.js";
 import { header } from "./header.js";
 import { fit, oneLine, wrapItems } from "./text.js";
 
-/** As ideias na ordem da tela: as que esperam decisão primeiro. `index` é a posição no arquivo. */
 export function orderedIdeias(ideias: Ideia[] = []): { ideia: Ideia; index: number }[] {
   const all = ideias.map((ideia, index) => ({ ideia, index }));
   return [...all.filter((i) => IDEIA_ABERTA.has(i.ideia.estado)), ...all.filter((i) => !IDEIA_ABERTA.has(i.ideia.estado))];
 }
 
-/** A aba Ideias: a lista inteira em uma linha cada, e a escolhida aberta com a evidência. */
 export function renderIdeas(data: TuiData, state: TuiState, now: number, fullWidth = 100, height = Infinity): string {
   const width = Math.max(20, fullWidth - 1);
   const list = orderedIdeias(data.ideias);
@@ -42,7 +40,6 @@ export function renderIdeas(data: TuiData, state: TuiState, now: number, fullWid
   });
   if (!list.length) for (const l of markdownLines('Nenhuma ideia ainda. O Maestro registra sozinho quando percebe uma melhoria. Para registrar você mesmo: /ideia "título" "observação"', width)) body.push(muted(l));
   const room = Math.max(1, height - lines.length - dock.length);
-  // A escolhida aparece inteira quando cabe; sem caber, vale o começo dela.
   const start = to > room ? Math.min(from, to - room) : 0;
   lines.push(...body.slice(start, start + room));
   if (Number.isFinite(height)) while (lines.length + dock.length < height) lines.push(``);

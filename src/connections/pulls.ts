@@ -7,10 +7,8 @@ import { ensureTool } from "./install.js";
 import type { Connection, Step, Terminal } from "./types.js";
 
 const LOGIN = ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"];
-/** O `gh` respondeu, mas a conta não serve. Outro erro é falta de rede. */
 const NEEDS_LOGIN = /gh auth login|bad credentials|HTTP 401/i;
 
-/** As organizações da conta e a própria conta, que também é dona de repositórios. */
 async function owners(): Promise<string[]> {
   const [orgs, me] = await Promise.all([gh(["api", "user/orgs", "--paginate", "--jq", ".[].login"]), gh(["api", "user", "--jq", ".login"])]);
   return `${orgs}\n${me}`.split("\n").map((line) => line.trim()).filter(Boolean);
@@ -51,7 +49,6 @@ const forgetOrg: Step = {
   },
 };
 
-/** As PRs da linha do tempo e da aba Revisor, sempre de uma organização só. */
 export const pullsConnection: Connection = {
   id: "pulls",
   label: "Pull requests",

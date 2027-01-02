@@ -6,14 +6,6 @@ import type {
   HarnessTraceEvent,
 } from "./contract.js";
 
-/**
- * A máquina de estados do Control Plane v2 (blueprint do Gabriel):
- * o estado de um run SÓ muda via transition() e a tabela abaixo —
- * transição fora da tabela lança erro, nunca é ignorada.
- * Desvio documentado do blueprint: APPROVAL_RES(approve) fica em
- * waiting_approval; quem fecha o run é o COMMIT_OK, DEPOIS do commit
- * de verdade (uma falha de commit pode dar TRIP pra failed).
- */
 const TRANSITIONS: Record<HarnessState, Partial<Record<HarnessEvent["type"], HarnessState>>> = {
   queued: { START: "planning", TRIP: "failed" },
   planning: { PLAN_READY: "running", TRIP: "failed" },
@@ -62,7 +54,6 @@ export function transition(
       break;
     }
     case "VERIFY_FAIL":
-      // A próxima tentativa reexecuta os passos do zero.
       out.steps = out.steps.map((s) => ({ ...s, status: "pending" }));
       break;
     case "APPROVAL_REQ":
@@ -79,11 +70,6 @@ export function transition(
   return out;
 }
 
-/**
- * Disjuntor do loop: abre após failureThreshold falhas seguidas,
- * fica aberto por cooldownMs e fecha no recordSuccess.
- * backoffMs cresce exponencial com jitter, teto em maxBackoffMs.
- */
 export class CircuitBreaker {
   private failures = 0;
   private openedAt: number | null = null;
@@ -95,7 +81,6 @@ export class CircuitBreaker {
     return now - this.openedAt >= this.cfg.cooldownMs;
   }
 
-  /** Retorna true quando ESTA falha abriu o disjuntor. */
   recordFailure(now: number): boolean {
     this.failures++;
     if (this.failures >= this.cfg.failureThreshold) {

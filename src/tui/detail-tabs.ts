@@ -6,7 +6,6 @@ import { selectedRun, waitingRuns, type DetailUi } from "./detail-state.js";
 import { fmtDuration } from "./format.js";
 import type { TuiData } from "./state.js";
 
-/** Texto de fora (diff, saída de hook, título) sem escape nem controle: conteúdo de arquivo não comanda o terminal. */
 export function plain(text: string): string {
   return text
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
@@ -29,7 +28,6 @@ function diffLine(raw: string): string {
   return line;
 }
 
-/** Aba [2]: tudo que o humano precisa ver antes de aprovar. */
 export function approvalBody(data: TuiData, ui: DetailUi): string[] {
   const lines: string[] = [];
   if (ui.busy) lines.push(warn(`decisão em andamento no run ${ui.busy}…`), ``);
@@ -62,7 +60,6 @@ export function approvalBody(data: TuiData, ui: DetailUi): string[] {
   return [...lines, bold("ARQUIVOS"), ...diff.stat.map(plain), ``, bold("DIFF"), ...diff.lines.map(diffLine)];
 }
 
-/** Aba [3]: os eventos do Trace Store, com os mais recentes no fim. */
 export function logBody(events: TraceEvent[] | undefined, runs: HarnessRun[]): string[] {
   if (!events?.length) return [muted("Nenhum evento no Trace Store para os runs v2 deste épico.")];
   const titles = new Map(runs.map((r) => [r.runId, oneLine(r.title).slice(0, 24)]));
@@ -75,14 +72,12 @@ export function logBody(events: TraceEvent[] | undefined, runs: HarnessRun[]): s
   });
 }
 
-/** Rodapé do detalhe: a pergunta aberta (que nunca rola pra fora da tela) ou as teclas da aba. */
 export function detailFooter(data: TuiData, ui: DetailUi, width: number): string[] {
   const { prompt } = ui;
   if (prompt) {
     const who = `${prompt.run.itemKey} · ${oneLine(prompt.run.title)}`;
     if (prompt.stage === "reason") {
       const label = "Motivo da rejeição > ";
-      // Mostra o fim do texto: o começo sai pela esquerda, e o cursor segue visível.
       return [warn(`Rejeitar ${who}`), `${label}${[...prompt.reason].slice(-Math.max(10, width - label.length - 1)).join("")}▌`, dim("Enter: continuar · Esc: desistir")];
     }
     const effect =

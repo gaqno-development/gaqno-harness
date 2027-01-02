@@ -4,7 +4,7 @@ import { CircuitBreaker, transition } from "../src/machine.js";
 
 const baseRun = (): HarnessRun => ({
   runId: "r1",
-  itemKey: "MTPLK-1",
+  itemKey: "PROJX-1",
   title: "teste",
   state: "queued",
   attempt: 0,
@@ -31,7 +31,7 @@ describe("transition (a máquina de estados do blueprint)", () => {
     run = transition(run, { type: "APPROVAL_REQ", diff: "diff" });
     expect(run.state).toBe("waiting_approval");
     run = transition(run, { type: "APPROVAL_RES", decision: "approve" });
-    expect(run.state).toBe("waiting_approval"); // aprovar registra a decisão; quem fecha é o COMMIT_OK, depois do commit de verdade
+    expect(run.state).toBe("waiting_approval");
     run = transition(run, { type: "COMMIT_OK" });
     expect(run.state).toBe("done");
   });

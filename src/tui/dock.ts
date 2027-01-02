@@ -8,7 +8,6 @@ import { clip, fit, oneLine } from "./text.js";
 
 const MAX_CHAT = 10;
 
-/** A última troca com o Maestro: a pergunta em uma linha e a resposta com o markdown desenhado. */
 export function chatTail(state: TuiState, width: number, max = MAX_CHAT): string[] {
   const last = state.chat.at(-1);
   if (!last || max < 1) return [];
@@ -33,13 +32,11 @@ const MODE_HINT: Partial<Record<TuiState["mode"], string>> = {
 const activity = (state: TuiState): string | undefined =>
   state.mode === "executing" ? "executando comando… (pode navegar)" : state.mode === "thinking" || state.maestroPending ? "Maestro pensando… (pode navegar)" : undefined;
 
-/** As falas que esperam o Maestro, em uma linha. */
 export function queueLine(state: TuiState): string | undefined {
   if (!state.queue.length) return undefined;
   return `na fila (${state.queue.length}): ${state.queue.map((t, i) => `${i + 1}. ${fit(oneLine(t.shown ?? t.text), 48)}`).join(" · ")}`;
 }
 
-/** Quem está trabalhando agora, em qualquer épico: é o sinal de que o despacho andou. */
 export function workingLine(data: TuiData, now: number): string | undefined {
   const running = data.records.filter((r) => r.status === "running" && !r.orphan).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   if (!running.length) return undefined;
@@ -48,12 +45,6 @@ export function workingLine(data: TuiData, now: number): string | undefined {
   return `${count}${oneLine(r.agent)}${r.card ?? r.epic ? ` no ${r.card ?? r.epic}` : ""} há ${fmtDuration(now - Date.parse(r.startedAt))} · ${r.activity ? oneLine(r.activity) : runTitle(r, data.records)}`;
 }
 
-/**
- * O pé de toda tela, como na conversa: última troca, o que está
- * acontecendo, o campo entre réguas e os atalhos. `room` é a altura
- * disponível: faltando espaço saem a troca, o aviso e as réguas, nesta
- * ordem. O texto sendo digitado e o último atalho nunca saem.
- */
 export function dockLines(state: TuiState, spin: string, width: number, hints: string[], room = Infinity, maxChat = MAX_CHAT, working?: string): string[] {
   const typing = state.mode === "input" || state.mode === "command";
   let hint = typing ? [state.replyTo ? `respondendo: ${oneLine(state.replyTo.text)} · Enter envia · Esc desiste` : MODE_HINT[state.mode]!] : hints;

@@ -1,6 +1,3 @@
-// Dublê do CLI claude para teste e smoke: fala o protocolo stream-json com
-// dados sintéticos. A primeira mensagem escolhe o cenário (CENARIO=...).
-// FAKE_CLAUDE_LOG recebe pid, argumentos e tudo que chegou por stdin.
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -18,7 +15,6 @@ process.on("SIGTERM", () => {
 });
 
 if (!args.includes("--input-format")) {
-  // Conversa do Maestro: responde despachando dois agentes ao mesmo tempo.
   result("Vou despachar os dois.\n[[dispatch: agente=dev, epico=DEMO-1, tarefa=CENARIO=bash rodar os testes]]\n[[dispatch: agente=gerente, epico=DEMO-2, tarefa=CENARIO=write escrever a nota]]");
 } else {
   let scenario;

@@ -37,7 +37,7 @@ describe("foco do cartão", () => {
   it("Ctrl+P abre o cartão, 1 e Enter aprovam, e a tela volta sozinha quando a fila acaba", () => {
     const t = setup();
     t.ask("a");
-    expect(t.type(["1", "\r"]).taken).toBe(0); // sem foco, as teclas seguem para a tela
+    expect(t.type(["1", "\r"]).taken).toBe(0);
     const { ui } = t.type(["\u0010", "1", "\r"]);
     expect(t.written[1].response.response.behavior).toBe("allow");
     expect(decorateScreen("TELA", ui, t.ctx)).toBe("TELA");
@@ -99,7 +99,7 @@ describe("nada decide por acidente", () => {
     const { ui } = t.type(["\u0010", ...paste("1\r")]);
     expect(t.hub.pending()).toHaveLength(1);
     expect(ui.permission.choice).toBeUndefined();
-    t.type(["1", "\r"], ui); // depois da colagem, a mão volta a valer
+    t.type(["1", "\r"], ui);
     expect(t.hub.pending()).toHaveLength(0);
   });
 

@@ -23,10 +23,10 @@ describe("autocompletar", () => {
 
   it("@ ordena por nome do arquivo e troca só o trecho antes do cursor", () => {
     expect(completionAt("leia @loop", undefined, source)?.items.map((i) => i.value.trim())).toEqual(["@src/loop.ts", "@docs/loops.md", "@src/tui/loop.ts"]);
-    expect(completionAt("fale com a@loop", undefined, source)).toBeUndefined(); // e-mail não é citação
+    expect(completionAt("fale com a@loop", undefined, source)).toBeUndefined();
     const { state } = press([..."é @read", "\t"]);
     expect(state.input).toBe("é @README.md ");
-    expect(state.view).toBe("session"); // Tab completou, não foi pro board
+    expect(state.view).toBe("session");
   });
 
   it("depois de /dispatch sugere os agentes", () => {
@@ -99,7 +99,7 @@ describe("tarefas do agente ao vivo", () => {
     };
     const events = parse(stream);
     expect(draw("running", events)).toContain("tarefas 1/2");
-    expect(draw("done", events)).toContain("tarefas 1/2"); // parou com tarefa em aberto: isso interessa
+    expect(draw("done", events)).toContain("tarefas 1/2");
     expect(draw("done", [...events, { t: "task", id: "2", status: "completed" }])).not.toContain("tarefas");
     for (const h of [8, 12, 24]) expect(draw("running", events, h).split("\n").length).toBeLessThanOrEqual(h);
   });

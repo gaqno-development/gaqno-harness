@@ -12,7 +12,6 @@ import type { ProviderRunInput, RunRecord } from "../src/types.js";
 
 const jsonl = (...events: object[]) => events.map((e) => JSON.stringify(e)).join("\n");
 const oc = (type: string, part: object) => ({ type, sessionID: "ses_1", part });
-// Formatos colhidos do opencode 2.3.0.
 const OPENCODE = jsonl(
   oc("step_start", { type: "step-start" }),
   oc("reasoning", { messageID: "m1", text: "penso" }),
@@ -25,7 +24,6 @@ const OPENCODE = jsonl(
   oc("text", { messageID: "m2", text: "to" }),
   oc("step_finish", { cost: 0.02, tokens: { input: 50, output: 5, reasoning: 0 } }),
 );
-// Formatos da documentação do headless do Antigravity.
 const step = (o: object) => ({ event: "step_update", step_update: { conversation_id: "conv-1", ...o } });
 const AGY = jsonl(
   { event: "init", conversation_id: "conv-1", init: { cwd: "/x", tools: [], permission_mode: "auto" } },
@@ -66,7 +64,6 @@ describe("leitura do que cada CLI conta", () => {
 describe("o que cada CLI recebe", () => {
   const path = process.env.PATH;
   afterEach(() => void ((process.env.PATH = path), vi.unstubAllEnvs()));
-  /** Um CLI de mentira que grava como foi chamado e devolve a saída dada. */
   const fakeCli = (name: string, out: string, code = 0, err = "") => {
     const dir = mkdtempSync(join(tmpdir(), "cli-"));
     writeFileSync(join(dir, "saida"), out);
@@ -120,4 +117,17 @@ it("Codex aceita uma pasta de trabalho que não é repositório", async () => {
   vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
   await codexProvider.run({ prompt: "oi", cwd: dir });
   expect(readFileSync(join(dir, "codex.args"), "utf8")).toContain("exec --skip-git-repo-check");
+});
+
+it("nenhum argumento do Codex se repete, nem ao assumir no lugar de outro provedor nem ao retomar", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "codex-"));
+  writeFileSync(join(dir, "codex"), '#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\n');
+  chmodSync(join(dir, "codex"), 0o755);
+  vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
+  for (const resume of [undefined, "sessao"]) {
+    await codexProvider.run({ prompt: "oi", cwd: dir, takeover: true, model: "m", effort: "high", resume });
+    const flags = readFileSync(join(dir, "codex.args"), "utf8").split("\n").filter((arg) => arg.startsWith("--") && arg !== "--");
+    expect(flags).toContain("--sandbox");
+    expect(flags).toEqual([...new Set(flags)]);
+  }
 });

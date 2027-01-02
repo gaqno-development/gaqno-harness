@@ -2,12 +2,6 @@ import { copyFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/**
- * Presets: pacotes declarativos (agentes + skills + times) que se
- * instalam no diretório do harness. Instalar NUNCA sobrescreve um
- * arquivo que já existe no destino — edição do usuário é sagrada;
- * conflito é reportado em `skipped`.
- */
 export interface EpicTeamRule {
   pattern: string;
   team: string;
@@ -41,12 +35,6 @@ async function collectFiles(dir: string, base = dir): Promise<string[]> {
   return files;
 }
 
-/**
- * Os presets são conteúdo do PACOTE (harness/presets/ ao lado do dist),
- * nunca do diretório ativo do usuário — é lá que eles são instalados.
- * Procurar no HARNESS_DIR ativo foi o bug da instalação via npx: num
- * diretório novo, a origem não existia e tudo virava "preservado".
- */
 export function bundledPresetsDir(): string {
   return join(dirname(fileURLToPath(import.meta.url)), "..", "harness", "presets");
 }
@@ -61,10 +49,9 @@ export async function installPreset(
     const dest = join(targetDir, rel);
     await mkdir(join(dest, ".."), { recursive: true });
     try {
-      await copyFile(join(presetDir, rel), dest, 1 /* COPYFILE_EXCL: falha se já existe */);
+      await copyFile(join(presetDir, rel), dest, 1 );
       installed.push(rel);
     } catch (err) {
-      // Só EEXIST é "preservado"; origem faltando é erro de verdade.
       if ((err as NodeJS.ErrnoException).code === "EEXIST") skipped.push(rel);
       else throw err;
     }

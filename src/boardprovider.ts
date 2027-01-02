@@ -2,11 +2,6 @@ import { activeBoard, type HarnessConfig } from "./config.js";
 import { GitHubBoardProvider } from "./github.js";
 import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
 
-/**
- * BoardProvider do blueprint v2: a abstração multi-board. O usuário
- * ESCOLHE o provedor (Jira, GitHub Projects, …) no wizard; o harness
- * trabalha com o modelo canônico de item, igual pra todos.
- */
 export type CanonicalStatus = "backlog" | "todo" | "doing" | "review" | "done";
 
 export interface BoardItem {
@@ -54,7 +49,6 @@ export function statusFromName(name: string): CanonicalStatus {
   return "todo";
 }
 
-/** BoardProvider do Jira: adapta o Tracker REST existente pro modelo canônico. */
 export class JiraBoardProvider implements BoardProvider {
   id = "jira";
   label = "Jira";
@@ -93,7 +87,6 @@ export class JiraBoardProvider implements BoardProvider {
   }
 }
 
-/** Cria o BoardProvider ativo a partir da config salva (+ ambiente, que vence). */
 export function createBoardProvider(cfg: HarnessConfig): BoardProvider | null {
   const active = activeBoard(cfg);
   if (active === "jira") {
@@ -115,7 +108,6 @@ export const STATUS_LABEL: Record<CanonicalStatus, string> = {
   done: "Concluído",
 };
 
-/** Itens agrupados por status canônico, na ordem das colunas do blueprint. */
 export function groupItemsByStatus(items: BoardItem[]): [CanonicalStatus, BoardItem[]][] {
   const order: CanonicalStatus[] = ["backlog", "todo", "doing", "review", "done"];
   return order.map((s) => [s, items.filter((i) => i.status === s)] as [CanonicalStatus, BoardItem[]]).filter(([, v]) => v.length);

@@ -25,49 +25,32 @@ export interface TuiData {
   records: RunRecord[];
   commits: string[];
   epics?: EpicProgress[];
-  /** As PRs da linha do tempo; ausente sem organização em revisor.json. */
   deliveries?: { value?: import("../deliveries.js").Deliveries; error?: string };
-  /** Os quadros acompanhados, quando há boards.json. */
   boards?: import("../boards.js").BoardStatus[];
-  /** A leitura dos épicos: de quando é, se outra está em curso e por que a última falhou. */
   tracker?: { at: number; loading: boolean; error?: string };
-  /** O que não deu para ler do tracker agora, com o motivo. */
   unread?: string[];
   v2runs?: HarnessRun[];
   budgets?: import("../usage.js").Budgets;
   detail?: { loading?: boolean; children: TrackerIssue[]; v2runs: HarnessRun[]; diff?: WorkDiff; events?: TraceEvent[] };
-  /** Dados da view de sessão (lidos à parte, sem esperar o tracker). */
   sessions?: SessionsData;
-  /** O texto das abas Ideias, Memória e Agentes. */
   info?: Partial<Record<InfoView, string>>;
   logs?: LogsData;
-  /** Épicos que a pessoa tirou da lista. */
   hidden?: string[];
-  /** Falhas que a pessoa já viu e tirou da aba Atenção. */
   dismissed?: string[];
-  /** Importância de cada épico, de -2 a 2; ausente é normal. */
   priorities?: Record<string, number>;
   revisor?: RevisorData;
   deps?: import("../deps.js").DepStatus[];
-  /** Servidores MCP com o estado medido; ausente até a primeira medida. */
   mcp?: import("../mcp.js").McpStatus[];
-  /** Quem declarou acesso a quais servidores. */
   agents?: AgentRow[];
-  /** O quadro em uso, por extenso. */
+  providersOnPath?: string[];
   source?: string;
   mcpUsers?: { agent: string; allow: string[] }[];
   ideias?: Ideia[];
-  /** Perguntas do Maestro esperando resposta. */
   questions?: Question[];
-  /** Despachos aceitos que ainda não começaram, e o que falta. */
   waiting?: { id: string; agent: string; epic?: string; card?: string; task: string; why: string }[];
-  /** Pedidos de permissão dos agentes desta TUI. */
   permissions?: { key: string; runId: string; agent: string; epic?: string; toolName: string; description?: string; since: string }[];
-  /** A árvore de arquivos do agente escolhido no épico. */
   files?: import("../filetree.js").AgentFiles;
-  /** As etapas do time (fluxo.json), para o diagrama. */
   flow?: import("../flow.js").FlowStage[];
-  /** O que o autocompletar da conversa conhece. */
   completion?: import("./complete.js").CompletionSource;
 }
 
@@ -76,38 +59,28 @@ export interface ChatEntry {
   text: string;
 }
 
-/** Uma fala esperando o Maestro terminar a atual. */
 export interface QueuedTurn {
   text: string;
-  /** O texto curto da conversa, quando quem fala é o harness. */
   shown?: string;
-  /** Passo automático (agente que terminou): conta no limite e cede a vez a quem está na tela. */
   auto?: boolean;
 }
 
-/** Põe a fala na fila: a da pessoa passa na frente das automáticas. */
 export function enqueueTurn(queue: QueuedTurn[], turn: QueuedTurn): QueuedTurn[] {
   const at = turn.auto ? -1 : queue.findIndex((t) => t.auto);
   return at < 0 ? [...queue, turn] : [...queue.slice(0, at), turn, ...queue.slice(at)];
 }
 
 export interface TuiState {
-  /** Posição na lista ordenada; quem manda é `selectedKey`, e a posição só vale quando a chave não está na lista. */
   selected: number;
   selectedKey?: string;
   view: "board" | "detail" | "console" | "thinking" | "attention" | "session" | "ideias" | "revisor" | "logs" | "mcp" | "agentes" | InfoView;
   detailKey?: string;
-  /** Aba, rolagem e aprovação do épico aberto (detail-state.ts). */
   detailUi?: DetailUi;
   mode: "nav" | "input" | "thinking" | "command" | "executing";
   input: string;
-  /** O resto do editor de input (o texto fica em `input`): cursor, histórico em curso e colagem. */
   edit: Omit<InputEditor, "text" | "history">;
-  /** Histórico de cada input: o `i` e o `:` não se misturam. */
   history: { input: string[]; command: string[] };
-  /** Rolagem do painel aberto (ajuda, console, thinking). */
   scroll: ScrollState;
-  /** Thinking congelado enquanto a rolagem está pausada. */
   frozen?: { runId: string; text: string };
   chat: ChatEntry[];
   output?: { title: string; lines: string[] };
@@ -117,63 +90,46 @@ export interface TuiState {
   help: boolean;
   quit: boolean;
   frame: number;
-  /** A posição na fila de atenção e a tela pra onde o Esc volta. */
   attentionSelected: number;
-  /** Até onde a pessoa rolou o texto do item escolhido; some quando ela troca de item. */
   attentionScroll?: { id: string; top: number };
   attentionFrom: Exclude<TuiState["view"], "attention">;
-  /** Pergunta aberta: só `s` confirma. O alvo é congelado aqui, então o que o usuário leu é o que será cancelado. */
   confirm?: { kind: "quit"; count: number } | { kind: "cancel"; targets: CancelTarget[]; index: number };
-  /** Aviso de uma linha no rodapé; some na próxima tecla. */
   notice?: string;
   session: SessionUiState;
-  /** Perguntas ao Maestro ainda sem resposta. */
   maestroPending: number;
-  /** A pergunta do Maestro que o texto sendo digitado responde. */
   replyTo?: Question;
   ideiaSelected: number;
-  /** Quadro que filtra a lista; ausente = todos. */
   board?: string;
   logs: LogsUi;
   mcpSelected: number;
   agentSelected: number;
   revisorSelected: number;
-  /** O board mostra os épicos ocultos, em vez dos outros. */
   showHidden?: boolean;
-  /** Falas que saem sozinhas, em ordem, quando ele terminar. */
   queue: QueuedTurn[];
-  /** A tela para onde o console volta. */
   consoleFrom?: TuiState["view"];
 }
 
-/** Um run que a tecla x pode cancelar, com o nome que o usuário vê na pergunta. */
 export interface CancelTarget {
   id: string;
   label: string;
 }
 
-/** O que o redutor precisa saber dos dados, calculado por quem chama. */
 export interface KeyContext {
   attentionKeys?: (string | undefined)[];
-  /** Na mesma ordem: o runId quando o item é uma aprovação; o Enter abre direto na aba [2]. */
   attentionApprovals?: (string | undefined)[];
-  /** Na mesma ordem: a pergunta, quando o item é uma. */
   attentionQuestions?: (Question | undefined)[];
-  /** A fila de aprovações do topo do board (attention.ts), a mais antiga primeiro. */
   approvals?: AttentionItem[];
-  /** A falha de cada linha; ausente quando a linha é outra coisa. */
   attentionFailures?: (AttentionItem | undefined)[];
-  /** As medidas do texto aberto na Atenção. */
   attentionScroll?: { id?: string; scroll: ScrollState };
   ideias?: Ideia[];
   logs?: LogsData;
   mcpCount?: number;
   agents?: AgentRow[];
+  providersOnPath?: string[];
   revisor?: RevisorData;
   boards?: string[];
   cancelTargets?: CancelTarget[];
   liveRuns?: number;
-  /** A lista e a transcrição, quando a view de sessão está na tela. */
   session?: SessionKeyContext;
 }
 
@@ -182,30 +138,18 @@ export interface KeyResult {
   refresh: boolean;
   submit?: string;
   command?: string;
-  /** Id da pergunta do Maestro que esta tecla respondeu. */
   answered?: string;
-  /** O modelo ou o esforço que um agente passa a usar. */
   modelChoice?: ChoiceRequest;
-  /** A decisão tomada sobre uma ideia. */
   ideia?: { index: number; titulo: string; estado: string };
-  /** Reler os logs ou medir os servidores de novo, a pedido. */
   remeasure?: boolean;
-  /** PR a revisar por um agente, ou a abrir no navegador. */
   review?: Pull;
   browse?: string;
-  /** Pausa ou religa a revisão automática. */
   toggleAuto?: boolean;
-  /** Épico a tirar da lista, ou a devolver. */
   hide?: { key: string; hidden: boolean };
-  /** Falhas a tirar da aba Atenção. */
   dismiss?: string[];
-  /** Ligar de novo o servidor MCP escolhido, com login se ele pedir. */
   connect?: boolean;
-  /** Épico a subir ou descer um nível de prioridade. */
   rank?: { key: string; step: 1 | -1 };
-  /** Id do run a cancelar, já confirmado. */
   cancel?: string;
-  /** Próxima mensagem da conversa de um agente (view de sessão); `live` = o run em execução que a recebe. */
   session?: { runId: string; message: string; live?: string };
 }
 
@@ -236,11 +180,6 @@ export const initialTuiState = (): TuiState => ({
   revisorSelected: 0,
 });
 
-/**
- * Prende a seleção na CHAVE do épico: o board reordena a cada segundo, e o
- * cursor tem que continuar no mesmo épico. Chave ausente não é esquecida (uma
- * recarga pode vir vazia por um tick); até ela voltar, vale a posição.
- */
 export function anchorSelection(state: TuiState, keys: string[]): TuiState {
   const i = state.selectedKey === undefined ? -1 : keys.indexOf(state.selectedKey);
   if (i >= 0) return { ...state, selected: i };
@@ -248,7 +187,6 @@ export function anchorSelection(state: TuiState, keys: string[]): TuiState {
   const selected = Math.max(0, Math.min(state.selected, keys.length - 1));
   return { ...state, selected, selectedKey: state.selectedKey ?? keys[selected] };
 }
-/** O editor do input ativo, montado a partir do estado. */
 export const inputEditor = (state: TuiState): InputEditor => ({ ...state.edit, text: state.input, history: state.history[state.mode === "command" ? "command" : "input"] });
 
 const SS3_TO_CSI: Record<string, string> = {
@@ -276,13 +214,6 @@ const NAME_TO_SEQ: Record<string, string> = {
   delete: "\u001b[3~",
 };
 
-/**
- * Normaliza a tecla pras sequências canônicas que o applyKey entende.
- * Terminais mandam as setas de três jeitos: CSI (ESC[A), SS3 (ESC OA —
- * modo aplicação, comum no Windows Terminal) ou só o `name` do evento
- * keypress do Node. Sem isso, direcional "não funciona" em metade dos
- * terminais.
- */
 export function normalizeKey(sequence: string, key?: { name?: string; ctrl?: boolean }): string {
   if (key?.ctrl && key.name === "c") return "\u0003";
   if (sequence && SS3_TO_CSI[sequence]) return SS3_TO_CSI[sequence];
@@ -293,14 +224,11 @@ export function normalizeKey(sequence: string, key?: { name?: string; ctrl?: boo
 
 export const SHIFT_TAB = "\u001b[Z";
 
-/** A cobrança de um épico (tecla c), na voz do usuário. */
 export const chargeMessage = (epic: string): string =>
   `Cobrança do ${epic}: em que pé está cada card aberto, o que está parado e por quê? Se der para avançar, despache o próximo passo agora.`;
 
-/** A resposta a uma pergunta do Maestro leva a pergunta junto: ela pode ter sido feita várias falas atrás. */
 export const answerMessage = (question: string, answer: string): string => `${answer}\n(resposta à sua pergunta: ${question})`;
 
-/** Redutor puro de teclas: testável sem TTY. `submit` = mensagem pro Maestro; `command` = comando pra executar sem sair da TUI. */
 export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ctx: KeyContext = {}): KeyResult {
   const key = SS3_TO_CSI[rawKey] ?? rawKey;
   const next: TuiState = { ...anchorSelection(state, epicKeys), chat: [...state.chat], notice: undefined };
@@ -308,7 +236,6 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
   let submit: string | undefined;
   let command: string | undefined;
 
-  /** Fala com o Maestro agora, ou entra na fila se ele estiver ocupado (aí não há o que enviar). */
   const say = (text: string): string | undefined => {
     if (next.maestroPending || next.queue.length) {
       next.queue = enqueueTurn(next.queue, { text });
@@ -321,7 +248,6 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
   };
 
   if (key === "\u0003") {
-    // Com agente trabalhando, o primeiro Ctrl+C pergunta e o segundo sai.
     if (ctx.liveRuns && next.confirm?.kind !== "quit") next.confirm = { kind: "quit", count: ctx.liveRuns };
     else next.quit = true;
     return { state: next, refresh, submit, command };
@@ -336,8 +262,6 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     return { state: next, refresh };
   }
 
-  // O Maestro pensando ou um comando rodando não prendem a tela: a tecla
-  // devolve a navegação e já vale. O resultado chega à conversa sozinho.
   if (next.mode === "thinking" || next.mode === "executing") {
     next.mode = "nav";
     if (key === "\u001b" && next.view === "board") return { state: next, refresh };
@@ -359,7 +283,6 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
   };
 
   if (!typing && (key === PASTE_START || next.edit.paste !== undefined)) {
-    // Colagem fora do input é descartada: letra colada não vira atalho.
     const { editor } = editInput(inputEditor(next), key);
     next.edit = editor.paste === undefined ? {} : { paste: editor.paste };
     return { state: next, refresh, submit, command };
@@ -452,7 +375,7 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
   }
 
   if (next.view === "agentes") {
-    const hit = applyAgentsKey(ctx.agents ?? [], next.agentSelected, key);
+    const hit = applyAgentsKey(ctx.agents ?? [], next.agentSelected, key, ctx.providersOnPath);
     if (hit) return { state: { ...next, agentSelected: hit.selected, notice: hit.notice ?? next.notice }, refresh, modelChoice: hit.request };
   }
 
@@ -575,7 +498,6 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
       refresh = true;
       break;
     case "q":
-      // Sair encerra os agentes desta TUI: com trabalho em curso, pergunta antes.
       if (ctx.liveRuns) next.confirm = { kind: "quit", count: ctx.liveRuns };
       else next.quit = true;
       break;
@@ -586,7 +508,6 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
       next.mode = "command";
       break;
     case "/":
-      // O menu de comandos (ideias, memória, plugins…) é o autocompletar da conversa.
       Object.assign(next, openTab(next, "session"));
       next.input ||= "/";
       break;
@@ -656,7 +577,7 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     case "-": {
       const epic = epicKeys[next.selected];
       if (next.view !== "board" || !epic) break;
-      next.selectedKey = epic; // a linha muda de lugar e a seleção vai junto
+      next.selectedKey = epic;
       return { state: next, refresh, rank: { key: epic, step: key === "-" ? -1 : 1 } };
     }
     case "h": {
@@ -678,7 +599,6 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     case "a":
     case "n": {
       if (next.view !== "board") break;
-      // O gate que já existe na aba [2] do épico: o diff à vista, o motivo da recusa e o s que confirma.
       const item = approvalTarget(ctx.approvals ?? [], epicKeys[next.selected]);
       if (!item?.run || !item.epicKey) {
         next.notice = "Nenhum run esperando a sua aprovação.";

@@ -8,7 +8,6 @@ describe("sysinfo", () => {
   it("parseia VmHWM e ticks do /proc", () => {
     expect(parseVmHwmKb("Name:\tx\nVmHWM:\t  204800 kB\nVmRSS:\t1 kB")).toBe(204800);
     expect(parseVmHwmKb("sem campo")).toBeUndefined();
-    // comm com parênteses e espaços: os campos 14/15 vêm depois do último ')'
     const stat = "123 (node --title a b) S 1 2 3 4 5 6 7 8 9 10 300 50 0 0 20 0";
     expect(parseCpuTicks(stat)).toBe(350);
   });

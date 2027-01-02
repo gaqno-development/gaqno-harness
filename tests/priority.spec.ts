@@ -12,7 +12,6 @@ import type { RunRecord } from "../src/types.js";
 const rec = (p: Partial<RunRecord> = {}): RunRecord => ({ id: "a", agent: "dev", provider: "fake", mode: "dispatch", task: "t", epic: "E-1", startedAt: "2026-12-30T10:00:00.000Z", durationMs: 1, exitCode: 0, output: "", status: "done", ...p });
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
-/** Agentes que só terminam quando o teste manda. */
 function office(opts: { max: number; priority?: (e?: string) => number; hold?: () => string | undefined; note?: () => string }) {
   const started: string[] = [];
   const contexts: string[] = [];
@@ -50,7 +49,7 @@ it("máquina sobrecarregada segura os próximos, nunca o único, e solta quando 
   expect(contexts[0]).toContain("AVISO");
   expect(scheduler.waiting()[0].why).toBe("espera a máquina aliviar: carga 90 para 16 núcleos");
   await end("A");
-  expect(started).toEqual(["A", "B"]); // com ninguém trabalhando, um sempre entra
+  expect(started).toEqual(["A", "B"]);
   busy = undefined;
   scheduler.poke();
   expect(started).toEqual(["A", "B", "C"]);
@@ -61,7 +60,7 @@ it("sobrecarga é medida pela espera de disco e CPU, ou pela memória; carga mé
   expect(parsePressure(psi, "full")).toBeCloseTo(0.7512);
   expect(parsePressure("", "some")).toBeUndefined();
   const info = { cores: 16, load1: 100, totalGb: 24, usedGb: 12, cpuWait: 0.02, ioWait: 0.1 };
-  expect(overload(info)).toBeUndefined(); // carga alta, mas ninguém esperando
+  expect(overload(info)).toBeUndefined();
   expect(overload({ ...info, ioWait: 0.75 })).toBe("disco travado 75% do tempo");
   expect(overload({ ...info, cpuWait: 0.8 })).toContain("fila de CPU 80%");
   expect(overload({ ...info, usedGb: 23 })).toContain("memória em 96%");

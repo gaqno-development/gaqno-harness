@@ -1,9 +1,3 @@
-/**
- * O brief do office: todo despacho carrega resultado esperado, critérios
- * de aceite verificáveis, evidência exigida e condições de parada. É o
- * protocolo da operação virado template — despacho sem critério de
- * aceite não sai.
- */
 export function buildBrief(task: string): string {
   return [
     `# Despacho`,
@@ -23,9 +17,14 @@ export function buildBrief(task: string): string {
   ].join("\n");
 }
 
-/** Prompt final = papel do agente + skills declaradas + (brief, no dispatch) ou tarefa direta (no run). */
+export const CODE_STANDARD = [
+  `## Padrão de código`,
+  `NUNCA escreva comentário no código, em nenhuma linguagem, nem para explicar, separar seções ou deixar pendência. Nome, tipo, função pequena e teste explicam o código; o motivo de uma decisão vai no commit ou na PR.`,
+  `Ao revisar, comentário novo no código é apontamento. Ao editar, remova os do trecho que você mudou. Só ficam as linhas que uma ferramenta lê: shebang, diretiva de compilador ou de lint, e licença.`,
+].join("\n");
+
 export function assemblePrompt(agentPrompt: string, skillTexts: string[], body: string): string {
-  const parts = [agentPrompt];
+  const parts = [agentPrompt, CODE_STANDARD];
   for (const skill of skillTexts) parts.push(`---\n${skill}`);
   parts.push(`---\n${body}`);
   return parts.join("\n\n");

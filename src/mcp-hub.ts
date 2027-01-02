@@ -5,14 +5,8 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { McpGateway, serveGateway, type McpPool } from "./mcp.js";
 
-/** Pasta só do usuário: quem abre o canal usa as credenciais dos servidores. */
 export const hubPath = (pid = process.pid): string => join(process.env.XDG_RUNTIME_DIR ?? join(tmpdir(), `gaqno-harness-${userInfo().uid}`), "gaqno-harness", `mcp-${pid}.sock`);
 
-/**
- * A central: as conexões vivem no harness aberto, uma por servidor, e o
- * portão de cada agente só repassa. A primeira linha diz o que o agente
- * pode usar; o resto é o protocolo MCP.
- */
 export async function openHub(pool: McpPool, path = hubPath()): Promise<{ path: string; close: () => void }> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   await rm(path, { force: true });
@@ -42,7 +36,6 @@ export async function openHub(pool: McpPool, path = hubPath()): Promise<{ path: 
   };
 }
 
-/** Liga a entrada e a saída de um agente à central. Falso se ela não está mais lá: quem chama abre os servidores por conta própria. */
 export function relay(path: string, allow: string[], input: NodeJS.ReadableStream = process.stdin, output: NodeJS.WritableStream = process.stdout): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = connect(path);

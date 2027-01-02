@@ -2,18 +2,11 @@ import { ruleFor, type Decision, type PendingPermission } from "../live.js";
 import { cleanLine, cleanText, hiddenCount } from "../sanitize.js";
 import { accent, bold, danger, dim, muted, ok, selected, warn } from "../theme.js";
 
-/**
- * O cartão de permissão: o que o agente quer fazer, inteiro e rolável, e
- * as três respostas. Número só escolhe; quem responde é o Enter depois de
- * uma escolha. A escolha pertence ao pedido que está na tela e zera quando
- * ele muda, para um Enter atrasado nunca cair no pedido seguinte.
- */
 export interface PermissionUi {
   open: boolean;
   key?: string;
   choice?: 1 | 2 | 3;
   scroll: number;
-  /** Definido = digitando o motivo da negativa. */
   reason?: string;
 }
 
@@ -25,15 +18,12 @@ export interface ScreenSize {
 export const initialPermissionUi = (): PermissionUi => ({ open: false, scroll: 0 });
 
 const MIN = { width: 60, height: 10 };
-/** Título, quem pede, aviso de corte, três opções e rodapé. */
 const FIXED_LINES = 7;
 
 const tooSmall = (s: ScreenSize) => s.width < MIN.width || s.height < MIN.height;
 
-/** Caractere largo ocupa duas colunas; na dúvida conta dois, para a linha nunca passar da tela. */
 const cellWidth = (ch: string) => (/[\u1100-\u115f\u2e80-\ua4cf\ua960-\ua97f\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe6f\uff00-\uff60\uffe0-\uffe6]|[\u{10000}-\u{10ffff}]|\p{Emoji_Presentation}/u.test(ch) ? 2 : 1);
 
-/** Quebra na largura, sem perder nada. A calha │ abre a linha real e ┊ marca a continuação dela. */
 function wrap(text: string, width: number, paint: (t: string) => string = (t) => t): string[] {
   const out: string[] = [];
   for (const real of cleanText(text).split("\n")) {
@@ -70,7 +60,6 @@ function clip(text: string, width: number): string {
 
 const asText = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2) ?? String(v));
 
-/** O conteúdo do pedido. Todo parâmetro aparece: o que não tem desenho próprio sai como nome e valor. */
 function requestLines(req: PendingPermission, width: number): string[] {
   const { toolName, input } = req;
   const out: string[] = [];
@@ -132,13 +121,11 @@ export function renderPermissionCard(pending: PendingPermission[], ui: Permissio
   ].join("\n");
 }
 
-/** O fim do que está sendo digitado, para o cursor ficar sempre visível. */
 export function tail(text: string, width: number): string {
   const chars = [...text];
   return chars.length > width ? `…${chars.slice(-(width - 1)).join("")}` : text;
 }
 
-/** Edição de uma linha de texto; `undefined` = a tecla não edita. */
 export function editText(text: string, key: string): string | undefined {
   if (key === "\u007f" || key === "\b") return [...text].slice(0, -1).join("");
   return [...key].length === 1 && !/\p{Cc}/u.test(key) ? text + key : undefined;
@@ -194,16 +181,10 @@ const next = (pending: PendingPermission[], index: number): PermissionUi => {
   return following ? { open: true, scroll: 0, key: following.key } : initialPermissionUi();
 };
 
-/** Abre o cartão no primeiro pedido da fila; sem fila, fica fechado. */
 export function openPermission(pending: PendingPermission[]): PermissionUi {
   return pending.length ? { open: true, scroll: 0, key: pending[0].key } : initialPermissionUi();
 }
 
-/**
- * Quando o pedido da tela sai da fila sozinho, passa ao próximo sem escolha
- * nenhuma. Quem está digitando um motivo continua onde está até o Enter ou
- * o Esc: senão o resto da frase viraria tecla de decisão no pedido seguinte.
- */
 export function syncPermission(ui: PermissionUi, pending: PendingPermission[]): PermissionUi {
   return !ui.open || ui.reason !== undefined || pending.some((p) => p.key === ui.key) ? ui : openPermission(pending);
 }

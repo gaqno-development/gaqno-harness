@@ -9,7 +9,6 @@ const CHECK_TIMEOUT_MS = 8_000;
 
 type JiraConfig = NonNullable<HarnessConfig["jira"]>;
 
-/** Valida o Jira chamando /myself: devolve o nome da conta quando conecta. */
 export async function validateJira(cfg: JiraConfig, fetchFn: typeof fetch = fetch): Promise<Validation> {
   try {
     const auth = Buffer.from(`${cfg.email}:${cfg.apiToken}`).toString("base64");
@@ -22,7 +21,6 @@ export async function validateJira(cfg: JiraConfig, fetchFn: typeof fetch = fetc
   }
 }
 
-/** Confere, no mesmo site e com a mesma conta, que o projeto existe e está visível. O motivo nunca leva token nem auth. */
 export async function validateJiraProject(cfg: JiraConfig, project: string, fetchFn: typeof fetch = fetch): Promise<Validation> {
   const site = cfg.baseUrl.replace(/\/$/, "");
   const auth = Buffer.from(`${cfg.email}:${cfg.apiToken}`).toString("base64");
@@ -37,7 +35,6 @@ export async function validateJiraProject(cfg: JiraConfig, project: string, fetc
   }
 }
 
-/** Pergunta mantendo o valor atual quando a pessoa só aperta Enter. */
 async function askKeeping(terminal: Terminal, question: string, current = ""): Promise<string> {
   return (await terminal.ask(`${question}${current ? ` [${current}]` : ""}: `)) || current;
 }
@@ -46,7 +43,6 @@ function requireValid({ ok, detail }: Validation): void {
   if (!ok) throw new Error(detail);
 }
 
-/** O projeto a acompanhar. Enter mantém o que estava: nenhum significa os épicos da pessoa no site todo. */
 async function chooseProject(terminal: Terminal, { baseUrl, email, apiToken }: JiraConfig, current?: string, fetchFn: typeof fetch = fetch): Promise<string | undefined> {
   const projects = await new JiraRestTracker({ baseUrl, email, token: apiToken }, fetchFn).listProjects();
   if (!projects.length) return undefined;
@@ -55,7 +51,6 @@ async function chooseProject(terminal: Terminal, { baseUrl, email, apiToken }: J
   return picked?.split(" · ")[0] ?? (projects.some(({ key }) => key === current) ? current : undefined);
 }
 
-/** Grava a conexão só depois de o site aceitar a conta e, havendo projeto, de o projeto existir lá. */
 export async function connectJira(terminal: Terminal, current?: JiraConfig, fetchFn: typeof fetch = fetch, configPath?: string): Promise<void> {
   const baseUrl = (await askKeeping(terminal, "Site (ex.: https://empresa.atlassian.net)", current?.baseUrl)).replace(/\/$/, "");
   const email = await askKeeping(terminal, "E-mail da conta Atlassian", current?.email);
@@ -65,7 +60,6 @@ export async function connectJira(terminal: Terminal, current?: JiraConfig, fetc
   requireValid(await validateJira(jira, fetchFn));
   const project = await chooseProject(terminal, jira, current?.project, fetchFn);
   if (project) requireValid(await validateJiraProject(jira, project, fetchFn));
-  // Outro site é outra empresa: as PRs da anterior não podem aparecer junto.
   if (current && current.baseUrl !== baseUrl && (await loadConfig(configPath)).org) {
     await forgetConfig(["org"], configPath);
     terminal.say("O site mudou: escolha de novo a organização das PRs, na linha Pull requests.");
@@ -96,7 +90,6 @@ const connectBoard: Step = {
   },
 };
 
-/** Remove o quadro em uso. Se o outro também estiver guardado, ele assume. */
 const removeBoard: Step = {
   label: "remover o quadro",
   async run(terminal) {
@@ -120,7 +113,6 @@ export const boardConnection: Connection = {
     const provider = createBoardProvider(config);
     if (!provider) return { state: "setup", detail: "nenhum quadro escolhido (Jira ou GitHub Projects)" };
     const jira = provider.id === "jira" && jiraConfigFromEnv();
-    // O authStatus do Jira só diz se os campos estão preenchidos; aqui interessa se o acesso funciona.
     const { ok, detail } = jira ? await validateJira({ ...jira, apiToken: jira.token }) : await provider.authStatus();
     return { state: ok ? "ok" : "setup", detail: [provider.label, ok && jira && config.jira?.project, detail].filter(Boolean).join(" · "), linked: true };
   },

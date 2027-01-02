@@ -2,17 +2,6 @@ import { readFile, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-/**
- * Plugins do Claude Code: a descoberta lê o que a máquina já tem —
- * o registro `~/.claude/plugins/installed_plugins.json`, o cache
- * `~/.claude/plugins/cache/<marketplace>/<plugin>/<versão>/` e o
- * estado em `~/.claude/settings.json` (enabledPlugins). Um plugin é
- * um diretório com `.claude-plugin/plugin.json` e componentes por
- * convenção: commands/*.md, agents/*.md, skills/<nome>/SKILL.md,
- * hooks/hooks.json, .mcp.json e mods/* (JS/TS que roda dentro do
- * Claude Code). Nada aqui instala ou altera o Claude Code: o harness
- * enxerga os mods e os carrega por sessão via --plugin-dir.
- */
 export interface PluginComponents {
   commands: string[];
   agents: string[];
@@ -23,13 +12,11 @@ export interface PluginComponents {
 }
 
 export interface ClaudePlugin {
-  /** Nome do manifesto (o namespace do plugin). */
   name: string;
   marketplace?: string;
   version?: string;
   description?: string;
   enabled: boolean;
-  /** Diretório de instalação (a raiz do plugin). */
   dir: string;
   components: PluginComponents;
 }
@@ -76,14 +63,12 @@ async function loadPlugin(dir: string, marketplace: string | undefined, enabled:
   };
 }
 
-/** Descobre os plugins instalados do Claude Code. Sem plugins, []. Nunca lança. */
 export async function discoverPlugins(claudeDir: string = join(homedir(), ".claude")): Promise<ClaudePlugin[]> {
   const settings = (await readJson(join(claudeDir, "settings.json"))) as { enabledPlugins?: Record<string, boolean> } | undefined;
   const enabledMap = settings?.enabledPlugins ?? {};
   const found = new Map<string, ClaudePlugin>();
   const enabledFor = (key: string, name: string) => enabledMap[key] ?? enabledMap[name] ?? true;
 
-  // 1) O registro oficial de instalados (v2): "nome@marketplace" → instalações.
   const registry = (await readJson(join(claudeDir, "plugins", "installed_plugins.json"))) as
     | { plugins?: Record<string, { installPath?: string; version?: string }[]> }
     | undefined;
@@ -96,7 +81,6 @@ export async function discoverPlugins(claudeDir: string = join(homedir(), ".clau
     }
   }
 
-  // 2) O cache, pra o que o registro não cobrir: cache/<marketplace>/<plugin>/<versão>/.
   const cacheRoot = join(claudeDir, "plugins", "cache");
   for (const marketplace of await listNames(cacheRoot, () => true)) {
     for (const name of await listNames(join(cacheRoot, marketplace), () => true)) {
@@ -111,7 +95,6 @@ export async function discoverPlugins(claudeDir: string = join(homedir(), ".clau
   return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Resolve os nomes que um agente declarou pros diretórios instalados (nome ou nome@marketplace). */
 export function resolvePluginDirs(plugins: ClaudePlugin[], wanted: string[]): { dirs: string[]; missing: string[] } {
   const dirs: string[] = [];
   const missing: string[] = [];
@@ -154,12 +137,6 @@ export interface Marketplace {
   plugins: MarketplacePlugin[];
 }
 
-/**
- * Os marketplaces do Claude Code conhecidos nesta máquina
- * (`~/.claude/plugins/known_marketplaces.json` → o catálogo
- * `.claude-plugin/marketplace.json` de cada um). É a ponte do BRAIN
- * com a loja: o que existe pra instalar, cruzado com o que já está.
- */
 export async function discoverMarketplaces(claudeDir: string = join(homedir(), ".claude")): Promise<Marketplace[]> {
   const known = (await readJson(join(claudeDir, "plugins", "known_marketplaces.json"))) as Record<string, { installLocation?: string }> | undefined;
   if (!known) return [];
@@ -216,7 +193,6 @@ function claudeRunner(): SpawnRunner {
     });
 }
 
-/** Instalar plugin é ato do CLI oficial (`claude plugin install`) — o harness só delega. */
 export async function installPlugin(spec: string, runner: SpawnRunner = claudeRunner()): Promise<{ ok: boolean; detail: string }> {
   try {
     const { code, stdout } = await runner(["plugin", "install", spec]);
@@ -226,7 +202,6 @@ export async function installPlugin(spec: string, runner: SpawnRunner = claudeRu
   }
 }
 
-/** O bloco que o Maestro recebe: o que os agentes via claude-code têm à disposição. */
 export function pluginsContext(plugins: ClaudePlugin[]): string {
   const active = plugins.filter((p) => p.enabled);
   if (!active.length) return "";

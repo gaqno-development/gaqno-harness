@@ -1,9 +1,3 @@
-/**
- * IDEIAS do harness: o caderno de ideias da operação, no mesmo espírito
- * dos IDEIAS.md dos times do escritório — observação com evidência,
- * impacto, esforço e estado. Mora em `IDEIAS.md` no diretório do
- * harness; o Maestro lê as abertas e pode registrar novas pela conversa.
- */
 export interface Ideia {
   titulo: string;
   observacao: string;
@@ -56,7 +50,6 @@ export function appendIdeia(md: string, ideia: Omit<Ideia, "estado"> & { estado?
 
 export const IDEIA_ABERTA = new Set(["nova", "em análise"]);
 
-/** Troca o estado da ideia `index`; o título confere que o arquivo não mudou debaixo de quem decidiu. */
 export function setIdeiaEstado(md: string, index: number, titulo: string, estado: string): string {
   const [head, ...blocks] = md.split(/^(?=## )/m);
   const named = blocks.map((b, i) => ({ b, i })).filter(({ b }) => b.split("\n")[0].slice(3).trim());
@@ -74,7 +67,6 @@ export function renderIdeias(entries: Ideia[]): string {
     .join("\n");
 }
 
-/** O bloco que o Maestro recebe: as ideias abertas, pra ele pesar antes de despachar. */
 export function ideiasContext(entries: Ideia[]): string {
   const open = entries.filter((e) => IDEIA_ABERTA.has(e.estado));
   if (!open.length) return "";

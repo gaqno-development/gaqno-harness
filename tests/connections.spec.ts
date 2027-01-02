@@ -10,7 +10,6 @@ import { getProvider } from "../src/providers.js";
 import { connectionReport } from "../src/connections/report.js";
 import type { ConnectionGroup, HealthState, Terminal } from "../src/connections/types.js";
 
-/** Um terminal que responde o combinado e anota o que rodou. */
 function fakeTerminal(answers: string[] = [], onRun: (line: string) => number = () => 0) {
   const ran: string[] = [];
   const said: string[] = [];
@@ -29,7 +28,6 @@ function fakeTerminal(answers: string[] = [], onRun: (line: string) => number = 
   return { terminal, ran, said };
 }
 
-/** Um PATH só com os programas dados, para não depender do que há nesta máquina. */
 function pathWith(programs: Record<string, string>): (name: string, script: string) => void {
   const dir = mkdtempSync(join(tmpdir(), "harness-bin-"));
   const add = (name: string, script: string) => {

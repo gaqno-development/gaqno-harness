@@ -125,7 +125,7 @@ describe("gravação e leitura do JSONL", () => {
     expect(reader.read()).toMatchObject([{ t: "text", text: "olá" }]);
     const { appendFileSync } = await import("node:fs");
     const full = Buffer.from(line({ t: "text", text: "ação" }) + "\n");
-    const cut = full.indexOf(0xc3) + 1; // no meio do "ç"
+    const cut = full.indexOf(0xc3) + 1;
     appendFileSync(path, full.subarray(0, cut));
     expect(reader.read()).toHaveLength(1);
     appendFileSync(path, full.subarray(cut));

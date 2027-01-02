@@ -24,13 +24,11 @@ const MAX_RESULT_LINES = 3;
 const MAX_THINKING_LINES = 12;
 const STATUS_WORD: Record<ItemStatus, string> = { idle: "", running: "em execução", done: "concluído", failed: "falhou", cancelled: "cancelado" };
 
-/** Desenha os eventos de um escopo (o run ou um subagente) em linhas já quebradas na largura. */
 export function transcriptLines(events: TranscriptEvent[], scope: string | undefined, width: number): string[] {
   const lines: string[] = [];
   const results = new Map<string, Extract<TranscriptEvent, { t: "result" }>>();
   for (const e of events) if (e.t === "result" && e.id && e.scope === scope) results.set(e.id, e);
   const agents = subagentsOf(events);
-  // Primeira linha com a marca, as demais alinhadas embaixo dela.
   const block = (mark: string, text: string, style: (t: string) => string = (t) => t, max = Infinity) => {
     const body = sanitizeTerminal(text).trim().split("\n").flatMap((l) => wrapCells(l, Math.max(4, width - 2)));
     body.slice(0, max).forEach((l, i) => lines.push(`${i === 0 ? mark : " "} ${style(l)}`));
@@ -49,10 +47,9 @@ export function transcriptLines(events: TranscriptEvent[], scope: string | undef
   for (const e of events) {
     if (e.t === "subagent" || e.t === "task" || e.scope !== scope) continue;
     if (e.t === "result") {
-      if (!e.id) drawResult(e); // comando sem id: o resultado vem logo depois dele
+      if (!e.id) drawResult(e);
       continue;
     }
-    // Uma linha de respiro entre blocos; ferramentas em sequência ficam juntas.
     if (lines.length) lines.push("");
     if (e.t === "user") block(accent("❯"), e.text, bold);
     else if (e.t === "text") markdownLines(e.text, Math.max(4, width - 2)).forEach((l, i) => lines.push(l || i === 0 ? `${i === 0 ? "⏺" : " "} ${l}` : ""));
@@ -77,10 +74,6 @@ export function transcriptLines(events: TranscriptEvent[], scope: string | undef
   return lines;
 }
 
-// O quadro é redesenhado a cada tecla e a cada tick; quebrar milhares de
-// eventos de novo só vale quando algo mudou. A transcrição só cresce no
-// fim, então as pontas e o tamanho dizem se ela é a mesma (a lista em si
-// é remontada quando a conversa tem mais de um run).
 let memo: { first: TranscriptEvent; last: TranscriptEvent; count: number; scope?: string; width: number; lines: string[] } | undefined;
 function cachedLines(events: TranscriptEvent[], scope: string | undefined, width: number): string[] {
   if (!events.length) return [];
@@ -93,22 +86,18 @@ function cachedLines(events: TranscriptEvent[], scope: string | undefined, width
 
 const MAX_TASK_LINES = 6;
 
-/** As tarefas do agente aberto. Terminado o trabalho, só ficam na tela se alguma não foi concluída. */
 function taskLines(open: SessionItem, events: TranscriptEvent[], width: number, room: number): string[] {
   const tasks = tasksOf(events, open.scope);
   const done = tasks.filter((t) => t.status === "completed").length;
   if (room < 3 || !tasks.length || (open.status !== "running" && done === tasks.length)) return [];
   const rows = Math.min(MAX_TASK_LINES, room) - 1;
-  // Lista maior que o espaço: a janela acompanha a primeira tarefa em aberto.
   const next = tasks.findIndex((t) => t.status !== "completed");
   const from = Math.max(0, Math.min(next < 0 ? tasks.length : next - 1, tasks.length - rows));
   const draw = { pending: (t: string) => `${muted("☐")} ${t}`, in_progress: (t: string) => `${accent("◐")} ${bold(t)}`, completed: (t: string) => `${ok("☑")} ${muted(t)}`, deleted: (t: string) => t };
   return [muted(fit(`tarefas ${done}/${tasks.length}`, width)), ...tasks.slice(from, from + rows).map((t) => `  ${draw[t.status](fit(oneLine(t.title), width - 5))}`)];
 }
 
-/** Cabeçalho, aviso, duas réguas e dica; o input entra à parte porque cresce com o texto. */
 const CHROME = 5;
-/** As linhas do cabeçalho grande além da única linha do pequeno. */
 const extraHeader = (width: number, height: number): number => (roomyHeader(width, height) ? header("session", { records: [] }, width, height, 0).length - 1 : 0);
 const MAX_INPUT_LINES = 4;
 
@@ -128,7 +117,6 @@ function layout(data: TuiData, state: TuiState, now: number, width: number, heig
   const input = sessionInput(open, state, width);
   const free = height - CHROME - extraHeader(width, height) - input.length;
   const maxRows = Math.max(1, Math.min(12, Math.floor(free / 2.5)));
-  // O autocompletar ocupa o lugar da lista enquanto está aberto.
   const menu = openCompletion(state, data.completion);
   const listRows = Math.min(menu?.items.length ?? items.length, maxRows);
   const tasks = taskLines(open, ownerEvents(data, open.owner), width, Math.floor((free - listRows) / 2));
@@ -154,7 +142,6 @@ function itemLine(item: SessionItem, state: TuiState, now: number, width: number
   const left = `${at ? "❯" : " "} ${indent}${mark} ${item.id === open ? bold(name) : name}`;
   const room = width - visibleWidth(left) - visibleWidth(right) - 4;
   const where = item.kind === "run" ? item.last?.card ?? item.last?.epic : undefined;
-  // O despacho começa com "OBJETIVO:"; numa linha só, o rótulo rouba o lugar do assunto.
   const about = `${where ? `${where} · ` : ""}${taskTitle(item.task)}${hidden}`;
   const task = room > 4 ? `  ${muted(fit(about, room))}` : "";
   const body = `${left}${task}`;
@@ -162,9 +149,8 @@ function itemLine(item: SessionItem, state: TuiState, now: number, width: number
   return at ? selectedStyle(line) : line;
 }
 
-/** A view de sessão: a transcrição aberta em cima; input e lista de agentes embaixo. */
 export function renderSession(data: TuiData, state: TuiState, now: number, fullWidth: number, height: number): string {
-  const width = Math.max(1, fullWidth - 1); // a última coluna fica livre: o ESC[K do redraw apagaria a letra dela
+  const width = Math.max(1, fullWidth - 1);
   const { items, open, lines, input, listRows, menu, tasks, viewport } = layout(data, state, now, width, height);
   const { top, focus, cursor, notice, sending } = state.session;
   const spin = accent(SPINNER[state.frame % SPINNER.length]);

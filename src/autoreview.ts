@@ -4,24 +4,17 @@ import { dirname } from "node:path";
 import { runOutcome, type RunRecord } from "./types.js";
 import { WindowLock } from "./window-lock.js";
 
-/** `auto` em revisor.json: o agente pega sozinho as PRs que pedem o seu review, com a TUI aberta. */
 export interface AutoReviewConfig {
   ligado?: boolean;
-  /** O agente que revisa E publica. */
   agente: string;
-  /** Comando que lista as rodadas pendentes em JSON: [{repo, number, sha, event_key, ...}]. */
   descobrir: string[];
   intervaloMin?: number;
-  /** "09:00-19:30", de segunda a sexta. Sem ele, a qualquer hora. */
   horario?: string;
   fuso?: string;
-  /** Autores atendidos também fora do horário. */
   sempre?: string[];
-  /** Pasta em que o agente começa. */
   pasta?: string;
 }
 
-/** Uma rodada pendente, como o comando de descoberta a descreve. */
 export interface PendingReview {
   repo: string;
   number: number;
@@ -35,7 +28,6 @@ export interface PullStatus {
   head: string;
   checks: "ok" | "falhou" | "rodando" | "sem";
 }
-/** O que já foi tentado, para não repetir a mesma rodada sem fim. */
 interface Attempts {
   pausado?: boolean;
   feitas: Record<string, { vezes: number; em: number }>;
@@ -75,18 +67,14 @@ export interface AutoReviewDeps {
   cfg: AutoReviewConfig;
   discover: () => Promise<PendingReview[]>;
   status: (p: PendingReview) => Promise<PullStatus>;
-  /** Roda o agente até o fim. */
   run: (p: PendingReview) => Promise<RunRecord | undefined>;
-  /** Avisa a pessoa quando a PR passou do limite de tentativas sem parecer publicado. */
   giveUp: (p: PendingReview) => Promise<void>;
-  /** O harness está fechando: o cancelamento não conta como tentativa. */
   closing: () => boolean;
   statePath: string;
   onUpdate: (text: string) => void;
   now?: () => number;
 }
 
-/** Revisa uma PR por vez. Uma trava em disco garante que só uma janela do harness faça isso. */
 export class AutoReviewer {
   private busy = false;
   private stopped = false;
@@ -110,7 +98,6 @@ export class AutoReviewer {
     this.lock.release();
   }
 
-  /** Pausa ou religa; vale para as próximas aberturas também. A revisão em andamento termina. */
   async toggle(): Promise<void> {
     const state = await this.load();
     state.pausado = !state.pausado;
@@ -124,7 +111,6 @@ export class AutoReviewer {
     this.busy = true;
     try {
       while (!this.stopped && (await this.next())) {
-        // Terminou uma: a fila pode ter mudado, então a descoberta roda de novo.
       }
     } catch (err) {
       this.say(`não consegui conferir a fila: ${(err as Error).message.split("\n")[0]}`);
@@ -133,7 +119,6 @@ export class AutoReviewer {
     }
   }
 
-  /** Cuida de uma PR; falso quando não há mais o que fazer agora. */
   private async next(): Promise<boolean> {
     const { cfg } = this.deps;
     if ((await this.load()).pausado) return this.say("pausada");
@@ -153,7 +138,6 @@ export class AutoReviewer {
         waiting.push(`${pullName(p)} espera os checks`);
         continue;
       }
-      // Os checks entram na chave: aprovação adiada por falha neles merece outra rodada quando eles mudam.
       const key = `${p.event_key}|${pull.checks}`;
       const state = await this.load();
       const done = state.feitas[key];
@@ -171,7 +155,6 @@ export class AutoReviewer {
       const outcome = record ? runOutcome(record) : "failed";
       if (outcome === "cancelled" && this.deps.closing()) return false;
       const fresh = await this.load();
-      // Quem cancelou foi a pessoa: a PR não volta sozinha.
       const vezes = outcome === "cancelled" ? MAX_TRIES : (fresh.feitas[key]?.vezes ?? 0) + 1;
       fresh.feitas[key] = { vezes, em: this.now() };
       await this.save(fresh);
@@ -191,7 +174,6 @@ export class AutoReviewer {
       if (err.code === "ENOENT") return '{"feitas":{}}';
       throw err;
     });
-    // Estado ilegível para tudo, em vez de esquecer o que já foi publicado.
     const state = JSON.parse(text) as Attempts;
     return { pausado: state.pausado, feitas: Object.fromEntries(Object.entries(state.feitas ?? {}).filter(([, v]) => this.now() - v.em < KEEP_MS)) };
   }

@@ -11,7 +11,6 @@ interface Dir {
 
 const MARK = { new: ok("A"), changed: warn("M"), deleted: danger("D"), read: muted("·") };
 
-/** A árvore de arquivos do agente: pastas de um filho só viram uma linha; o arquivo em uso pisca. */
 export function fileTreeLines(data: AgentFiles | undefined, agent: string, frame: number, width: number, max = Infinity): string[] {
   if (!data) return [bold("ARQUIVOS"), muted("  lendo…")];
   const changed = data.files.filter((f) => f.kind !== "read").length;
@@ -42,7 +41,6 @@ export function fileTreeLines(data: AgentFiles | undefined, agent: string, frame
           at = only;
         }
         const room = width - indent.length - 3;
-        // Caminho longo perde o começo: o fim é o que diz onde o arquivo está.
         const shown = visibleWidth(label) > room ? `…${[...oneLine(label)].slice(-Math.max(1, room - 1)).join("")}` : oneLine(label);
         lines.push(`${indent}${muted("▾")} ${muted(`${shown}/`)}`);
         walk(at, `${indent}  `);
@@ -60,7 +58,6 @@ export function fileTreeLines(data: AgentFiles | undefined, agent: string, frame
     return lines;
   };
 
-  // Faltou altura: saem os lidos mais antigos, depois os alterados mais antigos; o arquivo em uso fica.
   const room = Math.max(1, max - 3);
   const keep = [...data.files].sort((a, b) => Number(b.active ?? false) - Number(a.active ?? false) || Number(b.kind !== "read") - Number(a.kind !== "read") || data.files.indexOf(b) - data.files.indexOf(a));
   let lines = draw(keep);

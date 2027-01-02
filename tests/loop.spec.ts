@@ -39,7 +39,7 @@ describe("parsePlan", () => {
 describe("runWork (Control Plane v2)", () => {
   it("caminho feliz: queued→…→done, com trace e snapshot", async () => {
     const { deps, store } = await makeDeps({});
-    const run = await runWork({ itemKey: "MTPLK-1", title: "Item de teste" }, deps);
+    const run = await runWork({ itemKey: "PROJX-1", title: "Item de teste" }, deps);
     expect(run.state).toBe("done");
     expect(run.usedTokens).toBe(150);
     expect(run.diff).toContain("git commit");
@@ -106,7 +106,6 @@ describe("runWork (Control Plane v2)", () => {
         return ["git commit"];
       },
     });
-    // Simula o run parado no gate: roda até o approve lançar, capturando o snapshot
     const created = runWork({ itemKey: "LOCAL", title: "Resume" }, deps).catch(() => null);
     await created;
     const listed = await store.list();
@@ -116,7 +115,7 @@ describe("runWork (Control Plane v2)", () => {
     expect(resumed?.state).toBe("done");
     expect(commits).toBe(1);
     const again = await resumeApproval(waiting!.runId, { decision: "approve" }, { store, commit: deps.commit });
-    expect(again).toBeNull(); // já não está mais no gate
+    expect(again).toBeNull();
     expect(commits).toBe(1);
   });
 });

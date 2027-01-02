@@ -7,7 +7,7 @@ import { applyKey, initialTuiState, renderTui } from "../src/tui.js";
 import type { RunRecord } from "../src/types.js";
 
 const SHA = "a".repeat(40);
-const NOON = Date.parse("2026-12-30T15:00:00Z"); // quarta, 12h em São Paulo
+const NOON = Date.parse("2026-12-30T15:00:00Z");
 const NIGHT = Date.parse("2026-12-31T02:00:00Z");
 const pr = (n: number): PendingReview => ({ repo: "acme/api", number: n, sha: SHA, event_key: `k${n}` });
 const record = (p: Partial<RunRecord> = {}) => ({ exitCode: 0, status: "done", ...p }) as RunRecord;
@@ -15,7 +15,6 @@ const record = (p: Partial<RunRecord> = {}) => ({ exitCode: 0, status: "done", .
 let statePath: string;
 beforeEach(async () => { statePath = join(await mkdtemp(join(tmpdir(), "auto-")), "s.json"); });
 
-/** Uma fila falsa: revisar tira a PR da fila, como um review publicado faz. */
 function world(p: Partial<AutoReviewDeps> & { queue: PendingReview[]; pull?: Partial<PullStatus>; at?: number; publishes?: boolean }) {
   const w = { said: [] as string[], ran: [] as number[], gaveUp: [] as number[], at: p.at ?? NOON, queue: p.queue };
   const reviewer = new AutoReviewer({

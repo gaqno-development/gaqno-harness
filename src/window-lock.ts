@@ -1,10 +1,8 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
-/** Trava em disco: só uma janela do harness cuida da rotina. Trava de processo morto é retomada. */
 export class WindowLock {
   constructor(private readonly path: string) {}
 
-  /** O processo que segura a trava. */
   owner(): number | undefined {
     try {
       return Number(readFileSync(this.path, "utf8")) || undefined;

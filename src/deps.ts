@@ -4,11 +4,10 @@ import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/pro
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { AiMemoryClient, aiMemoryBinary } from "./aimemory.js";
+import { memoryDataDir } from "./connections/memory-server.js";
 import { discoverPlugins, installPlugin } from "./plugins.js";
 
-/** `deps.json` no diretório do harness: o que ele pode instalar sozinho ao abrir. Só o que está escrito aqui é instalado. */
 export interface DepsConfig {
-  /** Plugins do Claude Code (nome@marketplace). */
   plugins?: string[];
   aiMemory?: boolean;
 }
@@ -28,7 +27,6 @@ export interface DepsHost {
   installMemory(): Promise<string>;
 }
 
-/** Versão fixa e conferida: o arquivo baixado só é usado se o sha256 bater. */
 const AI_MEMORY = { version: "3.8.4", platforms: { "linux-x64": { file: "ai-memory-linux-x86_64.tar.gz", sha256: "9c48ab632bf1525ff3dd9dbcfd4317542c17767c140389cf85a2715c1886fcb2" } } as Record<string, { file: string; sha256: string }> };
 
 const succeeds = (cmd: string, args: string[]): Promise<boolean> =>
@@ -43,7 +41,7 @@ export function verifySha(data: Uint8Array, expected: string): void {
   if (got !== expected) throw new Error(`o arquivo baixado não confere (sha256 ${got.slice(0, 12)}…): nada foi instalado`);
 }
 
-export async function installAiMemory(target = join(homedir(), ".local", "bin", "ai-memory"), hooks = join(homedir(), ".local", "share", "ai-memory", "hooks")): Promise<string> {
+async function withPackage(use: (binary: string) => Promise<void>): Promise<void> {
   const build = AI_MEMORY.platforms[`${process.platform}-${process.arch}`];
   if (!build) throw new Error(`sem instalação automática para ${process.platform}-${process.arch}: baixe em github.com/akitaonrails/ai-memory/releases`);
   const res = await fetch(`https://github.com/akitaonrails/ai-memory/releases/download/v${AI_MEMORY.version}/${build.file}`, { signal: AbortSignal.timeout(120_000) });
@@ -54,16 +52,23 @@ export async function installAiMemory(target = join(homedir(), ".local", "bin", 
   try {
     await writeFile(join(dir, "pacote.tar.gz"), data);
     if (!(await succeeds("tar", ["-xzf", join(dir, "pacote.tar.gz"), "-C", dir]))) throw new Error("não consegui abrir o pacote");
-    const binary = await findBinary(dir);
-    await mkdir(dirname(target), { recursive: true });
-    // Grava ao lado e troca de uma vez: quem estiver usando o atual não vê um arquivo pela metade.
-    await writeFile(`${target}.novo`, await readFile(binary), { mode: 0o755 });
-    await rename(`${target}.novo`, target);
-    // O `ai-memory setup` liga os agentes com os arquivos que vêm no pacote, e os procura nesta pasta.
-    await cp(join(dirname(binary), "hooks"), hooks, { recursive: true });
+    await use(await findBinary(dir));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+const copyHooks = (binary: string, hooks = join(memoryDataDir(), "hooks")): Promise<void> => cp(join(dirname(binary), "hooks"), hooks, { recursive: true });
+
+export const installAiMemoryHooks = (hooks?: string): Promise<void> => withPackage((binary) => copyHooks(binary, hooks));
+
+export async function installAiMemory(target = join(homedir(), ".local", "bin", "ai-memory"), hooks?: string): Promise<string> {
+  await withPackage(async (binary) => {
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(`${target}.novo`, await readFile(binary), { mode: 0o755 });
+    await rename(`${target}.novo`, target);
+    await copyHooks(binary, hooks);
+  });
   return `versão ${AI_MEMORY.version} em ${target}`;
 }
 
@@ -83,7 +88,6 @@ export const realHost = (): DepsHost => ({
   installMemory: installAiMemory,
 });
 
-/** Confere as dependências e instala as autorizadas, avisando a cada passo. Uma que falha não impede as outras. */
 export async function ensureDeps(cfg: DepsConfig, install: boolean, onUpdate: (all: DepStatus[]) => void = () => {}, host: DepsHost = realHost()): Promise<DepStatus[]> {
   const all = new Map<string, DepStatus>();
   const set = (name: string, state: DepStatus["state"], detail: string) => {

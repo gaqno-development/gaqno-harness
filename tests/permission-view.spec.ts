@@ -50,7 +50,7 @@ describe("cartão de permissão", () => {
     const { ui } = press(Array(20).fill("\u001b[6~"), [big]);
     const end = renderPermissionCard([big], ui, size);
     expect(end).toContain("linha80");
-    expect(end).toContain("CORTADO"); // ainda há linhas acima
+    expect(end).toContain("CORTADO");
     for (const height of [8, 12, 24, 50]) expect(card(big, {}, { width: 80, height }).split("\n").length).toBeLessThanOrEqual(height);
   });
 

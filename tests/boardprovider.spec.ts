@@ -25,9 +25,9 @@ const ghFetch =
   async (_url: unknown, init?: { body?: string }) => {
     const body = JSON.parse(init?.body ?? "{}") as { query: string };
     const json = (data: unknown) => ({ ok: true, status: 200, json: async () => ({ data }), text: async () => "" });
-    if (body.query.includes("viewer")) return json({ viewer: { login: "gaqno" } });
+    if (body.query.includes("viewer")) return json({ viewer: { login: "pessoa" } });
     if (body.query.includes("projectsV2(first")) {
-      return json({ organization: { projectsV2: { nodes: [{ id: "PVT_1", number: 6, title: "Gaqno — Entregas" }] } } });
+      return json({ organization: { projectsV2: { nodes: [{ id: "PVT_1", number: 6, title: "Acme — Entregas" }] } } });
     }
     if (body.query.includes("projectV2(number")) {
       if (mode === "no-project") throw new Error("não deveria chegar aqui");
@@ -35,7 +35,7 @@ const ghFetch =
         organization: {
           projectV2: {
             id: "PVT_1",
-            title: "Gaqno — Entregas",
+            title: "Acme — Entregas",
             fields: {
               nodes: [
                 {
@@ -77,9 +77,9 @@ describe("GitHubBoardProvider", () => {
 
   it("lista boards e itens no modelo canônico (com o Status do projeto)", async () => {
     const provider = new GitHubBoardProvider(cfg, ghFetch("ok") as typeof fetch);
-    expect((await provider.listBoards())[0].title).toBe("Gaqno — Entregas");
+    expect((await provider.listBoards())[0].title).toBe("Acme — Entregas");
     const items = await provider.listItems();
-    expect(items).toHaveLength(2); // o item sem conteúdo (draft) é ignorado
+    expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({ key: "#12", status: "doing", provider: "github" });
     expect(items[1].status).toBe("done");
     expect((await provider.getItem("#13"))?.title).toBe("Fechado");

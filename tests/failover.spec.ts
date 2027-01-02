@@ -27,11 +27,8 @@ afterEach(() => vi.unstubAllEnvs());
 it("sabe até quando o provider está sem cota", () => {
   expect(quotaUntil("claude-code", [rec({ limits: limits(1) })], now)).toBe(now + 40 * MIN);
   expect(quotaUntil("claude-code", [rec({ limits: limits(0.9), exitCode: 0, output: "" })], now)).toBeUndefined();
-  // Zerou: a falha antiga não prende mais ninguém.
   expect(quotaUntil("claude-code", [rec({ limits: limits(1, now - MIN) })], now)).toBeUndefined();
-  // Recusou sem dizer quando volta: espera às cegas, por um tempo.
   expect(quotaUntil("claude-code", [rec()], now)).toBe(now + 28 * MIN);
-  // Atendeu mesmo com a janela cheia (excedente ligado).
   expect(quotaUntil("claude-code", [rec({ limits: limits(1) }), rec({ id: "b", exitCode: 0, output: "feito", updatedAt: "2026-12-30T11:59:00.000Z" })], now)).toBeUndefined();
 });
 

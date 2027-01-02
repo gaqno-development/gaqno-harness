@@ -12,7 +12,6 @@ interface CommandOutput {
   output: string;
 }
 
-/** O que muda de um agente de terminal para outro. */
 export interface CliAgentSpec {
   id: string;
   label: string;
@@ -20,7 +19,6 @@ export interface CliAgentSpec {
   login: string[];
   account: { command: string[]; read(result: CommandOutput): Health };
   configure?: Step;
-  /** A versão instalada, quando é antiga demais para o harness. */
   outdated?(): Promise<string | undefined>;
 }
 
@@ -43,7 +41,6 @@ function readOpencodeAccounts({ code, output }: CommandOutput): Health {
   return { state: "ok", detail: model ? `${names} · modelo ${model}` : names };
 }
 
-/** O Antigravity não tem comando que só diga se há conta: listar os modelos exige ter entrado. */
 function readAntigravityAccount({ code, output }: CommandOutput): Health {
   if (code === 0) return { state: "ok", detail: "conta Google conectada" };
   return /auth|sign.?in|log.?in/i.test(output) ? LOGGED_OUT : { state: "unverified", detail: "instalado, conta não conferida" };
@@ -59,7 +56,6 @@ const chooseOpencodeModel: Step = {
   },
 };
 
-/** Na ordem em que um assume o trabalho do outro quando a cota acaba. */
 export const CLI_AGENTS: CliAgentSpec[] = [
   {
     id: "claude-code",
@@ -78,11 +74,9 @@ export const CLI_AGENTS: CliAgentSpec[] = [
   {
     id: "opencode",
     label: "OpenCode",
-    // O pacote opencode-ai do npm parou na versão 1.
     installer: scriptInstaller("https://opencode.ai/install", "bash", "tar"),
     outdated: outdatedOpencode,
     login: ["opencode", "auth", "login"],
-    // --standalone: sem ele, a primeira chamada sobe um serviço e pode não voltar.
     account: { command: ["opencode", "auth", "list", "--standalone"], read: readOpencodeAccounts },
     configure: chooseOpencodeModel,
   },
@@ -104,7 +98,6 @@ async function checkAccount({ command: [cmd, ...args], read }: CliAgentSpec["acc
   }
 }
 
-/** Escolher um agente que falta é vinculá-lo: instala o que for preciso e emenda no login. */
 function installStep(spec: CliAgentSpec, label = "instalar e entrar na conta"): Step {
   return {
     label,

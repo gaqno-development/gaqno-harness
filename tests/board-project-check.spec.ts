@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connectJira } from "../src/connections/board.js";
 import type { Terminal } from "../src/connections/types.js";
 
-// Token com caracteres que o encodeURIComponent troca por %XX, para pegar também o eco codificado.
 const token = "tok/en+SEGREDO=1";
 const email = "a@b.c";
 const site = "https://empresa.atlassian.net";
@@ -26,13 +25,11 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  // rememberConfig exporta JIRA_* para o processo: volta o ambiente como estava.
   for (const name of Object.keys(process.env)) if (!(name in savedEnv)) delete process.env[name];
   Object.assign(process.env, savedEnv);
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** Jira falso: myself e a lista de projetos respondem 200; a conferência do projeto responde o que o caso pedir. */
 function fakeJira(project: (url: string) => Response | Promise<Response>) {
   const seen: { url: string; auth?: string }[] = [];
   const fn = (async (url: string, init?: RequestInit) => {
@@ -68,7 +65,6 @@ describe("gravar a conexão do Jira confere o projeto no site", () => {
   });
 
   it.each([401, 403])("%i: não grava e a causa não leva token nem auth, nem codificados", async (status) => {
-    // O servidor ecoa a credencial no corpo, literal e codificada.
     const { fn } = fakeJira(() => new Response(`negado ${leaks.join(" ")}`, { status }));
     const err = (await connect(fn).catch((e: Error) => e)) as Error;
     expect(err).toBeInstanceOf(Error);

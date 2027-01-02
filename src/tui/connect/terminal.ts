@@ -5,7 +5,6 @@ import type { Terminal } from "../../connections/types.js";
 const INTERRUPT = "\u0003";
 const ERASE = new Set(["\u007f", "\b"]);
 
-/** Enquanto outro programa usa o terminal, o Ctrl+C é dele, não do harness. */
 async function yieldInterrupt<T>(work: () => Promise<T>): Promise<T> {
   const listeners = process.listeners("SIGINT");
   const ignore = () => {};
@@ -18,7 +17,6 @@ async function yieldInterrupt<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-/** O terminal desta janela. Cada leitura abre e fecha a própria, para nada ecoar o segredo da seguinte. */
 export class ProcessTerminal implements Terminal {
   say(text: string): void {
     process.stdout.write(`${text}\n`);
@@ -27,7 +25,7 @@ export class ProcessTerminal implements Terminal {
   ask(question: string): Promise<string> {
     const reader = createInterface({ input: process.stdin, output: process.stdout });
     return new Promise((resolve) => {
-      reader.once("close", () => resolve("")); // Ctrl+C ou Ctrl+D: desistiu
+      reader.once("close", () => resolve(""));
       reader.question(question, (answer) => {
         resolve(answer.trim());
         reader.close();

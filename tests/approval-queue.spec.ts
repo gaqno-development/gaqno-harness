@@ -31,7 +31,6 @@ const waiting = (runId: string, itemKey: string, agent: string, min: number): Ha
   updatedAt: ago(min),
 });
 
-// Dois épicos: o run do E-A está num card filho (A-2); o do E-B, no próprio épico.
 const epics: EpicProgress[] = [
   { epic: issue("E-A", "Épico A"), childrenTotal: 2, childrenDone: 0, children: [issue("A-1", "um"), issue("A-2", "dois")] },
   { epic: issue("E-B", "Épico B"), childrenTotal: 0, childrenDone: 0 },
@@ -41,12 +40,10 @@ describe("fila de aprovação no topo do board (KAN-20)", () => {
   let home: string;
   let store: TraceStore;
   beforeEach(async () => {
-    // CONFIG_PATH é fixado no import (src/config.ts): HOME temporário só isola o resto; a config vem explícita no TuiData.
     home = mkdtempSync(join(tmpdir(), "kan20-"));
     vi.stubEnv("HOME", home);
     vi.stubEnv("HARNESS_BOARD", "");
     store = new TraceStore(join(home, ".harness", "v2-runs"), join(home, ".harness", "traces"));
-    // O save carimba updatedAt com o relógio: só o Date é falso, o fs segue real.
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.parse(ago(30)));
     await store.save(waiting("run-a", "A-2", "dev", 30));
@@ -77,7 +74,6 @@ describe("fila de aprovação no topo do board (KAN-20)", () => {
     expect(out).toMatch(/E-B\s+—\s+qa\s+há 10min\s+entrega de E-B/);
     expect(counter(data)).toBe("2");
 
-    // a no board abre o gate da aba [2] do épico com a confirmação; s confirma pelo mesmo decideRun da TUI.
     const keys = ["E-A", "E-B"];
     const opened = applyKey(board(), "a", keys, { approvals: queue }).state;
     expect(opened).toMatchObject({ view: "detail", detailKey: "E-A", detailUi: { tab: 2, runId: "run-a", prompt: { action: "approve", stage: "confirm" } } });
@@ -91,7 +87,6 @@ describe("fila de aprovação no topo do board (KAN-20)", () => {
     expect(renderBoardView(data, board(), NOW, 160, 40)).not.toContain("entrega de A-2");
     expect(counter(data)).toBe("1");
 
-    // n recusa: pede o motivo antes do s; recusado não volta como falha na Atenção.
     const rejecting = applyKey(board(), "n", keys, { approvals: approvalQueue(attentionItems(data, NOW)) }).state;
     expect(rejecting.detailUi?.prompt).toMatchObject({ action: "reject", stage: "reason" });
     let state = rejecting;
@@ -105,6 +100,30 @@ describe("fila de aprovação no topo do board (KAN-20)", () => {
     expect(attentionItems(data, NOW)).toEqual([]);
     expect(renderBoardView(data, board(), NOW, 160, 40)).not.toContain("ESPERANDO A SUA APROVAÇÃO");
     expect(counter(data)).toBeUndefined();
+  });
+
+  it("o contador da aba Atenção e o da fila no topo são o tamanho da mesma lista", async () => {
+    const data = await dataFrom();
+    const items = attentionItems(data, NOW);
+    const queue = approvalQueue(items);
+    expect(queue).toHaveLength(2);
+    expect(items).toHaveLength(queue.length);
+    expect(counter(data)).toBe(String(queue.length));
+    expect(renderBoardView(data, board(), NOW, 160, 40).match(/ESPERANDO A SUA APROVAÇÃO \((\d+)\)/)?.[1]).toBe(String(queue.length));
+  });
+
+  it("outros tipos de atenção entram no contador da aba sem aumentar a fila do topo", async () => {
+    const data = await dataFrom();
+    data.questions = [{ id: "q1", key: "E-A", text: "Posso seguir com o plano?", ts: ago(2) }];
+    const items = attentionItems(data, NOW);
+    const queue = approvalQueue(items);
+    expect(items).toHaveLength(3);
+    expect(queue).toHaveLength(2);
+    const tab = renderTui(data, { ...initialTuiState(), view: "attention" }, NOW, 160, 40);
+    expect(tab.match(/\[Atenção (\d+)\]/)?.[1]).toBe(String(items.length));
+    expect(tab).toContain("ESPERANDO A SUA APROVAÇÃO (2)");
+    expect(tab).toContain("O MAESTRO PERGUNTOU (1)");
+    expect(renderBoardView(data, board(), NOW, 160, 40).match(/ESPERANDO A SUA APROVAÇÃO \((\d+)\)/)?.[1]).toBe(String(queue.length));
   });
 
   it("sem nada esperando, a e n só avisam", () => {

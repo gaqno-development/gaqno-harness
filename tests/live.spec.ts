@@ -34,9 +34,9 @@ describe("protocolo da sessão viva", () => {
     const input = { command: "ls \u202e x", timeout: 5 };
     session.feed(ask("a", "Bash", input) + ask("b", "Write", { file_path: "x", content: "y" }));
     const [a, b] = hub.pending();
-    expect(written).toHaveLength(1); // sem resposta, espera
+    expect(written).toHaveLength(1);
     expect(hub.respond(a.key, { behavior: "allow" })).toBe(true);
-    expect(hub.respond(a.key, { behavior: "allow" })).toBe(false); // não responde duas vezes
+    expect(hub.respond(a.key, { behavior: "allow" })).toBe(false);
     hub.respond(b.key, { behavior: "deny", message: "fora do escopo" });
     expect(written[1]).toEqual({ type: "control_response", response: { subtype: "success", request_id: "a", response: { behavior: "allow", updatedInput: input } } });
     expect(written[2].response.response).toEqual({ behavior: "deny", message: "fora do escopo" });
@@ -69,7 +69,7 @@ describe("protocolo da sessão viva", () => {
     one.session.feed(ask("r", "Bash", { command: "um" }));
     two.session.feed(ask("r", "Bash", { command: "dois" }));
     one.session.feed(ask("r2", "Bash", { command: "três" }));
-    expect(hub.pending().map((p) => p.input.command)).toEqual(["um", "dois", "três"]); // ordem de chegada
+    expect(hub.pending().map((p) => p.input.command)).toEqual(["um", "dois", "três"]);
     hub.respond(hub.pending()[1].key, { behavior: "allow" });
     expect(one.written).toHaveLength(1);
     expect(two.written[1].response.response.updatedInput).toEqual({ command: "dois" });
@@ -95,7 +95,7 @@ describe("permitir neste run", () => {
     const two = open(hub, "run-2");
     one.session.feed(ask("a", "Write", { file_path: "a" }) + ask("b", "Write", { file_path: "b" }));
     hub.respond(hub.pending()[0].key, { behavior: "allow", remember: true });
-    expect(hub.pending()).toHaveLength(0); // o que já esperava sob a mesma regra também sai
+    expect(hub.pending()).toHaveLength(0);
     two.session.feed(ask("a", "Write", { file_path: "a" }));
     expect(hub.pending()).toHaveLength(1);
   });
@@ -117,7 +117,7 @@ describe("fim da sessão e mensagem no meio do trabalho", () => {
     expect(ended()).toBe(0);
     session.feed('{"type":"assistant","message":{"content":[]}}\n');
     await wait(60);
-    expect(ended()).toBe(0); // o segundo turno está aberto
+    expect(ended()).toBe(0);
     session.feed(JSON.stringify({ type: "result", result: "segundo" }) + "\n");
     await wait(60);
     expect(ended()).toBe(1);
@@ -201,7 +201,7 @@ describe("com um processo de verdade (claude falso no PATH)", () => {
     const { args } = events()[0];
     expect(args).toContain("--permission-prompt-tool");
     expect(args.join(" ")).not.toMatch(/bypass|permission-mode|skip-permissions/);
-    expect(args.join(" ")).not.toContain("CENARIO"); // o prompt vai por stdin
+    expect(args.join(" ")).not.toContain("CENARIO");
     expect(hub.sessions()).toHaveLength(0);
   });
 
@@ -234,7 +234,7 @@ describe("com um processo de verdade (claude falso no PATH)", () => {
   it("run que nasce enquanto a TUI fecha não fica trabalhando sozinho", async () => {
     const hub = new LiveHub();
     const run = start(hub, "CENARIO=bash");
-    hub.close(); // fecha antes de o processo existir
+    hub.close();
     expect((await run).cancelled).toBe(true);
     await expect(start(hub, "CENARIO=bash")).rejects.toThrow("encerrada");
   });
@@ -247,7 +247,6 @@ describe("com um processo de verdade (claude falso no PATH)", () => {
     await until(() => hub.pending().length === 1);
     hub.close();
     expect(await shutdownRuns()).toBe(1);
-    // Quem sai por sinal chama process.exit logo depois: o record já tem de estar fechado.
     const file = readdirSync(join(dir, "runs"))[0];
     expect(JSON.parse(readFileSync(join(dir, "runs", file), "utf8"))).toMatchObject({ status: "cancelled", cancelled: true });
     await run;

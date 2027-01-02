@@ -3,7 +3,6 @@ import { STEP_TIMEOUT_MS, type RunRecord } from "../types.js";
 
 export const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-/** Barra de progresso suave (precisão de 1/8 de célula). */
 export function progressBar(ok: number, total: number, width = 16): string {
   if (total === 0) return "░".repeat(width);
   return fractionalBar((ok / total) * width, width);
@@ -11,7 +10,6 @@ export function progressBar(ok: number, total: number, width = 16): string {
 
 export const PULSE = ["◐", "◓", "◑", "◒"];
 
-/** Atividade recente: hoje mostra a hora; antes, o dia/mês. */
 export function fmtActivity(iso: string, now: number): string {
   const date = new Date(iso);
   const today = new Date(now);
@@ -30,7 +28,6 @@ export function elapsed(r: RunRecord, now: number): string {
   return fmtDuration(r.status === "running" ? now - Date.parse(r.startedAt) : r.durationMs);
 }
 
-/** "há 12min", "há 3h": quanto tempo passou, sem a precisão que ninguém lê. */
 export function fmtAge(ms: number): string {
   const min = Math.max(0, Math.floor(ms / 60_000));
   if (min < 1) return "agora";
@@ -40,12 +37,6 @@ export function fmtAge(ms: number): string {
 
 const QUIET_MS = 2 * 60_000;
 
-/**
- * O sinal de vida do run: há quanto tempo o provider streamou algo.
- * Silêncio de 2 min é só silêncio (ferramenta longa também fica quieta);
- * "empacado" exige passar do tempo da etapa, quando o harness já
- * deveria ter encerrado o agente.
- */
 export function heartbeat(r: RunRecord, now: number): { ageMs: number; level: "ok" | "quiet" | "stuck" | "orphan"; stale: boolean } {
   const ageMs = Math.max(0, now - Date.parse(r.updatedAt ?? r.startedAt));
   const silent = r.status === "running" && ageMs > QUIET_MS;
@@ -54,8 +45,6 @@ export function heartbeat(r: RunRecord, now: number): { ageMs: number; level: "o
   return { ageMs, level, stale: level !== "ok" };
 }
 
-/** O texto pronto do sinal de vida, igual em todas as telas. */
-/** "retoma em 42s (2/5)", enquanto a próxima tentativa espera a vez. */
 export const retryLabel = (r: RunRecord, now: number): string | undefined => (r.retry && r.retry.at > now ? `retoma em ${fmtDuration(r.retry.at - now)} (${r.retry.n}/${r.retry.max})` : undefined);
 
 export function heartbeatLabel(r: RunRecord, now: number): string {

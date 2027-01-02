@@ -2,8 +2,6 @@ import type { Lesson } from "./rolememory.js";
 import { lastMessage } from "./tree.js";
 import { runOutcome, type AgentDef, type RunRecord } from "./types.js";
 
-/** O texto (markdown) da aba Memória. */
-
 export function memoriaPage(input: { skills: { name: string; summary: string }[]; agents: Pick<AgentDef, "name" | "skills">[]; records: RunRecord[]; dirs: Record<string, string>; shared: boolean; lessons?: { agent: string; lessons: Lesson[] }[]; skillsPath: string }): string {
   const users = (skill: string) => input.agents.filter((a) => a.skills.includes(skill)).map((a) => a.name).join(", ") || "nenhum agente";
   const deliveries = input.records.filter((r) => runOutcome(r) === "ok").slice(-8).reverse();

@@ -1,20 +1,11 @@
 import { visibleWidth } from "../theme.js";
 import { wrapText } from "./scroll.js";
 
-/**
- * O editor de uma linha de entrada, como redutor puro: não conhece view,
- * mode nem TTY. O cursor conta code points, então emoji e acento nunca
- * ficam pela metade.
- */
 export interface InputEditor {
   text: string;
-  /** Posição em code points. Sem valor = fim do texto. */
   cursor?: number;
-  /** Entradas já enviadas, da mais antiga pra mais nova. */
   history: string[];
-  /** Navegação de histórico em curso: a entrada mostrada e o texto que estava sendo escrito. */
   recall?: { index: number; draft: string };
-  /** Colagem em curso (bracketed paste): o que já chegou. */
   paste?: string;
 }
 
@@ -24,7 +15,6 @@ const HISTORY_LIMIT = 100;
 
 export const emptyInput = (history: string[] = []): InputEditor => ({ text: "", history });
 
-/** Anda no histórico (-1 = mais antiga, 1 = mais nova). Passar da mais nova devolve o rascunho. */
 export function recallHistory(editor: InputEditor, step: -1 | 1): InputEditor {
   const { history, recall } = editor;
   const index = Math.max(0, (recall?.index ?? history.length) + step);
@@ -33,17 +23,10 @@ export function recallHistory(editor: InputEditor, step: -1 | 1): InputEditor {
   return { ...editor, text: history[index], cursor: undefined, recall: { index, draft } };
 }
 
-/**
- * Aplica uma tecla ao editor. `handled: false` devolve a tecla pra quem
- * chamou: Enter e Esc sempre, e ↑/↓ quando o input está vazio e não há
- * histórico em curso (quem quiser começar o histórico no input vazio
- * chama `recallHistory`).
- */
 export function editInput(editor: InputEditor, key: string): { editor: InputEditor; handled: boolean } {
   const chars = [...editor.text];
   const at = Math.min(editor.cursor ?? chars.length, chars.length);
   const done = (next: Partial<InputEditor>) => ({ editor: { ...editor, ...next }, handled: true });
-  /** Troca o trecho [from, to) e deixa o cursor depois do que entrou. */
   const replace = (from: number, to: number, insert = "") =>
     done({
       text: [...chars.slice(0, from), insert, ...chars.slice(to)].join(""),
@@ -54,7 +37,6 @@ export function editInput(editor: InputEditor, key: string): { editor: InputEdit
 
   if (key === PASTE_START) return done({ paste: "" });
   if (editor.paste !== undefined) {
-    // Terminal que perde o fim da colagem não prende o input: Esc fecha.
     if (key === PASTE_END || key === "\u001b") {
       const text = editor.paste.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
       return replace(at, at, text);
@@ -95,7 +77,6 @@ export function editInput(editor: InputEditor, key: string): { editor: InputEdit
   return replace(at, at, key);
 }
 
-/** Fecha a entrada: devolve o texto aparado e o editor limpo, com o texto no histórico. */
 export function commitInput(editor: InputEditor): { text: string; editor: InputEditor } {
   const text = editor.text.trim();
   const { history } = editor;
@@ -103,7 +84,6 @@ export function commitInput(editor: InputEditor): { text: string; editor: InputE
   return { text, editor: emptyInput(next) };
 }
 
-/** Desenha o input com o cursor, quebrado na largura; texto alto mostra a janela em volta do cursor. */
 export function inputLines(prompt: string, editor: InputEditor, width: number, maxLines = 6): string[] {
   const chars = [...editor.text];
   const at = Math.min(editor.cursor ?? chars.length, chars.length);

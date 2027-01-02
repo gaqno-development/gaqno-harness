@@ -12,7 +12,6 @@ const DAY = 86_400_000;
 const epics = { "E-1": { waiting: [{ agent: "qa", card: "E-2", task: "testar a prévia" }], news: ["o revisor aprovou o E-3"] } };
 const rec: RunRecord = { id: "a", agent: "dev", provider: "fake", mode: "dispatch", task: "t", epic: "E-1", startedAt: "2026-12-30T10:00:00.000Z", durationMs: 1, exitCode: 0, output: "", status: "done" };
 const dir = () => mkdtemp(join(tmpdir(), "pending-"));
-/** Faz o arquivo parecer de uma janela que já morreu. */
 const orphan = async (d: string, change: object = {}) => {
   const [name] = await readdir(d);
   const file = JSON.parse(await readFile(join(d, name), "utf8"));
@@ -22,7 +21,7 @@ const orphan = async (d: string, change: object = {}) => {
 it("o que a janela fechada deixou é entregue uma vez só", async () => {
   const d = await dir();
   openPending(d).save(epics);
-  expect(await takePending(d, Date.now(), DAY)).toEqual({}); // a dona ainda está aberta
+  expect(await takePending(d, Date.now(), DAY)).toEqual({});
   await orphan(d);
   expect(await takePending(d, Date.now(), DAY)).toEqual(epics);
   expect(await takePending(d, Date.now(), DAY)).toEqual({});

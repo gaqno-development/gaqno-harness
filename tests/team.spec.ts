@@ -89,7 +89,6 @@ describe("escalonador: vários agentes por card", () => {
   });
   it("o plano se escreve no despacho", () => {
     expect(parseMaestroActions("[[dispatch: id=rev, agente=revisor, epico=E-1, card=E-2, depois=api+painel, tarefa=ler, e dizer]]")).toEqual([{ id: "rev", agent: "revisor", epic: "E-1", card: "E-2", after: ["api", "painel"], task: "ler, e dizer" }]);
-    // A ordem ao coordenador cita os campos do plano: eles são texto da tarefa.
     expect(parseMaestroActions("[[dispatch: agente=coordenador, epico=E-1, tarefa=três: (1) agente=dev, id=um, pasta=/a; (2) id=dois, depois=um]]")).toEqual([{ agent: "coordenador", epic: "E-1", task: "três: (1) agente=dev, id=um, pasta=/a; (2) id=dois, depois=um" }]);
     expect(parseAgentFile("---\nname: r\nprovider: p\nescreve: nao\n---\nx", "f").readOnly).toBe(true);
     expect(parseAgentFile("---\nname: r\nprovider: p\n---\nx", "f").readOnly).toBeUndefined();
@@ -151,7 +150,7 @@ describe("um coordenador por épico", () => {
     o.desk.news("E-1", "b falhou", true);
     await o.desk.idle();
     expect(o.turns[1].message).toBe("a terminou\n\nb falhou");
-    expect(o.reports).toEqual([]); // ainda há gente trabalhando
+    expect(o.reports).toEqual([]);
   });
   it("épicos andam ao mesmo tempo, cada um com a própria conversa", async () => {
     const o = office([]);
@@ -195,7 +194,6 @@ describe("um coordenador por épico", () => {
     expect(tree.unassigned.map((r) => r.agent)).toEqual(["coordenador"]);
     expect(flowNodes(runs, [{ etapa: "C", agentes: ["coordenador", "dev"] }]).find((n) => n.agent === "dev")?.state).toBe("ok");
     expect(coordinatorBrief("E-1", "ordem", "retrato")).toMatch(/responde ao Maestro[\s\S]*retrato[\s\S]*ordem[\s\S]*depois=/);
-    // Sem este filtro, cada card pede de novo a mesma permissão operacional.
     expect(coordinatorBrief("E-1", "ordem", "retrato")).toMatch(/operacional você decide[\s\S]*não peça de novo[\s\S]*\[\[pergunta:/);
   });
 });

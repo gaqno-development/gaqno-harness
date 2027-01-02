@@ -4,11 +4,6 @@ import type { TrackerIssue } from "./tracker.js";
 import type { BoardInfo, BoardItem, BoardProvider, CanonicalStatus } from "./boardprovider.js";
 import { STATUS_LABEL, statusFromName } from "./boardprovider.js";
 
-/**
- * BoardProvider do GitHub Projects v2 (GraphQL). Token: o da config,
- * GH_TOKEN do ambiente ou `gh auth token` — nessa ordem. O board é o
- * projeto (owner + número) salvo na config pelo wizard.
- */
 export interface GitHubConfig {
   token?: string;
   owner: string;
@@ -127,7 +122,6 @@ export class GitHubBoardProvider implements BoardProvider {
     return (await this.loadProject()).items;
   }
 
-  /** Os itens abertos que não são sub-issue de outro, com as sub-issues como filhas. */
   async listEpics(): Promise<EpicProgress[]> {
     return (await this.loadProject()).epics;
   }
@@ -195,7 +189,6 @@ function epicsOf(nodes: RawProject["items"]["nodes"], items: BoardItem[]): EpicP
   });
 }
 
-/** Validação do wizard: token + owner + projeto existem de verdade. */
 export async function validateGitHub(
   cfg: GitHubConfig,
   fetchFn: typeof fetch = fetch,
