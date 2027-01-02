@@ -75,6 +75,13 @@ describe("aba Revisor", async () => {
     expect(renderTui(data, at(), NOW, 160, 50)).toMatch(/🟢 ana há[\s\S]*ESPERANDO O NOSSO REVIEW.*\(1\)[\s\S]*api#7[\s\S]*mudanças pedidas.*🔴⏳[\s\S]*aprovada.*✅✅[\s\S]*ÚLTIMOS REVIEWS/);
     expect(renderTui({ ...data, revisor: { ...revisor, page: { ...page, error: "sem login" } } }, at(), NOW, 100, 30)).toContain("sem login");
   });
+  it("o nosso pulso só fica vermelho com PR esperando: fila vazia é estar em dia", () => {
+    const later = NOW + 2 * 86_400_000;
+    const draw = (forMe: typeof page.forMe) => renderTui({ ...data, revisor: { ...revisor, page: { ...page, forMe } } }, at(), later, 160, 50);
+    expect(draw([])).toMatch(/🟢 eu \(nós\) em dia, nada na fila · último há 2 d/);
+    expect(draw(page.forMe)).toMatch(/🔴 eu \(nós\) há 2 d/);
+    expect(draw([])).toMatch(/🔴 ana há 2 d/);
+  });
   it("v revisa, m chama o Maestro, Enter abre, r relê", () => {
     expect(press(at(), "v").review?.number).toBe(7);
     expect(press(at(), "\r").browse).toBe("https://github.com/acme/api/pull/7");

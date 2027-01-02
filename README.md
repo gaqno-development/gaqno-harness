@@ -172,7 +172,7 @@ node dist/cli.js logs --filtro app=api --nivel error --desde 1h --texto "timeout
 
 ## Revisor
 
-A aba **Revisor** só lê o GitHub, pelo `gh`, e mostra o que espera o seu review, as suas PRs com checks e votos, a fila dos revisores do time e os últimos reviews. Ela e a linha do tempo mostram **uma organização só**, escolhida no `connect`, linha **Pull requests** (`gh`, login e organização). Sem escolha, nada é buscado. `revisor.json` no diretório do harness ajusta o resto, e também pode dizer a organização; se a escolhida no `connect` for outra, o arquivo é ignorado:
+A aba **Revisor** só lê o GitHub, pelo `gh`, e mostra o que espera o seu review, as suas PRs com checks e votos, a fila dos revisores do time e os últimos reviews. A bolinha ao lado de cada revisor mede há quanto tempo ele publicou; a sua só sai do verde se houver PR esperando você. Ela e a linha do tempo mostram **uma organização só**, escolhida no `connect`, linha **Pull requests** (`gh`, login e organização). Sem escolha, nada é buscado. `revisor.json` no diretório do harness ajusta o resto, e também pode dizer a organização; se a escolhida no `connect` for outra, o arquivo é ignorado:
 
 ```json
 { "org": "minha-org", "eu": "minha-conta", "revisores": ["ana", "bia"], "agente": "revisor" }
