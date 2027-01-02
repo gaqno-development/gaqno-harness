@@ -191,7 +191,9 @@ Com `auto` em `revisor.json` e a TUI aberta, o agente pega sozinho as PRs que pe
 
 - `descobrir` imprime `[{ "repo": "org/api", "number": 1, "sha": "<40 dígitos>", "event_key": "..." }]`; os outros campos seguem para o agente.
 - Uma PR por vez, só com os checks terminados e no horário (seg a sex). `sempre` lista autores atendidos a qualquer hora.
-- A mesma rodada é tentada no máximo duas vezes; depois vira pergunta na aba Atenção. Com duas janelas abertas, só uma revisa.
+- **Não para.** Sem parecer publicado, ele tenta de novo em 30 min, 1 h, 2 h, 4 h e depois a cada 6 h; na segunda falha, também pergunta a você na aba Atenção. Só para se você cancelar a revisão ou pausar. Com duas janelas abertas, só uma revisa.
+- **Segue o provedor que tiver limite de uso.** Acabou no meio, outro continua de onde parou. Sem limite em nenhum, ele espera sem gastar tentativa. Fora do Claude Code, os plugins do agente vão como arquivos para ler.
+- No Codex em área restrita, publicar pede acesso: `rede: sim` e `pastas: ~/.cache/revisor` no cabeçalho do agente. Quem não declara continua sem rede.
 - **`a`** na aba Revisor pausa e religa.
 
 ## Cobrança de cards
@@ -304,7 +306,7 @@ Trocar de provedor é trocar o `provider:` do agente (ou `--provider` na chamada
 
 ### Modelo e esforço de cada agente
 
-Na aba Agentes, `m` troca o modelo do agente escolhido e `e` troca o esforço (`low` a `max`). Pelo comando:
+Na aba Agentes, `m` troca entre os modelos do provedor do agente (se forem mais de 10, abre o `/model` já com as sugestões, para filtrar digitando) e `e` troca o esforço (`low` a `max`). Pelo comando:
 
 ```bash
 harness model                      # o que cada agente usa

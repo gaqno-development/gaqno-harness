@@ -8,7 +8,6 @@ export interface ModelChoice {
   effort?: Effort;
 }
 
-const KNOWN_MODELS: Record<string, string[]> = { "claude-code": ["opus", "sonnet", "haiku", "fable"] };
 const TAKES_EFFORT = new Set(["claude-code", "codex"]);
 
 export const DEFAULT_WORD = "padrao";
@@ -19,10 +18,7 @@ export const choiceLabel = ({ model, effort }: ModelChoice): string => `${model 
 
 const after = <T>(options: (T | undefined)[], current: T | undefined): T | undefined => options[(options.indexOf(current) + 1) % options.length];
 
-export function nextModel(provider: string, choice: ModelChoice): ModelChoice | undefined {
-  const known = KNOWN_MODELS[provider];
-  return known && { ...choice, model: after([undefined, ...known], choice.model) };
-}
+export const nextModel = (known: string[], choice: ModelChoice): ModelChoice => ({ ...choice, model: after([undefined, ...known], choice.model) });
 
 export function nextEffort(provider: string, choice: ModelChoice): ModelChoice | undefined {
   return takesEffort(provider) ? { ...choice, effort: after([undefined, ...EFFORTS], choice.effort) } : undefined;
@@ -30,6 +26,7 @@ export function nextEffort(provider: string, choice: ModelChoice): ModelChoice |
 
 export function parseChoice(provider: string, current: ModelChoice, [model, effort]: string[]): ModelChoice {
   if (/[\r\n]/.test(model)) throw new Error("o nome do modelo precisa caber em uma linha");
+  if (model.startsWith("-")) throw new Error(`"${model}" não é nome de modelo`);
   const choice: ModelChoice = { model: model === DEFAULT_WORD ? undefined : model, effort: current.effort };
   if (effort === undefined) return choice;
   if (effort === DEFAULT_WORD) return { ...choice, effort: undefined };

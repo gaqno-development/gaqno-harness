@@ -1,8 +1,17 @@
 import { readFile, readdir } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AgentDef } from "./types.js";
+import type { AgentDef, Reach } from "./types.js";
 
+const isYes = (value = ""): boolean => /^sim$/i.test(value);
 const isNo = (value = ""): boolean => /^n[ãa]o$/i.test(value);
+
+const listOf = (value = ""): string[] => value.split(",").map((item) => item.trim()).filter(Boolean);
+
+function reachOf({ rede, pastas }: Record<string, string>): Reach | undefined {
+  const folders = listOf(pastas).map((folder) => folder.replace(/^~(?=\/)/, homedir()));
+  return isYes(rede) || folders.length ? { network: isYes(rede), folders } : undefined;
+}
 
 export function parseAgentFile(content: string, file: string): AgentDef {
   const match = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(content);
@@ -25,6 +34,7 @@ export function parseAgentFile(content: string, file: string): AgentDef {
     mcp: meta.mcp ? meta.mcp.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
     readOnly: isNo(meta.escreve) || undefined,
     toolless: isNo(meta.ferramentas) || undefined,
+    reach: reachOf(meta),
     prompt: match[2].trim(),
     file,
   };

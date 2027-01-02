@@ -16,6 +16,11 @@ export interface PlanLimits {
   windows: { id: LimitWindowId; used: number; resetsAt: number }[];
 }
 
+export interface Reach {
+  network: boolean;
+  folders: string[];
+}
+
 export interface ProviderRunInput {
   prompt: string;
   model?: string;
@@ -30,6 +35,7 @@ export interface ProviderRunInput {
   onChild?: (kill: () => void, child?: ProcessRef) => void;
   takeover?: boolean;
   toolless?: boolean;
+  reach?: Reach;
   live?: import("./live.js").LiveContext;
 }
 
@@ -65,6 +71,7 @@ export interface AgentDef {
   mcp?: string[];
   readOnly?: boolean;
   toolless?: boolean;
+  reach?: Reach;
   prompt: string;
   file: string;
 }

@@ -19,7 +19,7 @@ function replyOf(line: string): Reply {
   }
 }
 
-export function askCodex(method: string, timeoutMs: number): Promise<unknown> {
+export function askCodex(method: string, timeoutMs: number, params?: object): Promise<unknown> {
   const child = spawn("codex", ["app-server"], { stdio: ["pipe", "pipe", "ignore"], env: agentEnv() });
   const send = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`);
   const answer = new Promise<unknown>((resolve, reject) => {
@@ -32,7 +32,7 @@ export function askCodex(method: string, timeoutMs: number): Promise<unknown> {
       if (error) return reject(new Error(error.message ?? "o Codex recusou a pergunta"));
       if (id === HELLO) {
         send({ method: "initialized" });
-        send({ id: QUESTION, method });
+        send({ id: QUESTION, method, params });
       }
       if (id === QUESTION) resolve(result);
     });

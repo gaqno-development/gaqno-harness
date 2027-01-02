@@ -40,15 +40,15 @@ describe("modelo e esforço no arquivo do agente", () => {
     expect(parseChoice("claude-code", { model: "opus", effort: "high" }, ["sonnet"])).toEqual({ model: "sonnet", effort: "high" });
     expect(parseChoice("claude-code", { model: "opus", effort: "high" }, ["padrao", "padrao"])).toEqual({ model: undefined, effort: undefined });
     expect(() => parseChoice("claude-code", {}, ["opus", "muito"])).toThrow(/não existe/);
+    expect(() => parseChoice("codex", {}, ["--help"])).toThrow(/não é nome de modelo/);
     expect(() => parseChoice("ollama", {}, ["llama3.1", "high"])).toThrow(/não aceita/);
   });
-  it("a roda passa por todos e volta ao padrão; provedor sem lista não tem roda", () => {
+  it("a roda passa por todos e volta ao padrão", () => {
     const seen: (string | undefined)[] = [];
     let choice = {};
-    for (let i = 0; i < 5; i++) seen.push((choice = nextModel("claude-code", choice)!) && (choice as { model?: string }).model);
+    for (let i = 0; i < 5; i++) seen.push((choice = nextModel(["opus", "sonnet", "haiku", "fable"], choice)!) && (choice as { model?: string }).model);
     expect(seen).toEqual(["opus", "sonnet", "haiku", "fable", undefined]);
     expect(nextEffort("codex", { effort: "max" })).toEqual({ effort: undefined });
-    expect(nextModel("codex", {})).toBeUndefined();
   });
 });
 
@@ -124,7 +124,7 @@ describe("aba Agentes", () => {
   const rows = agentRows([agent("coordenador"), agent("dev", { model: "opus" }), agent("qa", { provider: "ollama" })], [live("coordenador", "E-3"), live("coordenador", "E-1", "done"), live("dev", "E-1"), live("dev", "E-2")]);
   const data: TuiData = { records: [], commits: [], agents: rows };
   const at = (agentSelected: number): TuiState => ({ ...initialTuiState(), view: "agentes", agentSelected });
-  const press = (selected: number, key: string) => applyKey(at(selected), key, [], { agents: rows });
+  const press = (selected: number, key: string) => applyKey(at(selected), key, [], { agents: rows, models: { "claude-code": ["opus", "sonnet"] } });
 
   it("o coordenador que aguarda o time não aparece como livre", () => {
     const now = rows.map(({ working, awaiting }) => ({ working: working.map((r) => r.epic), awaiting }));
@@ -153,9 +153,11 @@ describe("aba Agentes", () => {
     expect(press(2, "j").state.agentSelected).toBe(2);
     expect(press(0, "k").state.agentSelected).toBe(0);
   });
-  it("provedor sem lista de modelos explica o comando em vez de trocar", () => {
+  it("sem lista curta de modelos, abre o /model na Conversa em vez de trocar", () => {
     const result = press(2, "m");
     expect(result.modelChoice).toBeUndefined();
-    expect(result.state.notice).toContain("/model qa");
+    expect([result.state.view, result.state.input]).toEqual(["session", "/model qa "]);
+    const drafting = { ...at(2), session: { ...initialTuiState().session, draft: "meio escrito" } };
+    expect(applyKey(drafting, "m", [], { agents: rows }).state).toMatchObject({ view: "agentes", notice: expect.stringContaining("/model qa") });
   });
 });

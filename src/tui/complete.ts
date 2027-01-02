@@ -1,3 +1,4 @@
+import { DEFAULT_WORD } from "../model-choice.js";
 import { accent, muted, padEndVisible, selected as selectedStyle, truncateVisible } from "../theme.js";
 
 export const SLASH_COMMANDS: { name: string; hint: string; args?: "agent" | "text" }[] = [
@@ -31,6 +32,7 @@ export const SLASH_COMMANDS: { name: string; hint: string; args?: "agent" | "tex
 export interface CompletionSource {
   files: string[];
   agents: string[];
+  models?: Record<string, string[]>;
 }
 
 export interface Suggestion {
@@ -49,6 +51,12 @@ export function slashCommand(text: string): string | undefined {
   const line = text.trim();
   const name = /^\/([a-z]+)(?:\s|$)/.exec(line)?.[1];
   return name && SLASH_COMMANDS.some((c) => c.name === name) ? line.slice(1) : undefined;
+}
+
+function rankModels(models: string[], term: string): string[] {
+  const wanted = term.toLowerCase();
+  const matching = models.filter((model) => model.toLowerCase().includes(wanted));
+  return matching.includes(term) ? [] : matching;
 }
 
 function rankFiles(files: string[], term: string): string[] {
@@ -76,6 +84,9 @@ export function completionAt(text: string, cursor: number | undefined, source: C
   const agent = /^\/([a-z]+)\s+(\S*)$/.exec(before);
   if (agent && SLASH_COMMANDS.find((c) => c.name === agent[1])?.args === "agent")
     return found(before.length - agent[2].length, source.agents.filter((a) => a.startsWith(agent[2])).map((a) => ({ value: `${a} `, hint: "agente" })));
+
+  const model = /^\/model\s+(\S+)\s+(\S*)$/.exec(before);
+  if (model) return found(before.length - model[2].length, rankModels([DEFAULT_WORD, ...(source.models?.[model[1]] ?? [])], model[2]).map((value) => ({ value, hint: value === DEFAULT_WORD ? "o do provedor" : "modelo" })));
 
   const at = /(?:^|\s)@(\S*)$/.exec(before);
   if (at) return found(before.length - at[1].length - 1, rankFiles(source.files, at[1]).map((f) => ({ value: `@${f} `, hint: "" })));
