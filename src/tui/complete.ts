@@ -69,8 +69,8 @@ export function completionAt(text: string, cursor: number | undefined, source: C
   const before = [...text].slice(0, cursor).join("");
   const found = (from: number, items: Suggestion[]) => (items.length ? { from: [...before.slice(0, from)].length, items } : undefined);
 
-  const slash = /^\/([a-z]*)$/.exec(before);
-  if (slash) return found(0, SLASH_COMMANDS.filter((c) => c.name.startsWith(slash[1])).map((c) => ({ value: `/${c.name}${c.args ? " " : ""}`, hint: c.hint })));
+  const slash = /^\/([a-z]*)$/i.exec(before);
+  if (slash) return found(0, SLASH_COMMANDS.filter((c) => c.name.startsWith(slash[1].toLowerCase())).map((c) => ({ value: `/${c.name}${c.args ? " " : ""}`, hint: c.hint })));
 
   const agent = /^\/([a-z]+)\s+(\S*)$/.exec(before);
   if (agent && SLASH_COMMANDS.find((c) => c.name === agent[1])?.args === "agent")
