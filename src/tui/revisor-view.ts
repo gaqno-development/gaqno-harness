@@ -24,6 +24,18 @@ const fmtAge = (ms: number): string => (ms < 3_600_000 ? `${Math.max(0, Math.flo
 const name = (p: Pull): string => oneLine(`${p.repo.split("/")[1]}#${p.number}`);
 const stamp = (at: number): string => new Date(at).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
+const HOUR_MS = 3_600_000;
+const freshness = (age: number): string => (age <= 3 * HOUR_MS ? "🟢" : age <= 24 * HOUR_MS ? "🟡" : "🔴");
+
+function pulseOf({ who, at }: RevisorPage["alive"][number], page: RevisorPage, now: number): string {
+  const ours = who === page.me;
+  const idle = ours && !page.forMe.length;
+  const label = ours ? `${oneLine(who)} (nós)` : oneLine(who);
+  const last = at === undefined ? "sem review recente" : `há ${fmtAge(now - at)}`;
+  if (idle) return `🟢 ${label} ${muted(`em dia, nada na fila${at === undefined ? "" : ` · último ${last}`}`)}`;
+  return `${at === undefined ? "⚪" : freshness(now - at)} ${label} ${muted(last)}`;
+}
+
 export function renderRevisor(data: TuiData, state: TuiState, now: number, fullWidth = 100, height = Infinity): string {
   const width = Math.max(20, fullWidth - 1);
   const { page, reviewers = [], loading, auto } = data.revisor ?? { loading: true };
@@ -31,11 +43,7 @@ export function renderRevisor(data: TuiData, state: TuiState, now: number, fullW
   const at = Math.min(state.revisorSelected, Math.max(0, pulls.length - 1));
   const lines = [...header("revisor", data, width, height, attentionItems(data, now).length, "", false)];
   if (page && !page.error) {
-    const pulse = page.alive.map(({ who, at: last }) => {
-      const age = last === undefined ? Infinity : now - last;
-      return `${age <= 3 * 3_600_000 ? "🟢" : age <= 24 * 3_600_000 ? "🟡" : last === undefined ? "⚪" : "🔴"} ${who === page.me ? `${oneLine(who)} (nós)` : oneLine(who)} ${muted(last === undefined ? "sem review recente" : `há ${fmtAge(age)}`)}`;
-    });
-    lines.push(clip(pulse.join("  "), width));
+    lines.push(clip(page.alive.map((reviewer) => pulseOf(reviewer, page, now)).join("  "), width));
     const day = page.recent.filter((r) => now - r.review.at < 86_400_000);
     const count = (s: ReviewState) => day.filter((r) => r.review.state === s).length;
     lines.push(clip(muted(`últimas 24 h: ${day.length} reviews · ✅ ${count("APPROVED")} · 🔴 ${count("CHANGES_REQUESTED")} · 💬 ${count("COMMENTED")} · lido às ${new Date(page.at).toLocaleTimeString("pt-BR", { hour12: false })}${loading ? " · relendo…" : ""}`), width), ``);
