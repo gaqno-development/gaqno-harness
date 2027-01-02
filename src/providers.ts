@@ -286,9 +286,9 @@ const sameModel = (a: string, b: string): boolean => (a.includes(":") ? a : `${a
 
 export const ollamaProvider: Provider = {
   id: "ollama",
-  async available() {
+  async available(model?: string) {
     const host = ollamaHost();
-    const wanted = process.env.OLLAMA_MODEL;
+    const wanted = model ?? process.env.OLLAMA_MODEL;
     try {
       const names = await pulledModels(host);
       if (!names.length) return { ok: false, detail: `Ollama em ${host} não tem nenhum modelo: baixe um com ollama pull ${wanted ?? "llama3.1"}` };

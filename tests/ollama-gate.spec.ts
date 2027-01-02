@@ -5,8 +5,12 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { dispatchable } from "../src/dispatchable.js";
 import { parseMaestroActions, runDispatches } from "../src/maestro.js";
+import { getProvider, ollamaProvider } from "../src/providers.js";
 import { Scheduler } from "../src/scheduler.js";
+import { continueRun } from "../src/tui/session-data.js";
+import type { AgentDef, RunRecord } from "../src/types.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const TSX = join(ROOT, "node_modules", ".bin", "tsx");
@@ -45,23 +49,29 @@ async function deadHost(): Promise<string> {
 
 const bases: string[] = [];
 
-function sandbox() {
+function sandbox(model?: string) {
   const base = mkdtempSync(join(tmpdir(), "ollama-gate-"));
   bases.push(base);
   const harness = join(base, "harness");
   mkdirSync(join(harness, "agents"), { recursive: true });
-  writeFileSync(join(harness, "agents", "local.md"), "---\nname: local\nprovider: ollama\n---\nVocê é o agente local.\n");
+  writeFileSync(join(harness, "agents", "local.md"), `---\nname: local\nprovider: ollama\n${model ? `model: ${model}\n` : ""}---\nVocê é o agente local.\n`);
   const runs = join(base, "runs");
   mkdirSync(runs);
+  const config = join(base, ".config", "gaqno-harness");
+  mkdirSync(config, { recursive: true });
+  writeFileSync(join(config, "config.json"), "{}");
   return { base, harness, runs };
 }
 
-function dispatch(box: ReturnType<typeof sandbox>, host: string): Promise<{ code: number; stderr: string }> {
-  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: box.base, XDG_CONFIG_HOME: join(box.base, ".config"), HARNESS_DIR: box.harness, HARNESS_RUNS_DIR: box.runs, OLLAMA_HOST: host, HARNESS_FALLBACK: "0" };
+function cli(box: ReturnType<typeof sandbox>, host: string, cmd: "run" | "dispatch"): Promise<{ code: number; stderr: string }> {
+  const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: box.base, XDG_CONFIG_HOME: join(box.base, ".config"), HARNESS_DIR: box.harness, HARNESS_RUNS_DIR: box.runs, HARNESS_BOARD: "", OLLAMA_HOST: host, HARNESS_FALLBACK: "0" };
   return new Promise((ok) => {
-    execFile(TSX, [CLI, "dispatch", "local", "diga oi"], { cwd: box.base, env, timeout: 60_000 }, (err, _stdout, stderr) => ok({ code: err ? ((err as { code?: number }).code ?? 1) : 0, stderr }));
+    execFile(TSX, [CLI, cmd, "local", "diga oi"], { cwd: box.base, env, timeout: 60_000 }, (err, _stdout, stderr) => ok({ code: err ? ((err as { code?: number }).code ?? 1) : 0, stderr }));
   });
 }
+
+const dispatch = (box: ReturnType<typeof sandbox>, host: string) => cli(box, host, "dispatch");
+const run = (box: ReturnType<typeof sandbox>, host: string) => cli(box, host, "run");
 
 const records = (runs: string) => readdirSync(runs).filter((f) => f.endsWith(".json"));
 
@@ -72,12 +82,12 @@ afterEach(async () => {
   for (const base of bases.splice(0)) rmSync(base, { recursive: true, force: true });
 });
 
-describe("despacho para o agente do Ollama", () => {
-  it("com modelo baixado, o despacho sai", async () => {
+describe("rodar o agente do Ollama", () => {
+  it("com modelo baixado, o run sai", async () => {
     const ollama = await fakeOllama(["qwen3:8b"]);
     stop = ollama.close;
     const box = sandbox();
-    const { code, stderr } = await dispatch(box, ollama.host);
+    const { code, stderr } = await run(box, ollama.host);
     expect(stderr).not.toContain("indisponível");
     expect(code).toBe(0);
     expect(ollama.chats).toBeGreaterThan(0);
@@ -88,7 +98,7 @@ describe("despacho para o agente do Ollama", () => {
     const ollama = await fakeOllama([]);
     stop = ollama.close;
     const box = sandbox();
-    const { code, stderr } = await dispatch(box, ollama.host);
+    const { code, stderr } = await run(box, ollama.host);
     expect(code).not.toBe(0);
     expect(stderr).toContain("Provider ollama indisponível");
     expect(stderr).toContain("não tem nenhum modelo");
@@ -98,7 +108,7 @@ describe("despacho para o agente do Ollama", () => {
 
   it("com o Ollama fora do ar, não sai e o aviso diz que ele está fora", async () => {
     const box = sandbox();
-    const { code, stderr } = await dispatch(box, await deadHost());
+    const { code, stderr } = await run(box, await deadHost());
     expect(code).not.toBe(0);
     expect(stderr).toContain("Provider ollama indisponível");
     expect(stderr).toContain("Ollama fora do ar");
@@ -114,7 +124,7 @@ describe("despacho para o agente do Ollama", () => {
       max: 1,
       cwd: box.base,
       run: async () => {
-        const { code, stderr } = await dispatch(box, ollama.host);
+        const { code, stderr } = await run(box, ollama.host);
         if (code !== 0) throw new Error(stderr.replace(/^\[harness\] erro: /m, "").trim());
         return undefined;
       },
@@ -125,5 +135,93 @@ describe("despacho para o agente do Ollama", () => {
     expect(lines[0]).toMatch(/⚠ \*\*local\*\* no ABC-1 não começou: .*não tem nenhum modelo/);
     expect(settled[0].error).toContain("não tem nenhum modelo");
     expect(ollama.chats).toBe(0);
+  }, 60_000);
+});
+
+describe("despacho para o agente local", () => {
+  it("despacho para o agente local é recusado com o motivo, sem run e sem chamar o Ollama", async () => {
+    const ollama = await fakeOllama(["qwen3:8b"]);
+    stop = ollama.close;
+    const box = sandbox();
+    const { code, stderr } = await dispatch(box, ollama.host);
+    expect(code).not.toBe(0);
+    expect(stderr).toContain("despacho recusado");
+    expect(stderr).toContain("local roda no ollama, que só conversa");
+    expect(ollama.chats).toBe(0);
+    expect(records(box.runs)).toEqual([]);
+  }, 60_000);
+
+  it("despacho recusado chega ao coordenador como aviso, inclusive o que espera outro com depois=", async () => {
+    const ollama = await fakeOllama(["qwen3:8b"]);
+    stop = ollama.close;
+    const box = sandbox();
+    const settled: { error?: string }[] = [];
+    const scheduler = new Scheduler({
+      max: 2,
+      cwd: box.base,
+      run: async ({ action }) => {
+        if (action.agent !== "local") return { id: "a", agent: "dev", provider: "claude-code", mode: "dispatch", task: action.task, startedAt: "2027-01-02T10:00:00.000Z", durationMs: 1, exitCode: 0, output: "pronto" } satisfies RunRecord;
+        const { code, stderr } = await dispatch(box, ollama.host);
+        if (code !== 0) throw new Error(stderr.replace(/^\[harness\] erro: /m, "").trim());
+        return undefined;
+      },
+      onSettled: (event) => settled.push(event),
+    });
+    const actions = parseMaestroActions("[[dispatch: agente=dev, id=a, epico=ABC-1, tarefa=prepare]]\n[[dispatch: agente=local, epico=ABC-1, depois=a, tarefa=diga oi]]");
+    const lines = await runDispatches(actions, ["dev", "local"], (accepted) => scheduler.add(accepted.map((action) => ({ action, writes: false }))));
+    await scheduler.idle();
+    expect(lines[1]).toContain("**local** no ABC-1");
+    expect(settled.map((e) => e.error ?? "").join("\n")).toContain("despacho recusado");
+    expect(ollama.chats).toBe(0);
+  }, 60_000);
+
+  it("o coordenador vê o agente local fora da lista de despacho, com o motivo", async () => {
+    const agents = [{ name: "dev", provider: "claude-code" }, { name: "local", provider: "ollama" }] as AgentDef[];
+    const team = await dispatchable(agents, getProvider);
+    expect(team.names).toEqual(["dev"]);
+    expect(team.notes).toEqual([expect.stringContaining("local roda no ollama, que só conversa")]);
+  });
+
+  it("conversa direta com o agente local continua funcionando", async () => {
+    const ollama = await fakeOllama(["qwen3:8b"]);
+    stop = ollama.close;
+    const box = sandbox();
+    const first: RunRecord = { id: "a", agent: "local", provider: "ollama", mode: "dispatch", task: "oi", startedAt: "2027-01-02T10:00:00.000Z", updatedAt: "2027-01-02T10:00:01.000Z", durationMs: 1, exitCode: 0, output: "olá", status: "done" };
+    writeFileSync(join(box.runs, "a.json"), JSON.stringify(first));
+    const prev = process.env.OLLAMA_HOST;
+    process.env.OLLAMA_HOST = ollama.host;
+    try {
+      const done = await new Promise<RunRecord>((ok, no) => void continueRun(box.runs, "a", "e agora?", { getProvider: () => ollamaProvider, brief: async (_, text) => text, restart: () => true, onDone: ok, onFail: no }).catch(no));
+      expect(done).toMatchObject({ agent: "local", provider: "ollama", continues: "a", exitCode: 0, output: "feito" });
+      expect(ollama.chats).toBe(1);
+    } finally {
+      if (prev === undefined) delete process.env.OLLAMA_HOST;
+      else process.env.OLLAMA_HOST = prev;
+    }
+  }, 60_000);
+});
+
+describe("preflight do modelo do Ollama", () => {
+  it("preflight falha antes do run quando o modelo configurado não existe, e nomeia o modelo", async () => {
+    const ollama = await fakeOllama(["qwen3:8b"]);
+    stop = ollama.close;
+    const box = sandbox("modelo-inexistente:1b");
+    const { code, stderr } = await run(box, ollama.host);
+    expect(code).not.toBe(0);
+    expect(stderr).toContain("não tem o modelo modelo-inexistente:1b");
+    expect(stderr).not.toContain("fora do ar");
+    expect(ollama.chats).toBe(0);
+    expect(records(box.runs)).toEqual([]);
+  }, 60_000);
+
+  it("preflight passa quando o modelo configurado existe", async () => {
+    const ollama = await fakeOllama(["qwen3:8b", "llama3.1:latest"]);
+    stop = ollama.close;
+    const box = sandbox("llama3.1");
+    const { code, stderr } = await run(box, ollama.host);
+    expect(stderr).not.toContain("indisponível");
+    expect(code).toBe(0);
+    expect(ollama.chats).toBe(1);
+    expect(records(box.runs)).toHaveLength(1);
   }, 60_000);
 });

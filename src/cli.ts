@@ -36,7 +36,7 @@ import { loadPriorities, priorityContext, setPriority, type Priorities } from ".
 import { machineContext, machineInfo, overload } from "./sysinfo.js";
 import { configDir, currentOrg, listOrgs, orgRoles, orgRuns } from "./org.js";
 import { inScope, NO_ORG, pullScope } from "./scope.js";
-import { dispatchable, unavailable } from "./dispatchable.js";
+import { dispatchable, handsRefusal, unavailable } from "./dispatchable.js";
 import { dismiss, hiddenContext, loadHidden, setHidden } from "./hidden.js";
 import { loadLessons, memoryBlock } from "./rolememory.js";
 import { dirname } from "node:path";
@@ -153,7 +153,9 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     return;
   }
 
-  const availability = await provider.available();
+  const refusal = mode === "dispatch" ? handsRefusal(agent.name, provider) : undefined;
+  if (refusal) throw new Error(refusal);
+  const availability = await provider.available(model);
   if (!availability.ok) throw new Error(`Provider ${provider.id} indisponível: ${availability.detail}`);
 
   const { startSpinner } = await import("./ascii.js");

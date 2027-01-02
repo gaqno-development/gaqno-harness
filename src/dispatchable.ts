@@ -5,16 +5,14 @@ export interface Dispatchable {
   notes: string[];
 }
 
+export function handsRefusal(agent: string, provider: Provider): string | undefined {
+  if (provider.handsOn) return undefined;
+  return `despacho recusado: ${agent} roda no ${provider.id}, que só conversa (não lê arquivo, não roda comando e não confere prova). Mande o trabalho para um agente que mexe na máquina; com ${agent}, só conversa direta`;
+}
+
 export async function dispatchable(agents: AgentDef[], providerOf: (id: string) => Provider): Promise<Dispatchable> {
-  const checked = await Promise.all(
-    agents.map(async ({ name, provider: id }) => {
-      const provider = providerOf(id);
-      if (provider.handsOn) return { name, ok: true };
-      const { ok, detail } = await provider.available().catch((err: Error) => ({ ok: false, detail: err.message }));
-      return { name, ok, note: ok ? `${name} só conversa: não lê arquivo, não roda comando e não confere prova. Não mande revisão nem código do repositório para ele` : `${name} está fora: ${detail}` };
-    }),
-  );
-  return { names: checked.filter((c) => c.ok).map((c) => c.name), notes: checked.flatMap((c) => c.note ?? []) };
+  const checked = agents.map(({ name, provider: id }) => ({ name, note: handsRefusal(name, providerOf(id)) }));
+  return { names: checked.filter((c) => !c.note).map((c) => c.name), notes: checked.flatMap((c) => c.note ?? []) };
 }
 
 export async function unavailable(agent: AgentDef | undefined, providerOf: (id: string) => Provider): Promise<string | undefined> {
