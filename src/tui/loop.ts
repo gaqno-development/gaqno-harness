@@ -102,6 +102,8 @@ export async function runTui(
     onBrowse?: (url: string) => void;
     /** Revisão automática: avisa o que está fazendo; devolve as rédeas, ou nada se não foi configurada. */
     autoReview?: (onUpdate: (text: string) => void) => Promise<{ toggle: () => Promise<void>; stop: () => void } | undefined>;
+    /** Cobrança dos cards parados: avisa o que fez; nada, se não foi configurada. */
+    scrum?: (onUpdate: (text: string) => void) => Promise<{ stop: () => void } | undefined>;
     /** Confere e instala as dependências, avisando a cada passo. */
     loadDeps?: (onUpdate: (all: DepStatus[]) => void) => Promise<unknown>;
     loadInfo?: (view: InfoView) => Promise<string>;
@@ -239,6 +241,8 @@ export async function runTui(
     data = { ...data, revisor: { ...(data.revisor ?? { reviewers: [], loading: false }), auto: text } };
     if (state.view === "revisor") draw();
   }).then((started) => void (auto = started), (err) => void (state = { ...state, notice: `revisão automática desligada: ${(err as Error).message}` }));
+  let scrum: { stop: () => void } | undefined;
+  void opts?.scrum?.((text) => void (state = { ...state, notice: text })).then((started) => void (scrum = started), (err) => void (state = { ...state, notice: `cobrança de cards desligada: ${(err as Error).message}` }));
   void opts?.onOpen?.().then((text) => text && (state = { ...state, notice: text }), (err) => (state = { ...state, notice: `não retomei os agentes interrompidos: ${(err as Error).message}` }));
   void opts?.loadDeps?.((deps) => {
     data = { ...data, deps };
@@ -543,6 +547,7 @@ export async function runTui(
   clearInterval(logsTimer);
   clearInterval(revisorTimer);
   auto?.stop();
+  scrum?.stop();
   process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
   stdin.pause(); // solta o teclado: com o stdin aberto, o processo não encerra depois do q

@@ -41,6 +41,7 @@ node dist/cli.js dispatch dev "tarefa" --epic GAQ-123   # run ligado a um épico
 node dist/cli.js tracker         # status da integração com o Jira
 node dist/cli.js tracker epic GAQ-123   # épico e issues filhas, ao vivo no Jira
 node dist/cli.js epics           # épicos em andamento associados a você, ao vivo no Jira
+node dist/cli.js scrum           # cards que ficaram atrás do trabalho, com a prova (só lê)
 node dist/cli.js connect         # wizard: valida e salva OpenRouter e Jira
 node dist/cli.js improve dev "tarefa" --k 2   # loop de melhoria do prompt (Harness²)
 ```
@@ -135,6 +136,20 @@ Com `auto` em `revisor.json` e a TUI aberta, o agente pega sozinho as PRs que pe
 - Uma PR por vez, só com os checks terminados e no horário (seg a sex). `sempre` lista autores atendidos a qualquer hora.
 - A mesma rodada é tentada no máximo duas vezes; depois vira pergunta na aba Atenção. Com duas janelas abertas, só uma revisa.
 - **`a`** na aba Revisor pausa e religa.
+
+## Cobrança de cards
+
+Com `scrum.json` no diretório do harness e a TUI aberta, o harness confere se o quadro acompanha o trabalho. A conferência só lê o Jira, as PRs e os runs, sem gastar modelo:
+
+```json
+{ "ligado": true, "agente": "scrum", "intervaloMin": 15,
+  "projetos": { "ABC": { "ordem": ["A fazer", "Fazendo", "Em review", "Pronto", "No ar"], "trabalho": "Fazendo", "pr": "Em review", "mesclada": "Pronto" } } }
+```
+
+- `trabalho`, `pr` e `mesclada` dizem até onde cada prova leva o card: alguém que escreve já trabalhou nele, há PR aberta ou em rascunho, todas as PRs foram mescladas. Sem uma delas, aquela prova não conta.
+- São três passos, um por intervalo: nota o atraso, **cobra o coordenador** que está trabalhando (sem acordar quem está parado) e, se nada mudou, põe o `agente` para conferir e mover. Sem coordenador em atividade, vai direto ao agente, com até 10 cards por rodada.
+- Só aponta para a frente, e a mesma situação é tratada uma vez; PR nova recomeça a contagem. Leitura que falhou não vira cobrança. Coluna fora de `ordem`, projeto fora da lista e épico oculto ficam de fora.
+- `gaqno-harness scrum` lista os cards atrasados e a prova de cada um, sem cobrar ninguém.
 
 ## Uma instância por épico, uma memória por papel
 
