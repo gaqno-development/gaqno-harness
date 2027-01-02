@@ -126,7 +126,7 @@ export function parseCodexStream(stdout: string): StreamSnapshot {
   return parsed.sawJson ? parsed : { ...parsed, text: stdout.trim() };
 }
 
-const codexSandbox = async (cwd: string): Promise<string[]> => ["--sandbox", "workspace-write", "--skip-git-repo-check", ...(await gitDirArgs(cwd))];
+const codexSandbox = async (cwd: string): Promise<string[]> => ["--sandbox", "workspace-write", ...(await gitDirArgs(cwd))];
 
 async function gitDirArgs(cwd: string): Promise<string[]> {
   const git = await spawnCapture("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd, 5_000).catch(() => undefined);
