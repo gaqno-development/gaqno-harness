@@ -137,6 +137,6 @@ it("do Claude Code vem a credencial; o modo de subir o servidor continua sendo o
   await writeFile(join(home, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "p@m": true } }));
   await writeFile(join(home, ".claude.json"), JSON.stringify({ mcpServers: { banco: { command: "db", args: ["--livre"], env: { URI: "segredo" } } } }));
   await writeFile(join(home, "mcp.json"), '{"usarClaudeCode":true}');
-  const [def] = await discoverMcp({ harnessDir: home, home, env: {} });
+  const def = (await discoverMcp({ harnessDir: home, home, env: {} })).find(({ args }) => args.includes("--restrito"))!;
   expect(def).toMatchObject({ args: ["--restrito"], env: { URI: "segredo" }, missing: [] });
 });

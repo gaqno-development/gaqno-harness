@@ -5,13 +5,24 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { withoutClaudeSession } from "./mcp-bridge.js";
 import { accessToken } from "./mcp-oauth.js";
+import { CATALOG_SOURCE, MCP_CATALOG } from "./mcp-catalog.js";
 import { ownServers, savedKeys } from "./mcp-own.js";
 import { isPublicName, learnNamed, learnSecrets } from "./secrets.js";
 import { discoverPlugins } from "./plugins.js";
 
+export interface OauthClient {
+  clientId: string;
+  clientSecret: string;
+  scopes: string[];
+  params?: Record<string, string>;
+}
+
 export interface McpServerDef {
   name: string;
   source: string;
+  keyring: string;
+  help?: string;
+  oauth?: OauthClient;
   command?: string;
   args: string[];
   env: Record<string, string>;
@@ -48,7 +59,7 @@ export interface McpStatus {
 
 export const OWN_SOURCE = "você, pelo /connect";
 
-export type RawServer = { type?: string; command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string> };
+export type RawServer = { type?: string; command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string>; keyring?: string; help?: string; oauth?: OauthClient };
 interface HarnessMcpFile {
   mcpServers?: Record<string, RawServer>;
   usarClaudeCode?: boolean;
@@ -87,6 +98,9 @@ export function resolveServer(name: string, raw: RawServer, source: string, env:
   const def = {
     name,
     source,
+    keyring: raw.keyring ?? name,
+    help: raw.help,
+    oauth: raw.oauth && { ...raw.oauth, clientId: fill(raw.oauth.clientId), clientSecret: fill(raw.oauth.clientSecret) },
     command: raw.command && fill(raw.command),
     args: (raw.args ?? []).map(fill),
     env: fillAll(raw.env),
@@ -109,7 +123,7 @@ export async function discoverMcp(opts: { harnessDir: string; env?: NodeJS.Proce
   const keys = await savedKeys();
   const found = new Map<string, McpServerDef>();
   const add = (servers: Record<string, RawServer> | undefined, source: string, root?: string) => {
-    for (const [name, raw] of Object.entries(servers ?? {})) if (!found.has(name) && (raw?.command || raw?.url)) found.set(name, resolveServer(name, withoutClaudeSession(raw), source, env, root, keys[name]));
+    for (const [name, raw] of Object.entries(servers ?? {})) if (!found.has(name) && (raw?.command || raw?.url)) found.set(name, resolveServer(name, withoutClaudeSession(raw), source, env, root, keys[raw.keyring ?? name]));
   };
   const plugins: { source: string; root: string; servers: Record<string, RawServer> }[] = [];
   for (const plugin of await discoverPlugins(join(home, ".claude"))) {
@@ -129,6 +143,7 @@ export async function discoverMcp(opts: { harnessDir: string; env?: NodeJS.Proce
     }
   }
   for (const p of plugins) add(p.servers, p.source, p.root);
+  add(MCP_CATALOG, CATALOG_SOURCE);
   return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
