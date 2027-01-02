@@ -1,5 +1,5 @@
 import { chmod, mkdir, rm } from "node:fs/promises";
-import { connect, createServer, type Socket } from "node:net";
+import { createServer, type Socket } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -34,19 +34,4 @@ export async function openHub(pool: McpPool, path = hubPath()): Promise<{ path: 
       for (const s of sockets) s.destroy();
     },
   };
-}
-
-export function relay(path: string, allow: string[], input: NodeJS.ReadableStream = process.stdin, output: NodeJS.WritableStream = process.stdout): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = connect(path);
-    let open = false;
-    socket.once("connect", () => {
-      open = true;
-      socket.write(`${JSON.stringify({ allow })}\n`);
-      input.pipe(socket);
-      socket.pipe(output, { end: false });
-    });
-    socket.on("error", () => {});
-    socket.once("close", () => resolve(open));
-  });
 }

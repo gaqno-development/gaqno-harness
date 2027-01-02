@@ -155,8 +155,6 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
   const request = opts.prompt ?? [body, opts.context].filter(Boolean).join("\n\n");
   const prompt = assemblePrompt(agent.prompt, skillTexts, [request, rules, memoryBlock(await loadLessons(RUNS_DIR, agent.name))].filter(Boolean).join("\n\n"));
 
-  const mcp = await mcpAccess(agent.mcp);
-
   if (opts.dryRun) {
     console.log(`[dry-run] agente=${agent.name} provider=${provider.id} modelo=${model ?? "(default do provedor)"} esforço=${effort ?? "(default do provedor)"}\n`);
     console.log(prompt);
@@ -168,6 +166,7 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
   const availability = await provider.available(model);
   if (!availability.ok) throw new Error(`Provider ${provider.id} indisponível: ${availability.detail}`);
 
+  const mcp = await mcpAccess(agent.mcp);
   const { startSpinner } = await import("./ascii.js");
   const stopSpinner = opts.quiet ? () => {} : startSpinner(`${agent.name} via ${provider.id} trabalhando…`);
   const record = await runAndRecord(RUNS_DIR, {
@@ -844,9 +843,17 @@ async function agentPluginDirs(record: RunRecord): Promise<string[] | undefined>
   return agent && (await agentPlugins(agent, "claude-code")).dirs;
 }
 
-let mcpHub: { pool: import("./mcp.js").McpPool; path?: string; close: () => void } | undefined;
+interface SharedServers {
+  pool: import("./mcp.js").McpPool;
+  path?: string;
+  close: () => void;
+}
 
-async function openMcpHub(): Promise<NonNullable<typeof mcpHub>> {
+let mcpHub: SharedServers | undefined;
+let openingHub: Promise<SharedServers> | undefined;
+const sharedServers = (): Promise<SharedServers> => (openingHub ??= openMcpHub());
+
+async function openMcpHub(): Promise<SharedServers> {
   const { discoverMcp, McpPool } = await import("./mcp.js");
   const { openHub } = await import("./mcp-hub.js");
   const pool = new McpPool(await discoverMcp({ harnessDir: HARNESS_DIR }));
@@ -869,14 +876,15 @@ async function mcpAccess(allow: string[] = []): Promise<import("./mcp.js").McpAc
   const { discoverMcp, McpGateway, onlyCentral } = await import("./mcp.js");
   const only = await onlyCentral(HARNESS_DIR);
   if (!allow.length) return only ? { only, open: () => new McpGateway([], []) } : undefined;
-  const defs = await discoverMcp({ harnessDir: HARNESS_DIR });
+  const hub = await sharedServers();
+  const { defs } = hub.pool;
+  await new McpGateway(hub.pool, allow).ready();
   const used = new Set(allow.map((a) => a.split("/")[0]));
   const vars = new Set(["HARNESS_DIR", "HARNESS_ORG", "DOCKER_HOST", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "HARNESS_MCP_TOKENS", ...defs.filter((d) => used.has(d.name)).flatMap((d) => d.vars)]);
-  const hub = mcpHub;
   return {
     only,
-    gateway: { command: process.execPath, args: [fileURLToPath(import.meta.url), "mcp", "serve", "--allow", allow.join(","), "--harness", resolve(HARNESS_DIR), ...(hub?.path ? ["--central", hub.path] : [])], vars: [...vars].filter((v) => process.env[v] !== undefined) },
-    open: () => new McpGateway(hub?.pool ?? defs, allow),
+    gateway: { command: process.execPath, args: [hub.path ? join(dirname(fileURLToPath(import.meta.url)), "mcp-serve.js") : fileURLToPath(import.meta.url), "mcp", "serve", "--allow", allow.join(","), "--harness", resolve(HARNESS_DIR), ...(hub.path ? ["--central", hub.path] : [])], vars: [...vars].filter((v) => process.env[v] !== undefined) },
+    open: () => new McpGateway(hub.pool, allow),
   };
 }
 
@@ -960,7 +968,7 @@ async function openDashboard(): Promise<void> {
     const store = new SessionStore(RUNS_DIR, mainPath);
     let agentDone: (record: RunRecord, extra?: string) => void = () => {};
     const team = (liveTeam = await createTeam({ live, keepPending: true, report: ({ record, extra }) => agentDone(record, extra) }));
-    const { pool } = await openMcpHub();
+    const { pool } = await sharedServers();
     const logs = await openLogs();
     await runTui(loadBoardData, {
       onOpen: async () => {
@@ -1411,7 +1419,7 @@ async function main() {
         const allow = (optValue("--allow") ?? "").split(",").filter(Boolean);
         if (!allow.length) throw new Error("Uso: gaqno-harness mcp serve --allow servidor,servidor/ferramenta");
         const central = optValue("--central");
-        if (central && (await (await import("./mcp-hub.js")).relay(central, allow))) process.exit(0);
+        if (central && (await (await import("./mcp-relay.js")).relay(central, allow))) process.exit(0);
         await serveGateway(new McpGateway(defs, allow));
         process.exit(0);
       }
@@ -1623,6 +1631,7 @@ includeUserBins();
 stopAgentsOnSignals();
 applyConfigToEnv()
   .then(() => main())
+  .then(() => mcpHub?.close())
   .catch((err: Error) => {
     console.error(`[harness] erro: ${err.message}`);
     process.exit(1);
