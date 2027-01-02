@@ -219,7 +219,12 @@ async function refreshCodexLimits(now = false): Promise<void> {
 }
 
 const EPICS_PATH = join(RUNS_DIR, "..", "epicos.json");
-const boardsText = () => readFile(join(HARNESS_DIR, "boards.json"), "utf8").catch(() => "");
+/** boards.json: $HARNESS_DIR se definido, senão ~/.config/gaqno-harness (migra o legado de ./harness ou do pacote na primeira leitura). */
+const boardsFile = async () => {
+  const { readBoardsFile, userBoardsPath } = await import("./boards.js");
+  return readBoardsFile({ harnessDir: process.env.HARNESS_DIR && HARNESS_DIR, userPath: userBoardsPath(), legacy: [join(LOCAL_HARNESS, "boards.json"), join(PKG_HARNESS, "boards.json")] });
+};
+const boardsText = async () => (await boardsFile()).text;
 
 /** O que a leitura em disco precisa ter em comum com a de agora para servir. */
 const epicsKey = async (): Promise<string> => `${(await activeEpicSource())?.id ?? ""}\n${await boardsText()}`;
@@ -1150,7 +1155,9 @@ async function main() {
       const source = await activeEpicSource();
       if (!source) throw new Error("Nenhum quadro conectado. Rode: gaqno-harness connect");
       const { renderEpics } = await import("./epics.js");
-      const read = await source.read(await boardsText());
+      const boards = await boardsFile();
+      console.error(muted(`quadros: ${boards.path}`));
+      const read = await source.read(boards.text);
       console.log(renderEpics(read.epics));
       for (const b of read.boards ?? []) if (b.error) console.error(`⚠ não li o quadro ${b.nome}: ${b.error}`);
       break;

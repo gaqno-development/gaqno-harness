@@ -1,3 +1,8 @@
+import { existsSync } from "node:fs";
+import { link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
 /** Os quadros do Jira que o harness acompanha (`boards.json` no diretório do harness). */
 export interface JiraBoard {
   projeto: string;
@@ -47,3 +52,31 @@ export function boardJql(board: JiraBoard): string {
 
 /** O quadro de um épico ou card sai da chave: vale também para o run local que o Jira não devolveu. */
 export const boardOf = (key: string): string => key.slice(0, Math.max(0, key.lastIndexOf("-")));
+
+/** Onde o boards.json mora por usuário: fora do cache do npx, que some a cada versão. */
+export const userBoardsPath = (env: NodeJS.ProcessEnv = process.env): string =>
+  join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "gaqno-harness", "boards.json");
+
+/**
+ * O texto do boards.json e de onde ele veio. `harnessDir` (o HARNESS_DIR do ambiente) manda;
+ * senão vale o arquivo do usuário. Se ele ainda não existe, o primeiro legado encontrado é
+ * copiado para lá (o original fica), gravado inteiro de uma vez e sem nunca substituir um que já exista.
+ */
+export async function readBoardsFile(opts: { harnessDir?: string; userPath: string; legacy: string[] }): Promise<{ text: string; path: string }> {
+  if (opts.harnessDir) {
+    const path = join(opts.harnessDir, "boards.json");
+    return { text: await readFile(path, "utf8").catch(() => ""), path };
+  }
+  const path = opts.userPath;
+  if (!existsSync(path)) {
+    const from = opts.legacy.find((p) => existsSync(p));
+    if (from) {
+      await mkdir(dirname(path), { recursive: true });
+      const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+      await writeFile(tmp, await readFile(from));
+      // link no lugar de rename: tão atômico quanto, e falha (EEXIST) em vez de sobrescrever quem gravou antes.
+      await link(tmp, path).catch((err: NodeJS.ErrnoException) => { if (err.code !== "EEXIST") throw err; }).finally(() => unlink(tmp).catch(() => {}));
+    }
+  }
+  return { text: await readFile(path, "utf8").catch(() => ""), path };
+}
