@@ -43,7 +43,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 const LOCAL_HARNESS = resolve(process.cwd(), "harness");
 const PKG_HARNESS = resolve(dirname(fileURLToPath(import.meta.url)), "..", "harness");
-const HARNESS_DIR = resolve(process.env.HARNESS_DIR ?? (existsSync(LOCAL_HARNESS) ? LOCAL_HARNESS : PKG_HARNESS));
+const HARNESS_DIR = resolve(process.env.HARNESS_DIR || (existsSync(LOCAL_HARNESS) ? LOCAL_HARNESS : PKG_HARNESS));
 const RUNS_DIR = resolve(process.env.HARNESS_RUNS_DIR ?? join(process.cwd(), ".harness", "runs"));
 /** As perguntas do Maestro que esperam o usuário. */
 const QUESTIONS_PATH = join(RUNS_DIR, "..", "perguntas.json");
@@ -223,7 +223,12 @@ async function refreshCodexLimits(now = false): Promise<void> {
 }
 
 const EPICS_PATH = join(RUNS_DIR, "..", "epicos.json");
-const boardsText = () => readFile(join(HARNESS_DIR, "boards.json"), "utf8").catch(() => "");
+/** boards.json: só o de $HARNESS_DIR, se definido; senão o da pasta (./harness) e, sem ele, o do usuário (~/.config/gaqno-harness). */
+const boardsFile = async () => {
+  const { readBoardsFile, userBoardsPath } = await import("./boards.js");
+  return readBoardsFile(process.env.HARNESS_DIR ? [join(HARNESS_DIR, "boards.json")] : [join(LOCAL_HARNESS, "boards.json"), userBoardsPath()]);
+};
+const boardsText = async () => (await boardsFile()).text;
 
 /** O que a leitura em disco precisa ter em comum com a de agora para servir. */
 const epicsKey = async (): Promise<string> => `${(await activeEpicSource())?.id ?? ""}\n${await boardsText()}`;
@@ -1163,9 +1168,12 @@ async function main() {
       const source = await activeEpicSource();
       if (!source) throw new Error("Nenhum quadro conectado. Rode: gaqno-harness connect");
       const { renderEpics } = await import("./epics.js");
-      const read = await source.read(await boardsText());
+      const boards = await boardsFile();
+      console.error(muted(`quadros: ${boards.path}`));
+      const read = await source.read(boards.text);
       console.log(renderEpics(read.epics));
       for (const b of read.boards ?? []) if (b.error) console.error(`⚠ não li o quadro ${b.nome}: ${b.error}`);
+      if (read.boards?.some((b) => b.error)) process.exitCode = 1;
       break;
     }
     case "improve": {
