@@ -245,7 +245,7 @@ describe("dados da sessão", () => {
 
   it("continueRun recusa run em execução no disco e provider indisponível, sem criar record", async () => {
     const dir = await mkdtemp(join(tmpdir(), "harness-ses-"));
-    await writeFile(join(dir, "a.json"), JSON.stringify(rec("a", { status: "running" })));
+    await writeFile(join(dir, "a.json"), JSON.stringify(rec("a", { status: "running", updatedAt: new Date().toISOString() })));
     await expect(continueRun(dir, "a", "x", { getProvider: () => fake([]) })).rejects.toThrow(/não recebe mensagem/);
     await writeFile(join(dir, "a.json"), JSON.stringify(rec("a")));
     await expect(continueRun(dir, "a", "x", { getProvider: () => ({ ...fake([]), available: async () => ({ ok: false, detail: "fora do PATH" }) }) })).rejects.toThrow(/fora do PATH/);

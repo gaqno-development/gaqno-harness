@@ -50,6 +50,8 @@ export interface TuiData {
   mcp?: import("../mcp.js").McpStatus[];
   /** Quem declarou acesso a quais servidores. */
   agents?: AgentRow[];
+  /** O quadro em uso, por extenso. */
+  source?: string;
   mcpUsers?: { agent: string; allow: string[] }[];
   ideias?: Ideia[];
   /** Perguntas do Maestro esperando resposta. */

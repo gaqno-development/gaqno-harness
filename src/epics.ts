@@ -50,6 +50,15 @@ export async function fetchEpicsProgress(tracker: Tracker): Promise<EpicProgress
   return result;
 }
 
+/** Os épicos abertos de um projeto, de qualquer pessoa. Projeto que não usa épico mostra os cards abertos. */
+export async function fetchProject(tracker: Tracker & { search(jql: string): Promise<TrackerIssue[]> }, project: string): Promise<EpicProgress[]> {
+  const open = (kind: string) => tracker.search(`project = "${project}" AND ${kind} AND statusCategory != Done ORDER BY updated DESC`);
+  // Um site sem o tipo Epic recusa a consulta; se o motivo for outro, a de cards falha igual e aparece.
+  const epics = await open("issuetype = Epic").catch(() => []);
+  if (epics.length) return Promise.all(epics.map((epic) => withChildren(tracker, epic)));
+  return (await open("issuetype not in subTaskIssueTypes()")).map((epic) => ({ epic, childrenTotal: 0, childrenDone: 0, open: [] }));
+}
+
 /** Lê os quadros ao mesmo tempo. Um que falha aparece com o motivo e não derruba os outros. */
 export async function fetchBoards(tracker: Tracker & { search(jql: string): Promise<TrackerIssue[]> }, boards: JiraBoard[]): Promise<{ epics: EpicProgress[]; boards: BoardStatus[] }> {
   const read = await Promise.all(

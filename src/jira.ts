@@ -113,6 +113,12 @@ export class JiraRestTracker implements Tracker {
     return data.issues.map(toIssue);
   }
 
+  /** Os projetos que a conta enxerga, do mexido há menos tempo ao mais antigo. */
+  async listProjects(): Promise<{ key: string; name: string }[]> {
+    const data = (await this.call("/rest/api/3/project/search?orderBy=-lastIssueUpdatedTime&maxResults=100")) as { values: { key: string; name: string }[] };
+    return data.values.map(({ key, name }) => ({ key, name }));
+  }
+
   /** Busca genérica por JQL — a base do BoardProvider do Jira. */
   async search(jql: string, maxResults = 50): Promise<TrackerIssue[]> {
     const data = (await this.call(

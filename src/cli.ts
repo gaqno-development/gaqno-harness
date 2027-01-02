@@ -8,7 +8,7 @@ import { SlowValue } from "./slow-value.js";
 import { renderBoard, recentCommits } from "./board.js";
 import { applyConfigToEnv, envWithoutConfig, reloadConfigEnv } from "./config.js";
 import { assemblePrompt, buildBrief } from "./brief.js";
-import { activeEpicSource } from "./epic-source.js";
+import { activeEpicSource, recordsOf } from "./epic-source.js";
 import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
 import { TAGLINE } from "./ascii.js";
 import { logoLines } from "./tui/logo.js";
@@ -341,7 +341,7 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
   const { boardV2Runs } = await import("./tui/attention.js");
   const v2runs = boardV2Runs(allV2runs, Date.now());
   const { loadConfig } = await import("./config.js");
-  const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: (view?.background ? commitsRead.peek() : await recentCommits(process.cwd()).catch(() => undefined)) ?? [], epics, boards, unread, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
+  const data: import("./tui.js").TuiData = { records: recordsOf(source, await readAllRuns()), source: source?.label, commits: (view?.background ? commitsRead.peek() : await recentCommits(process.cwd()).catch(() => undefined)) ?? [], epics, boards, unread, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
   await refreshCodexLimits();
   data.waiting = liveTeam?.waiting();
   data.agents = (await import("./agent-rows.js")).agentRows(await loadAgents(join(HARNESS_DIR, "agents")).catch(() => []), data.records);
@@ -522,7 +522,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
         const names = (await loadAgents(join(HARNESS_DIR, "agents"))).map((a) => a.name).filter((n) => n !== "maestro" && n !== COORDINATOR);
         const dirs = await loadWorkdirs();
         const context =
-          buildMaestroContext({ epics: board.epics?.filter((e) => e.epic.key === epic), records: board.records.filter((r) => r.epic === epic), v2runs: board.v2runs?.filter((r) => r.itemKey === epic), cards, unread: board.unread }) +
+          buildMaestroContext({ epics: board.epics?.filter((e) => e.epic.key === epic), records: board.records.filter((r) => r.epic === epic), v2runs: board.v2runs?.filter((r) => r.itemKey === epic), cards, board: board.source, unread: board.unread }) +
           agentsContext(names) + foldersContext(dirs) + waiting + questionsContext(await loadQuestions(QUESTIONS_PATH));
         return context;
       };
@@ -562,7 +562,8 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
     async reopen() {
       const agents = await loadAgents(join(HARNESS_DIR, "agents"));
       const records = await readAllRuns();
-      const found = interruptedRuns(records, Date.now()).filter(({ last }) => agents.some((a) => a.name === last.agent));
+      const source = await activeEpicSource();
+      const found = interruptedRuns(recordsOf(source, records), Date.now()).filter(({ last }) => agents.some((a) => a.name === last.agent));
       const me = { pid: process.pid, start: processStart(process.pid) ?? "" };
       for (const item of found) {
         // Dono morto à força: o agente pode ter sobrado, e dois não podem mexer na mesma pasta.
@@ -591,7 +592,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       // O coordenador volta se foi interrompido ou se sobrou fila ou notícia no épico dele: é ele quem decide o que ainda vale.
       const left = agents.some((a) => a.name === COORDINATOR) ? await takePending(PENDING_DIR, Date.now(), MAX_AGE_MS) : {};
       const leads = new Map(found.filter((f) => f.last.agent === COORDINATOR).map((f) => [f.last.epic!, f]));
-      const woken = [...new Set([...leads.keys(), ...Object.keys(left)])];
+      const woken = [...new Set([...leads.keys(), ...Object.keys(left).filter((epic) => source?.owns(epic) ?? true)])];
       for (const epic of woken) {
         const root = leads.get(epic)?.root ?? coordinatorRoot(records, epic);
         const last = buildChains(records).find((c) => c.id === root)?.runs.at(-1);
@@ -644,7 +645,7 @@ async function maestroAnswer(
   // Épico oculto sai do retrato, a não ser que ainda tenha agente trabalhando nele.
   const hidden = (data.hidden ?? []).filter((key) => !data.records.some((r) => r.epic === key && r.status === "running" && !r.orphan));
   data.epics = data.epics?.filter((e) => !hidden.includes(e.epic.key));
-  let context = buildMaestroContext({ epics: data.epics, records: data.records.filter((r) => !hidden.includes(r.epic ?? "")), v2runs: data.v2runs, cards, unread: data.unread }) + hiddenContext(data.hidden ?? []);
+  let context = buildMaestroContext({ epics: data.epics, records: data.records.filter((r) => !hidden.includes(r.epic ?? "")), v2runs: data.v2runs, cards, board: data.source, unread: data.unread }) + hiddenContext(data.hidden ?? []);
   const agents = (await loadAgents(join(HARNESS_DIR, "agents"))).filter((a) => a.name !== agent.name);
   const hasCoordinator = agents.some((a) => a.name === COORDINATOR);
   const names = agents.map((a) => a.name);

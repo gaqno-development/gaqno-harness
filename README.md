@@ -66,7 +66,7 @@ O dashboard é a casa: você não sai do programa pra rodar comando nenhum. Aper
 
 ## Vários quadros do Jira
 
-Sem configuração, o board mostra os épicos em andamento atribuídos a você. Para acompanhar mais de um projeto, crie `boards.json` no diretório do harness:
+Ao conectar o Jira, o `connect` pergunta qual projeto acompanhar: a aba Épicos mostra os épicos abertos dele, ou os cards, se ele não usa épico. Trabalho guardado de outro projeto sai da tela. Sem projeto escolhido, aparecem os épicos em andamento atribuídos a você. Para acompanhar mais de um projeto, crie `boards.json` no diretório do harness:
 
 ```json
 [

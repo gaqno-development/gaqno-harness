@@ -201,9 +201,12 @@ export async function runAndRecord(
   return record;
 }
 
+/** Depois disto, um run sem dono gravado não tem como estar vivo. */
+const OWNERLESS_MS = 24 * 60 * 60_000;
+
 /** O processo dono do run ainda existe? "unknown" = record antigo, sem dono gravado. */
 export function ownerState(record: RunRecord): "alive" | "dead" | "unknown" {
-  if (!record.pid) return "unknown";
+  if (!record.pid) return Date.now() - Date.parse(record.updatedAt ?? record.startedAt) > OWNERLESS_MS ? "dead" : "unknown";
   if (record.pid === process.pid) return liveRuns.has(record.id) ? "alive" : "dead";
   if (record.pidStart && processStart(record.pid) !== record.pidStart) return "dead";
   try {
