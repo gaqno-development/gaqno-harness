@@ -70,7 +70,7 @@ function usage(): string {
     `  tracker                      status da integração com o tracker (Jira REST)`,
     `  tracker epic <KEY>           mostra o épico e as issues filhas no Jira`,
     `  connect                      conecta os provedores de IA e o quadro: instala, entra na conta e testa`,
-    `  doctor [--dry-run]           verifica configuração, agentes, conexões e histórico, e conserta o que for seguro`,
+    `  doctor [--dry-run]           busca atualizações, verifica configuração, agentes, conexões e histórico, e conserta o que for seguro`,
     `  improve <agente> "<tarefa>"  loop do Harness² (Google): propõe variantes do prompt, sonda, compõe e adota a vencedora (--k variantes)`,
     `  work <KEY|título>            pipeline v2: contexto → plano → execução → verificação → aprovação → commit (--agent, --verify, --max-attempts, --budget)`,
     `  runs                         runs v2 e seus estados (queued…done|failed)`,
@@ -864,13 +864,14 @@ async function printConnections(): Promise<void> {
 }
 
 async function runDoctor(repair: boolean): Promise<void> {
-  const [{ diagnose, LOCAL_SECTIONS, needsPerson, renderDiagnosis }, { connectionsAnswer, dependenciesAreInstalled }, { checkAll }, { ensureDeps }, { hubPath }, { memoryAnswers }] = await Promise.all([
+  const [{ diagnose, LOCAL_SECTIONS, needsPerson, renderDiagnosis }, { connectionsAnswer, dependenciesAreInstalled }, { checkAll }, { ensureDeps }, { hubPath }, { memoryAnswers }, { harnessIsCurrent, programsAreCurrent }] = await Promise.all([
     import("./doctor/index.js"),
     import("./doctor/environment.js"),
     import("./connections/catalog.js"),
     import("./deps.js"),
     import("./mcp-hub.js"),
     import("./doctor/memory.js"),
+    import("./doctor/updates.js"),
   ]);
   const sections = [
     ...LOCAL_SECTIONS,
@@ -878,7 +879,12 @@ async function runDoctor(repair: boolean): Promise<void> {
     { title: "Conexões", check: connectionsAnswer(checkAll) },
     { title: "Dependências", check: dependenciesAreInstalled(() => harnessJson("deps.json"), ensureDeps) },
   ];
-  const all = await diagnose(sections, { harnessDir: HARNESS_DIR, packagedDir: PKG_HARNESS, runsDir: RUNS_DIR, configDir: configDir(), socketsDir: dirname(hubPath()), repair, now: Date.now() });
+  const updates = [
+    { title: "Programas", check: programsAreCurrent() },
+    { title: "Harness", check: harnessIsCurrent(dirname(PKG_HARNESS)) },
+  ];
+  const context = { harnessDir: HARNESS_DIR, packagedDir: PKG_HARNESS, runsDir: RUNS_DIR, configDir: configDir(), socketsDir: dirname(hubPath()), repair, now: Date.now() };
+  const all = [...(await diagnose(sections, context)), ...(await diagnose(updates, context))];
   console.log(renderDiagnosis(all));
   if (needsPerson(all)) process.exitCode = 1;
 }
