@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
@@ -33,10 +33,17 @@ const paintedAcme = (): string => lastMcp().split("\n").find((l) => l.includes("
 
 describe("aba MCP depois do teste de conexão do /connect", () => {
   let keys: PassThrough;
+  let dirs: string[];
+  const tempDir = (prefix: string): string => {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    dirs.push(dir);
+    return dir;
+  };
   beforeEach(() => {
     screens.length = 0;
+    dirs = [];
     setColorEnabled(true);
-    process.env.HOME = mkdtempSync(join(tmpdir(), "home-"));
+    process.env.HOME = tempDir("home-");
     keys = new PassThrough();
     Object.defineProperty(process, "stdin", { value: keys, configurable: true });
     vi.spyOn(process.stdout, "write").mockImplementation(() => true);
@@ -46,52 +53,94 @@ describe("aba MCP depois do teste de conexão do /connect", () => {
     process.env.HOME = realHome;
     setColorEnabled(realColor);
     vi.restoreAllMocks();
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   });
 
-  it("o servidor que passou no teste aparece conectado, sem reiniciar a TUI", async () => {
-    const harnessDir = mkdtempSync(join(tmpdir(), "harness-"));
-    const ready = join(harnessDir, "pronto");
-    await saveServer("acme", { command: process.execPath, args: [resolve("tests/fixtures/one-tool-mcp.mjs")], env: { FAKE_READY_FILE: ready } });
+  const press = async (...seqs: string[]) => {
+    for (const seq of seqs) {
+      keys.write(seq);
+      await new Promise((r) => setTimeout(r, 30));
+    }
+  };
+
+  const startTui = async (opts: { fixKey: boolean; failAfterMs?: number }) => {
+    const harnessDir = tempDir("harness-");
+    const declare = (key: string) => saveServer("acme", { command: process.execPath, args: [resolve("tests/fixtures/one-tool-mcp.mjs")], env: { FAKE_KEY: key, FAKE_FAIL_AFTER_MS: String(opts.failAfterMs ?? 0) } });
+    await declare("errada");
     const pool = new McpPool(await discoverMcp({ harnessDir }));
-    const press = async (...seqs: string[]) => {
-      for (const seq of seqs) {
-        keys.write(seq);
-        await new Promise((r) => setTimeout(r, 30));
-      }
-    };
-    let tested = "";
+    const seen = { tested: "", measures: 0, finished: 0 };
     const tui = runTui(async () => ({ records: [], commits: [] }), {
       loadMcp: async (onUpdate) => {
+        seen.measures++;
         pool.replace(await discoverMcp({ harnessDir }));
-        return probeAll(await serversInUse(pool.defs), onUpdate, undefined, pool);
+        const all = await probeAll(await serversInUse(pool.defs), onUpdate, undefined, pool);
+        seen.finished++;
+        return all;
       },
       onCommand: async () => ({
         interactive: true,
         run: async () => {
-          writeFileSync(ready, "");
+          if (opts.fixKey) await declare("certo");
           const acme = (await mcpConnections(harnessDir)).find((c) => c.id === "mcp:acme")!;
-          tested = await acme.test!();
+          seen.tested = await acme.test!().catch((err: Error) => `falhou: ${err.message}`);
           pool.replace(await discoverMcp({ harnessDir }));
           return "comando interativo concluído — de volta ao board";
         },
       }),
     });
-    await until(() => screens.length > 0, "a primeira tela");
-    await press(SHIFT_TAB);
-    await until(() => acmeLine().includes("✗ falhou"), "acme falhando na primeira medida");
-    const before = mcpScreen();
-    await press("\t", ..."/connect", "\r");
-    await until(() => tested !== "", "o teste de conexão");
-    await press("q", SHIFT_TAB);
-    await until(() => acmeLine().includes("✓ conectado"), `acme conectado; a aba mostra: ${acmeLine()}`).finally(async () => {
+    const close = async () => {
       await press("\u0003");
       await tui;
       pool.close();
-    });
-    expect(tested).toMatch(/^respondeu com 1 ferramenta\(s\) em \d+\.\ds$/);
+    };
+    await until(() => screens.length > 0, "a primeira tela");
+    await press(SHIFT_TAB);
+    return { seen, close };
+  };
+
+  const connectAndReturn = async (seen: { tested: string }) => {
+    await press("\t", ..."/connect", "\r");
+    await until(() => seen.tested !== "", "o teste de conexão");
+    await press("q", SHIFT_TAB);
+  };
+
+  it("o servidor que passou no teste aparece conectado, sem reiniciar a TUI", async () => {
+    const { seen, close } = await startTui({ fixKey: true });
+    await until(() => acmeLine().includes("✗ falhou"), "acme falhando na primeira medida");
+    const before = mcpScreen();
+    await connectAndReturn(seen);
+    await until(() => acmeLine().includes("✓ conectado"), `acme conectado; a aba mostra: ${acmeLine()}`).finally(close);
+    expect(seen.tested).toMatch(/^respondeu com 1 ferramenta\(s\) em \d+\.\ds$/);
     expect(before).toContain("0 de 1 conectados");
     expect(mcpScreen()).toContain("1 de 1 conectados");
     expect(paintedAcme()).toContain(ok(mcpStateLabel("ok").padEnd(20)));
     expect(acmeLine()).toMatch(/✓ conectado\s+acme\s+1 ferramentas · \d+\.\ds/);
+  }, 30_000);
+
+  it("a medida lenta que ainda verificava quando o /connect abriu não pinta falha por cima da medida nova", async () => {
+    const { seen, close } = await startTui({ fixKey: true, failAfterMs: 3000 });
+    await until(() => acmeLine().includes("verificando"), "acme verificando na primeira medida");
+    await connectAndReturn(seen);
+    try {
+      await until(() => acmeLine().includes("✓ conectado"), "acme conectado");
+      await until(() => seen.finished === 2, "a medida antiga terminar");
+    } finally {
+      await close();
+    }
+    expect(seen.tested).toMatch(/^respondeu com 1 ferramenta\(s\) em \d+\.\ds$/);
+    expect(seen.measures).toBe(2);
+    expect(mcpScreen()).toContain("1 de 1 conectados");
+    expect(acmeLine()).toMatch(/✓ conectado\s+acme\s+1 ferramentas · \d+\.\ds/);
+  }, 30_000);
+
+  it("o servidor que falhou no teste continua sem verde depois da medida nova", async () => {
+    const { seen, close } = await startTui({ fixKey: false });
+    await until(() => acmeLine().includes("✗ falhou"), "acme falhando na primeira medida");
+    await connectAndReturn(seen);
+    await until(() => seen.finished === 2 && acmeLine().includes("✗ falhou"), `a segunda medida com acme falhando; a aba mostra: ${acmeLine()}`).finally(close);
+    expect(seen.tested).toMatch(/^falhou: /);
+    expect(mcpScreen()).toContain("0 de 1 conectados");
+    expect(acmeLine()).not.toContain("conectado");
+    expect(paintedAcme()).not.toContain("38;5;42");
   }, 30_000);
 });
