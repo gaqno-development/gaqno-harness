@@ -275,6 +275,8 @@ node dist/cli.js maestro "como está o PROJX-2464? o que está atrasado?"
 
 A cada mensagem, o Maestro recebe o retrato vivo do board (épicos, progresso, ETA, quem está trabalhando agora, runs recentes) e responde com os dados reais. Quando a ação certa é despachar, ele emite a linha de dispatch e o harness **executa pelo caminho normal**, registrado como run; a conversa fica logada em `.harness/maestro.jsonl`.
 
+Para tirar da fila um despacho que ainda espera a vez, o Maestro ou o coordenador emite `[[cancelar: id=<id do despacho>, epico=<KEY do épico>, motivo=<por quê>]]`. Sai o despacho e tudo o que depende dele por `depois=`; cada um fica registrado no épico como cancelado, com quem cancelou e o motivo, e some de JÁ DESPACHADOS. Run que já está rodando não é cancelado assim (use `x` na TUI ou `stop <runId>`), e id inexistente ou de outro épico é recusado com mensagem.
+
 Embaixo de cada card aberto, o retrato traz a **última movimentação** (Jira, run ou PR), os **PRs** e o **impedimento** registrado, cada um com a origem. "Não registrado" é ausência confirmada; "não consultado" é leitura que falhou. Os PRs dependem da organização em `revisor.json`. O parecer do revisor (aprovado, mudanças, bloqueado) aparece no run dele.
 
 ## Pipeline v2 (`work`)

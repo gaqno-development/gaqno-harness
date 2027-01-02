@@ -173,19 +173,38 @@ export function parseIdeiaActions(reply: string): IdeiaAction[] {
   return out;
 }
 
+const CANCEL_RE = /\[\[cancelar:\s*([^\]]*)\]\]/g;
+
+export interface CancelAction {
+  id: string;
+  epic?: string;
+  reason: string;
+}
+
+export function parseCancelActions(reply: string): CancelAction[] {
+  return [...reply.matchAll(CANCEL_RE)].flatMap((match) => {
+    const motivo = /(?:^|,)\s*motivo\s*=/.exec(match[1]);
+    const head = motivo ? match[1].slice(0, motivo.index) : match[1];
+    const field = (name: string) => new RegExp(`(?:^|,)\\s*${name}\\s*=\\s*([^,]*)`).exec(head)?.[1].trim() || undefined;
+    return [{ id: field("id") ?? "", epic: field("epico"), reason: motivo ? match[1].slice(motivo.index + motivo[0].length).trim() : "" }];
+  });
+}
+
 export const stripActions = (reply: string): string =>
   findDispatches(reply)
     .reduceRight((text, { start, end }) => text.slice(0, start) + text.slice(end), reply)
     .replace(IDEIA_RE, "")
+    .replace(CANCEL_RE, "")
     .trim();
 
 export const ASK_PROTOCOL = `O que é operacional você decide, registra em uma linha e segue: ferramenta, navegador, sistema, ambiente de teste, diagnóstico só leitura fora de produção, repetir uma tentativa, ordem do trabalho. Autorização já dada vale para casos iguais, com o mesmo risco: não peça de novo por card nem por rodada. Ao usuário só vai o que é importante: o que não dá para desfazer, produção, merge, dado real, credencial, permissão, gasto, regra de negócio, o que o cliente vê, mudança do escopo pedido e trabalho sem commit de outro dono. Para isso, com a sua recomendação, emita [[pergunta: <a pergunta, respondível com sim ou não> | <KEY do card>]]: é o que põe a pergunta na aba Atenção; escrita só no texto, ela se perde.`;
 const IDEA_PROTOCOL = `Se surgir uma ideia que vale guardar (melhoria observada, não tarefa imediata), emita [[ideia: <título> | <observação com a evidência>]] — o harness registra no IDEIAS.md.`;
-const WORK_PROTOCOL = `Se a ação certa for despachar trabalho, emita ao final uma linha por despacho no formato EXATO: [[dispatch: id=<nome curto da parte>, agente=<nome>, epico=<KEY do épico>, card=<KEY da filha aberta>, pasta=<caminho absoluto da worktree, quando não for a pasta padrão>, depois=<ids separados por +>, tarefa=<o que fazer>]] — o harness executa e registra. DISTRIBUA O TRABALHO: em vez de um agente por vez, monte o plano inteiro numa resposta. (1) Cards independentes andam em paralelo. (2) Um card com partes separáveis (API e painel, correção e investigação, duas revisões de ângulos diferentes) vira vários despachos com o mesmo card, cada um com id, dono e limite de arquivos ditos na tarefa. (3) O que depende de outro leva depois=, por exemplo revisor com depois=api+painel e qa com depois=revisao; ele começa sozinho e recebe o resultado dos anteriores. (4) Dois agentes nunca mexem na mesma pasta juntos: na mesma pasta o harness os põe em sequência, então paralelo de verdade pede pastas diferentes. (5) Não divida o que é pequeno ou que mexe nos mesmos arquivos: um agente só é mais barato e mais seguro. Omita id, pasta e depois quando não precisar. Todo trabalho de uma filha leva o card dela. Quando o agente terminar, o resultado volta para você sozinho: não peça para o usuário colar parecer nem avisar. Sem despacho necessário, não emita a linha.`;
+const CANCEL_PROTOCOL = `Se um despacho que ainda espera a vez não deve mais rodar, emita [[cancelar: id=<id do despacho>, epico=<KEY do épico>, motivo=<por quê>]]: ele e tudo o que depende dele (depois=) saem da fila; o que já está rodando não é cancelado assim.`;
+const WORK_PROTOCOL = `Se a ação certa for despachar trabalho, emita ao final uma linha por despacho no formato EXATO: [[dispatch: id=<nome curto da parte>, agente=<nome>, epico=<KEY do épico>, card=<KEY da filha aberta>, pasta=<caminho absoluto da worktree, quando não for a pasta padrão>, depois=<ids separados por +>, tarefa=<o que fazer>]] — o harness executa e registra. DISTRIBUA O TRABALHO: em vez de um agente por vez, monte o plano inteiro numa resposta. (1) Cards independentes andam em paralelo. (2) Um card com partes separáveis (API e painel, correção e investigação, duas revisões de ângulos diferentes) vira vários despachos com o mesmo card, cada um com id, dono e limite de arquivos ditos na tarefa. (3) O que depende de outro leva depois=, por exemplo revisor com depois=api+painel e qa com depois=revisao; ele começa sozinho e recebe o resultado dos anteriores. (4) Dois agentes nunca mexem na mesma pasta juntos: na mesma pasta o harness os põe em sequência, então paralelo de verdade pede pastas diferentes. (5) Não divida o que é pequeno ou que mexe nos mesmos arquivos: um agente só é mais barato e mais seguro. Omita id, pasta e depois quando não precisar. ${CANCEL_PROTOCOL} Todo trabalho de uma filha leva o card dela. Quando o agente terminar, o resultado volta para você sozinho: não peça para o usuário colar parecer nem avisar. Sem despacho necessário, não emita a linha.`;
 
 export const DISPATCH_PROTOCOL = `${WORK_PROTOCOL} ${ASK_PROTOCOL} ${IDEA_PROTOCOL}`;
 
-export const CTO_PROTOCOL = `Você é o CTO: cada épico tem um coordenador sênior, que responde a você e comanda o time dele. Para mover um épico, emita ao final UMA linha por épico no formato EXATO: [[dispatch: agente=${COORDINATOR}, epico=<KEY do épico>, tarefa=<objetivo, prioridade entre os cards, limites e o que você quer ver provado>]]. Vários épicos podem andar ao mesmo tempo. Não escolha dev, revisor nem qa: quem divide, sequencia e revisa é o coordenador, e o relatório dele volta para você sozinho quando o épico precisar de decisão ou terminar a rodada. Nunca cobre notícia de quem está trabalhando no retrato. Agente direto, sem coordenador, só para trabalho sem épico. ${ASK_PROTOCOL} ${IDEA_PROTOCOL}`;
+export const CTO_PROTOCOL = `Você é o CTO: cada épico tem um coordenador sênior, que responde a você e comanda o time dele. Para mover um épico, emita ao final UMA linha por épico no formato EXATO: [[dispatch: agente=${COORDINATOR}, epico=<KEY do épico>, tarefa=<objetivo, prioridade entre os cards, limites e o que você quer ver provado>]]. Vários épicos podem andar ao mesmo tempo. Não escolha dev, revisor nem qa: quem divide, sequencia e revisa é o coordenador, e o relatório dele volta para você sozinho quando o épico precisar de decisão ou terminar a rodada. Nunca cobre notícia de quem está trabalhando no retrato. Agente direto, sem coordenador, só para trabalho sem épico. ${CANCEL_PROTOCOL} ${ASK_PROTOCOL} ${IDEA_PROTOCOL}`;
 
 export function coordinatorBrief(epic: string, order: string, context: string): string {
   return [
@@ -208,7 +227,7 @@ export async function askMaestro(
   history: { role: "user" | "maestro"; text: string }[],
   context: string,
   deps: { provider: Provider; agentPrompt: string; skills: string[]; onEvents?: (events: TranscriptEvent[]) => void; protocol?: string; mcp?: import("./mcp.js").McpAccess; takeover?: boolean; model?: string; effort?: string },
-): Promise<{ reply: string; actions: MaestroAction[]; ideias: IdeiaAction[]; questions: QuestionActions }> {
+): Promise<{ reply: string; actions: MaestroAction[]; cancels: CancelAction[]; ideias: IdeiaAction[]; questions: QuestionActions }> {
   const historyText = history
     .slice(-6)
     .map((h) => `${h.role === "user" ? "USUÁRIO" : "MAESTRO"}: ${h.text}`)
@@ -228,7 +247,7 @@ export async function askMaestro(
   const result = await deps.provider.run({ prompt, model: deps.model, effort: deps.effort, cwd: process.cwd(), onEvents: deps.onEvents, mcp: deps.mcp, takeover: deps.takeover });
   rememberLimits(deps.provider.id, result.limits);
   if (result.exitCode !== 0) throw new Error(`o provedor do Maestro respondeu exit ${result.exitCode}: ${result.text.slice(0, 200)}`);
-  return { reply: stripQuestions(stripActions(result.text)), questions: parseQuestions(result.text), actions: parseMaestroActions(result.text), ideias: parseIdeiaActions(result.text) };
+  return { reply: stripQuestions(stripActions(result.text)), questions: parseQuestions(result.text), actions: parseMaestroActions(result.text), cancels: parseCancelActions(result.text), ideias: parseIdeiaActions(result.text) };
 }
 
 export async function logMaestro(path: string, entry: { role: "user" | "maestro"; text: string }): Promise<void> {
