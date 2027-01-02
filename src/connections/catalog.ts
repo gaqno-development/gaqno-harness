@@ -2,13 +2,14 @@ import { activeEpicSource } from "../epic-source.js";
 import { getProvider } from "../providers.js";
 import { boardConnection } from "./board.js";
 import { CLI_AGENTS, cliAgentConnection } from "./cli-agents.js";
+import { institutionConnection } from "./institution.js";
 import { memoryConnection } from "./memory.js";
 import { ollamaConnection, openRouterConnection } from "./models.js";
 import { currentOrg } from "../org.js";
 import { pullsConnection } from "./pulls.js";
 import { isUsable, type Connection, type ConnectionGroup, type Health } from "./types.js";
 
-export const CONNECTIONS: Connection[] = [...CLI_AGENTS.map(cliAgentConnection), openRouterConnection, ollamaConnection, boardConnection, pullsConnection, ...(currentOrg() ? [] : [memoryConnection])];
+export const CONNECTIONS: Connection[] = [...CLI_AGENTS.map(cliAgentConnection), openRouterConnection, ollamaConnection, boardConnection, pullsConnection, institutionConnection, ...(currentOrg() ? [] : [memoryConnection])];
 
 export interface CheckedConnection {
   connection: Pick<Connection, "id" | "label" | "group">;

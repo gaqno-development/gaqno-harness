@@ -8,7 +8,7 @@ import { accessToken } from "./mcp-oauth.js";
 import { CATALOG_SOURCE, MCP_CATALOG } from "./mcp-catalog.js";
 import { ownServers, savedKeys } from "./mcp-own.js";
 import { isPublicName, learnNamed, learnSecrets } from "./secrets.js";
-import { discoverPlugins } from "./plugins.js";
+import { allPlugins } from "./institution.js";
 
 export interface OauthClient {
   clientId: string;
@@ -126,7 +126,7 @@ export async function discoverMcp(opts: { harnessDir: string; env?: NodeJS.Proce
     for (const [name, raw] of Object.entries(servers ?? {})) if (!found.has(name) && (raw?.command || raw?.url)) found.set(name, resolveServer(name, withoutClaudeSession(raw), source, env, root, keys[raw.keyring ?? name]));
   };
   const plugins: { source: string; root: string; servers: Record<string, RawServer> }[] = [];
-  for (const plugin of await discoverPlugins(join(home, ".claude"))) {
+  for (const plugin of await allPlugins(join(home, ".claude"))) {
     if (!plugin.enabled || !plugin.components.mcp) continue;
     const file = await readJson<{ mcpServers?: Record<string, RawServer> } & Record<string, RawServer>>(join(plugin.dir, ".mcp.json"));
     if (file) plugins.push({ source: `${plugin.name}${plugin.marketplace ? `@${plugin.marketplace}` : ""}`, root: plugin.dir, servers: file.mcpServers ?? file });

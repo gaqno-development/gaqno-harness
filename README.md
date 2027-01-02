@@ -91,6 +91,20 @@ As regras leem o texto do comando: um script que faça o mesmo por dentro não �
 
 `doctor --dry-run` só mostra, sem instalar nada; nesse modo, a versão nova do OpenCode e do Antigravity não é conferida. A saída é 1 enquanto houver algo que dependa de você.
 
+## Regras da instituição
+
+Em `/connect`, **Regras da instituição** liga um marketplace de plugins do Claude Code (`org/repositório`). Ele vale só para esta instância; com `--org`, cada organização tem o seu. O harness guarda uma cópia própria e funciona mesmo sem o Claude Code instalado.
+
+O que o marketplace traz passa a valer para **todos os agentes, em qualquer provedor**:
+
+| No marketplace | Claude Code | Codex, OpenCode e demais |
+|---|---|---|
+| Skills e agentes | como plugin | como arquivos: o pedido leva a lista com a descrição, e o agente lê os que o trabalho pede |
+| Servidores MCP | pelo `mcp:` do agente | pelo `mcp:` do agente |
+| Hooks e comandos | como plugin | não se aplicam |
+
+As regras se atualizam ao abrir o painel e no `/doctor`. Plugin que o seu Claude Code já tem ativo não entra duas vezes. Agente com `ferramentas: nao` não recebe as regras. Os hooks rodam nesta máquina: ligue só o marketplace da sua instituição.
+
 ## Várias organizações na mesma máquina
 
 O topo da tela mostra a organização das PRs e o quadro vinculados. Falta algum? Ele diz "sem organização" ou "sem quadro", e o `/connect` resolve.

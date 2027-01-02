@@ -5,7 +5,8 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { AiMemoryClient, aiMemoryBinary } from "./aimemory.js";
 import { memoryDataDir } from "./connections/memory-server.js";
-import { discoverPlugins, installPlugin } from "./plugins.js";
+import { allPlugins } from "./institution.js";
+import { installPlugin } from "./plugins.js";
 
 export interface DepsConfig {
   plugins?: string[];
@@ -81,7 +82,7 @@ async function findBinary(dir: string): Promise<string> {
 
 export const realHost = (): DepsHost => ({
   which: (cmd) => succeeds(cmd, ["--version"]),
-  plugins: async () => (await discoverPlugins()).flatMap((p) => [p.name, `${p.name}@${p.marketplace}`]),
+  plugins: async () => (await allPlugins()).flatMap((p) => [p.name, `${p.name}@${p.marketplace}`]),
   installPlugin,
   memoryReady: () => new AiMemoryClient().available(),
   memoryBinary: async () => Boolean(await aiMemoryBinary()),

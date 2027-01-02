@@ -18,6 +18,7 @@ const GROUPS: { group: ConnectionGroup; title: string; note: string }[] = [
   { group: "model", title: "MODELOS PARA CONVERSA", note: "opcionais" },
   { group: "board", title: "QUADRO", note: "de onde vêm os épicos" },
   { group: "pulls", title: "PULL REQUESTS", note: "opcional; de uma organização só" },
+  { group: "rules", title: "REGRAS DA INSTITUIÇÃO", note: "opcional; um marketplace de plugins, que vale para todos os agentes" },
   { group: "memory", title: "MEMÓRIA", note: "opcional" },
   { group: "tools", title: "FERRAMENTAS (MCP)", note: "em uso; as chaves ficam só nesta máquina" },
   { group: "catalog", title: "MAIS FERRAMENTAS", note: "opcionais, prontas para ligar com chave ou login no navegador" },

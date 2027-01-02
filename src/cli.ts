@@ -120,18 +120,23 @@ async function ownerOf(last: RunRecord): Promise<AgentEngine> {
   return agent && (last.takeover || last.provider === agent.provider) ? agent : last;
 }
 
-async function pluginRulesOf({ plugins: wanted }: AgentDef): Promise<string> {
-  if (!wanted?.length) return "";
-  const [{ discoverPlugins, resolvePluginDirs }, { pluginRules }] = await Promise.all([import("./plugins.js"), import("./plugin-rules.js")]);
-  return pluginRules(resolvePluginDirs(await discoverPlugins(), wanted).dirs);
+async function agentPlugins({ plugins, toolless }: Pick<AgentDef, "plugins" | "toolless">, provider: string): Promise<import("./institution.js").AgentPlugins> {
+  return toolless ? { dirs: [], missing: [] } : (await import("./institution.js")).pluginsFor(plugins, provider);
 }
+
+async function refreshInstitution(): Promise<void> {
+  const { institutionIsBehind, updateInstitution } = await import("./institution.js");
+  if (await institutionIsBehind()) await updateInstitution();
+}
+
+const rulesAsText = async (dirs: string[]): Promise<string> => (await import("./plugin-rules.js")).pluginRules(dirs);
 
 const switching = {
   pick: async (last: RunRecord) => providerFor(await ownerOf(last), undefined, true),
   brief: async (last: RunRecord, text: string) => {
     const agent = await loadAgent(join(HARNESS_DIR, "agents"), last.agent);
     const skills = await Promise.all(agent.skills.map((s) => loadSkill(join(HARNESS_DIR, "skills"), s)));
-    const rules = await pluginRulesOf(agent);
+    const rules = await rulesAsText((await agentPlugins(agent, "")).dirs);
     return assemblePrompt(agent.prompt, skills, `${text}\n\n${rules ? `${rules}\n\n` : ""}${memoryBlock(await loadLessons(RUNS_DIR, agent.name))}`);
   },
 };
@@ -143,16 +148,12 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
   const body = mode === "dispatch" ? buildBrief(task) : task;
   const chosen = opts.provider || opts.model || opts.dryRun;
   const { provider, model, effort, takeover } = chosen ? { provider: getProvider(opts.provider ?? agent.provider), model: opts.model ?? agent.model, effort: opts.provider && opts.provider !== agent.provider ? undefined : agent.effort, takeover: false } : await providerFor(agent);
-  const rules = provider.id === "claude-code" ? "" : await pluginRulesOf(agent);
+  const readsPlugins = provider.id === "claude-code";
+  const plugins = await agentPlugins(agent, provider.id);
+  if (readsPlugins && plugins.missing.length && !opts.quiet) console.error(`[harness] plugin(s) não instalado(s), seguindo sem: ${plugins.missing.join(", ")}`);
+  const rules = readsPlugins ? "" : await rulesAsText(plugins.dirs);
   const request = opts.prompt ?? [body, opts.context].filter(Boolean).join("\n\n");
   const prompt = assemblePrompt(agent.prompt, skillTexts, [request, rules, memoryBlock(await loadLessons(RUNS_DIR, agent.name))].filter(Boolean).join("\n\n"));
-  let pluginDirs: string[] | undefined;
-  if (agent.plugins?.length && provider.id === "claude-code") {
-    const { discoverPlugins, resolvePluginDirs } = await import("./plugins.js");
-    const resolved = resolvePluginDirs(await discoverPlugins(), agent.plugins);
-    pluginDirs = resolved.dirs;
-    if (resolved.missing.length && !opts.quiet) console.error(`[harness] plugin(s) não instalado(s), seguindo sem: ${resolved.missing.join(", ")}`);
-  }
 
   const mcp = await mcpAccess(agent.mcp);
 
@@ -180,7 +181,7 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     task,
     prompt,
     cwd: opts.cwd ?? process.cwd(),
-    pluginDirs,
+    pluginDirs: readsPlugins ? plugins.dirs : undefined,
     mcp,
     takeover,
     toolless: agent.toolless,
@@ -657,8 +658,8 @@ async function maestroAnswer(
   } catch {
   }
   try {
-    const { discoverPlugins, pluginsContext } = await import("./plugins.js");
-    context += pluginsContext(await discoverPlugins());
+    const [{ allPlugins }, { pluginsContext }] = await Promise.all([import("./institution.js"), import("./plugins.js")]);
+    context += pluginsContext(await allPlugins());
   } catch {
   }
   try {
@@ -840,9 +841,7 @@ async function loadWorkdirs(): Promise<Record<string, string>> {
 
 async function agentPluginDirs(record: RunRecord): Promise<string[] | undefined> {
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), record.agent).catch(() => undefined);
-  if (!agent?.plugins?.length) return undefined;
-  const { discoverPlugins, resolvePluginDirs } = await import("./plugins.js");
-  return resolvePluginDirs(await discoverPlugins(), agent.plugins).dirs;
+  return agent && (await agentPlugins(agent, "claude-code")).dirs;
 }
 
 let mcpHub: { pool: import("./mcp.js").McpPool; path?: string; close: () => void } | undefined;
@@ -912,7 +911,7 @@ async function printConnections(): Promise<void> {
 }
 
 async function runDoctor(repair: boolean): Promise<void> {
-  const [{ diagnose, LOCAL_SECTIONS, needsPerson, renderDiagnosis }, { connectionsAnswer, dependenciesAreInstalled }, { checkAll }, { ensureDeps }, { hubPath }, { memoryAnswers }, { harnessIsCurrent, programsAreCurrent }] = await Promise.all([
+  const [{ diagnose, LOCAL_SECTIONS, needsPerson, renderDiagnosis }, { connectionsAnswer, dependenciesAreInstalled }, { checkAll }, { ensureDeps }, { hubPath }, { memoryAnswers }, { harnessIsCurrent, programsAreCurrent }, { institutionIsCurrent }] = await Promise.all([
     import("./doctor/index.js"),
     import("./doctor/environment.js"),
     import("./connections/catalog.js"),
@@ -920,6 +919,7 @@ async function runDoctor(repair: boolean): Promise<void> {
     import("./mcp-hub.js"),
     import("./doctor/memory.js"),
     import("./doctor/updates.js"),
+    import("./doctor/institution.js"),
   ]);
   const sections = [
     ...LOCAL_SECTIONS,
@@ -928,6 +928,7 @@ async function runDoctor(repair: boolean): Promise<void> {
     { title: "Dependências", check: dependenciesAreInstalled(() => harnessJson("deps.json"), ensureDeps) },
   ];
   const updates = [
+    { title: "Regras", check: institutionIsCurrent },
     { title: "Programas", check: programsAreCurrent() },
     { title: "Harness", check: harnessIsCurrent(dirname(PKG_HARNESS), { openPanel: process.env[INSIDE_PANEL] === "1" ? process.ppid : undefined }) },
   ];
@@ -966,6 +967,7 @@ async function openDashboard(): Promise<void> {
         const { RESTART_NOTE } = await import("./restart.js");
         const note = process.env[RESTART_NOTE];
         delete process.env[RESTART_NOTE];
+        void refreshInstitution().catch(() => undefined);
         const back = process.env.HARNESS_RESUME === "0" ? [] : await team.reopen();
         const returned = back.length ? `↻ ${back.length} interrompido(s) no último fechamento voltaram: ${back.join(", ")}` : undefined;
         return [note, returned].filter(Boolean).join(" · ") || undefined;
@@ -1450,7 +1452,7 @@ async function main() {
         console.log(result.ok ? `✓ ${result.detail}` : `✗ ${result.detail}`);
         if (!result.ok) process.exitCode = 1;
       } else {
-        console.log(pluginsMod.renderPlugins(await pluginsMod.discoverPlugins()));
+        console.log(pluginsMod.renderPlugins(await (await import("./institution.js")).allPlugins()));
       }
       break;
     }

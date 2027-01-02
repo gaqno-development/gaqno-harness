@@ -49,7 +49,9 @@ async function inventory(dir: string): Promise<PluginComponents> {
   return { commands, agents, skills, hooks, mcp, mods };
 }
 
-async function loadPlugin(dir: string, marketplace: string | undefined, enabled: boolean): Promise<ClaudePlugin | null> {
+export const pluginId = ({ name, marketplace }: Pick<ClaudePlugin, "name" | "marketplace">): string => `${name}@${marketplace ?? ""}`;
+
+export async function loadPlugin(dir: string, marketplace: string | undefined, enabled: boolean): Promise<ClaudePlugin | null> {
   const manifest = (await readJson(join(dir, ".claude-plugin", "plugin.json"))) as { name?: string; version?: string; description?: string } | undefined;
   if (!manifest?.name) return null;
   return {
@@ -137,6 +139,13 @@ export interface Marketplace {
   plugins: MarketplacePlugin[];
 }
 
+type MarketplaceSource = { source?: string; repo?: string; url?: string };
+
+export async function knownMarketplaces(claudeDir: string = join(homedir(), ".claude")): Promise<Record<string, string>> {
+  const known = ((await readJson(join(claudeDir, "plugins", "known_marketplaces.json"))) ?? {}) as Record<string, { source?: MarketplaceSource }>;
+  return Object.fromEntries(Object.entries(known).flatMap(([name, { source }]) => (source?.repo ?? source?.url ? [[name, (source?.repo ?? source?.url)!]] : [])));
+}
+
 export async function discoverMarketplaces(claudeDir: string = join(homedir(), ".claude")): Promise<Marketplace[]> {
   const known = (await readJson(join(claudeDir, "plugins", "known_marketplaces.json"))) as Record<string, { installLocation?: string }> | undefined;
   if (!known) return [];
@@ -212,5 +221,5 @@ export function pluginsContext(plugins: ClaudePlugin[]): string {
       return `${p.name}@${p.marketplace ?? "?"}${bits.length ? ` (${bits.join(", ")})` : ""}`;
     })
     .join("; ");
-  return `\n\nPLUGINS DO CLAUDE CODE ATIVOS NESTA MÁQUINA (valem pros agentes via claude-code): ${summary}.`;
+  return `\n\nPLUGINS ATIVOS (os da instituição valem para os agentes de qualquer provedor; os demais, via claude-code): ${summary}.`;
 }
