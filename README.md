@@ -93,6 +93,8 @@ As regras leem o texto do comando: um script que faça o mesmo por dentro não �
 
 ## Várias organizações na mesma máquina
 
+O topo da tela mostra a organização das PRs e o quadro vinculados. Falta algum? Ele diz "sem organização" ou "sem quadro", e o `/connect` resolve.
+
 `--org <nome>` abre o harness com conexões, quadros, papéis e histórico só daquela organização:
 
 ```bash

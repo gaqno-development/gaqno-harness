@@ -173,7 +173,7 @@ function treeBody(data: TuiData, state: TuiState, now: number, fullWidth: number
   const card = nodes.find((n) => n.runs.some((r) => r.id === chosen?.id));
   const { lead, direct } = epicRuns(tree.unassigned);
   const flowRuns = card ? [...lead, ...card.runs] : data.records.filter((r) => r.epic === key);
-  const lines: string[] = chosen || data.flow?.length ? flowLines(card?.issue.key ?? key, flowRuns, data.flow, state.maestroPending > 0, now, state.frame, width, height < 32) : [];
+  const lines: string[] = chosen || data.flow?.length ? flowLines({ title: card?.issue.key ?? key, runs: flowRuns, stages: data.flow, maestroBusy: state.maestroPending > 0, now, frame: state.frame }, width, height) : [];
   const place = (r: RunRecord, block: string[]) => {
     agents.push({ id: r.id, line: lines.length });
     lines.push(...block);

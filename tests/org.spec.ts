@@ -70,4 +70,14 @@ describe("o nome da organização na tela", () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it("o topo diz a organização e o quadro vinculados, e o que falta vincular", () => {
+    for (const [width, height] of [[130, 40], [100, 24], [80, 24]]) {
+      const draw = (linked: { org?: string; board?: string }) => header("agentes", { records: [], linked }, width, height, 0);
+      expect(draw({ org: "acme", board: "Jira acme PROJX" }).join("\n")).toContain("organização acme · Jira acme PROJX");
+      expect(draw({}).join("\n")).toContain("sem organização: /connect · sem quadro: /connect");
+      for (const line of draw({ org: "a".repeat(200) })) expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+      expect(draw({}).length).toBe(header("agentes", { records: [] }, width, height, 0).length);
+    }
+  });
 });

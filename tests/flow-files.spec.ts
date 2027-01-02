@@ -43,11 +43,18 @@ describe("fluxo dos agentes", () => {
     expect(() => parseFlow('[{"etapa":1}]')).toThrow("esperado");
   });
   it("caixas quando cabem, uma linha quando não cabem", () => {
-    const wide = flowLines("E-2", [run({})], STAGES, false, NOW, 0, 120);
+    const draw = (width: number, height: number, runs = [run({})], frame = 0) => flowLines({ title: "E-2", runs, stages: STAGES, maestroBusy: false, now: NOW, frame }, width, height);
+    const wide = draw(120, 40);
     expect(wide.join("\n")).toMatch(/PRODUTO +ENGENHARIA/);
     expect(new Set(wide.slice(2, 6).map(visibleWidth)).size).toBe(1);
-    const narrow = flowLines("E-2", [run({})], STAGES, false, NOW, 0, 60);
-    expect(narrow[1]).toContain("✓ maestro ─▶ ○ po ─▶ ✓ dev");
+    const narrow = draw(60, 60);
+    expect(narrow.join("\n").match(/╭/g)).toHaveLength(5);
+    expect(narrow.join("\n")).toContain("╰─▶│");
+    expect(Math.max(...narrow.map(visibleWidth))).toBeLessThanOrEqual(60);
+    expect(draw(60, 24)[1]).toContain("✓ maestro ─▶ ○ po ─▶ ✓ dev");
+    const working = [run({ status: "running" })];
+    const plain = (lines: string[]) => lines.map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").replace(/[⠀-⣿]/g, "*"));
+    expect(plain(draw(120, 40, working, 1))).toEqual(plain(draw(120, 40, working, 4)));
   });
 });
 

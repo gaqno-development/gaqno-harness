@@ -82,7 +82,7 @@ it("enquanto espera a vez, a tela conta e a Atenção não cobra; esgotou, cobra
   const now = Date.parse("2026-12-30T10:31:00.000Z");
   const waiting = rec({ exitCode: TIMED_OUT_EXIT, retry: { at: now + 42_000, n: 2, max: 5 } });
   expect(attentionItems({ records: [waiting] }, now)).toEqual([]);
-  expect(flowLines("E-1", [waiting], undefined, false, now, 0, 120).join("\n")).toMatch(/↻[\s\S]*retoma em 42s \(2\/5\)/);
+  expect(flowLines({ title: "E-1", runs: [waiting], maestroBusy: false, now, frame: 0 }, 120, 40).join("\n")).toMatch(/↻[\s\S]*retoma em 42s \(2\/5\)/);
   expect(attentionItems({ records: [waiting, rec({ id: "r1", continues: "r0", exitCode: 0 })] }, now + 60_000)).toEqual([]);
   expect(attentionItems({ records: [rec()] }, now)).toHaveLength(1);
 });

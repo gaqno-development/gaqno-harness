@@ -1,5 +1,6 @@
 import { accent } from "../theme.js";
 import { PULSE, SPINNER } from "./format.js";
+import { moveGlow } from "./glow.js";
 
 export const STEP_MS = 100;
 const PULSE_STEPS = 3;
@@ -20,7 +21,7 @@ export function animateLines(lines: string[], frame: number): Map<number, string
   if (!spin || !pulse) return changed;
   lines.forEach((line, i) => {
     if (!line.includes("\x1b")) return;
-    const next = line.replace(spin, accent(spinnerAt(frame))).replace(pulse, accent(pulseAt(frame)));
+    const next = moveGlow(line, frame).replace(spin, accent(spinnerAt(frame))).replace(pulse, accent(pulseAt(frame)));
     if (next !== line) changed.set(i, next);
   });
   return changed;

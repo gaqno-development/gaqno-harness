@@ -39,6 +39,7 @@ export interface TuiData {
   hidden?: string[];
   dismissed?: string[];
   priorities?: Record<string, number>;
+  linked?: import("./brand.js").LinkedPlaces;
   revisor?: RevisorData;
   deps?: import("../deps.js").DepStatus[];
   mcp?: import("../mcp.js").McpStatus[];
