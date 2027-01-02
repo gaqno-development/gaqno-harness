@@ -72,7 +72,7 @@ it("conectar o Jira pergunta o projeto; trocar o token mantém o escolhido", asy
   vi.resetModules();
   const { boardConnection: board } = await import("../src/connections/board.js");
   const { loadConfig } = await import("../src/config.js");
-  vi.stubGlobal("fetch", async (url: string) => new Response(JSON.stringify(String(url).includes("/project/search") ? { values: [{ key: "ABC", name: "Meu app" }, { key: "XYZ", name: "Outro" }] } : { displayName: "Pessoa" })));
+  vi.stubGlobal("fetch", async (url: string) => new Response(JSON.stringify(String(url).includes("/project/search") ? { values: [{ key: "ABC", name: "Meu app" }, { key: "XYZ", name: "Outro" }] } : String(url).includes("/mypermissions") ? { permissions: Object.fromEntries(["BROWSE_PROJECTS", "CREATE_ISSUES", "TRANSITION_ISSUES", "ADD_COMMENTS"].map((key) => [key, { havePermission: true }])) } : { displayName: "Pessoa" })));
   const connect = async (...answers: string[]) => {
     const next = async () => answers.shift() ?? "";
     const terminal = { say: () => {}, ask: next, askSecret: next, confirm: async () => true, run: async () => 0 } satisfies Terminal;
