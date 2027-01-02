@@ -9,7 +9,7 @@ import { boardKeys } from "./board-view.js";
 import { measurePanel } from "./panels.js";
 import { applyDetailKey, detailUi, type RunDecision } from "./detail-state.js";
 import { detailScroll } from "./detail-view.js";
-import { attentionItems, cancelTargets } from "./attention.js";
+import { attentionItems, attentionScroll, cancelTargets } from "./attention.js";
 import type { CompletionSource } from "./complete.js";
 import { renderTui } from "./render.js";
 import { animateLines, clockFrame, STEP_MS } from "./animate.js";
@@ -424,6 +424,7 @@ export async function runTui(
         attentionKeys: queue.map((item) => item.epicKey),
         attentionApprovals: queue.map((item) => (item.kind === "approval" ? item.id : undefined)),
         attentionQuestions: queue.map((item) => (item.kind === "question" ? data.questions?.find((q) => q.id === item.id) : undefined)),
+        attentionScroll: state.view === "attention" ? attentionScroll(data, state, Date.now(), size.cols, size.rows) : undefined,
         ideias: data.ideias,
         logs: data.logs,
         mcpCount: data.mcp?.length,

@@ -75,6 +75,10 @@ Cada rodada de um agente tem 30 minutos. Quem é cortado pelo prazo, ou cai com 
 
 **Acabou a cota do provedor.** O trabalho passa para outro provedor conectado que tenha cota e mexa na máquina (Claude Code e Codex; OpenRouter e Ollama só conversam, então não assumem). Quem assume recebe o papel do agente, a tarefa, o que já foi respondido e o caminho das transcrições. Quando a cota volta, a próxima rodada retorna ao provedor do agente, na conversa original. Com todos sem cota, a tela mostra `↻ retoma em 1h 20m` e o agente volta sozinho quando o primeiro renovar; `x` cancela a espera. Se faltam mais de 6 horas, a falha sobe para você. Vale para o time, os coordenadores e o Maestro. No lugar de outro provedor, o Codex roda com `--sandbox workspace-write`. `HARNESS_FALLBACK=0` desliga a troca, e fica só a espera.
 
+## Aba Atenção
+
+O item escolhido com `↑`/`↓` abre com o texto inteiro embaixo da linha: a pergunta, o pedido de permissão ou o motivo da falha. Texto maior que a tela rola com `PgUp`/`PgDn`, e a linha `linhas 1-9 de 40` diz onde você está.
+
 ## Fechar e abrir de novo
 
 Sair interrompe os agentes, mas quem trabalhava num épico **volta sozinho** quando o harness abre: cada um retoma a própria conversa, com o coordenador do épico no comando. Vale também se a janela foi fechada à força ou se a cota tinha acabado. Quem ainda **esperava a vez** e as notícias que o coordenador não tinha lido ficam em `.harness/pendentes/`: na volta, ele recebe a lista e despacha de novo o que ainda valer. Não volta quem você cancelou, quem já foi substituído por outro run no mesmo card, nem trabalho de mais de 24 horas. `HARNESS_RESUME=0` desliga.
