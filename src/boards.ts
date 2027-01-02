@@ -71,11 +71,20 @@ export async function readBoardsFile(opts: { harnessDir?: string; userPath: stri
   if (!existsSync(path)) {
     const from = opts.legacy.find((p) => existsSync(p));
     if (from) {
-      await mkdir(dirname(path), { recursive: true });
+      const legacy = await readFile(from);
       const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-      await writeFile(tmp, await readFile(from));
-      // link no lugar de rename: tão atômico quanto, e falha (EEXIST) em vez de sobrescrever quem gravou antes.
-      await link(tmp, path).catch((err: NodeJS.ErrnoException) => { if (err.code !== "EEXIST") throw err; }).finally(() => unlink(tmp).catch(() => {}));
+      try {
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(tmp, legacy);
+        // link no lugar de rename: tão atômico quanto, e falha (EEXIST) em vez de sobrescrever quem gravou antes.
+        await link(tmp, path).catch((err: NodeJS.ErrnoException) => { if (err.code !== "EEXIST") throw err; });
+      } catch (err) {
+        // Sem poder gravar a config (pasta sem permissão, disco sem hardlink...), o legado ainda serve.
+        process.stderr.write(`aviso: boards.json não foi copiado para ${path} (${(err as NodeJS.ErrnoException).code ?? (err as Error).message}); lendo ${from}\n`);
+        return { text: legacy.toString("utf8"), path: from };
+      } finally {
+        await unlink(tmp).catch(() => {});
+      }
     }
   }
   return { text: await readFile(path, "utf8").catch(() => ""), path };

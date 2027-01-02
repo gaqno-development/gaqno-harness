@@ -41,7 +41,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 const LOCAL_HARNESS = resolve(process.cwd(), "harness");
 const PKG_HARNESS = resolve(dirname(fileURLToPath(import.meta.url)), "..", "harness");
-const HARNESS_DIR = resolve(process.env.HARNESS_DIR ?? (existsSync(LOCAL_HARNESS) ? LOCAL_HARNESS : PKG_HARNESS));
+const HARNESS_DIR = resolve(process.env.HARNESS_DIR || (existsSync(LOCAL_HARNESS) ? LOCAL_HARNESS : PKG_HARNESS));
 const RUNS_DIR = resolve(process.env.HARNESS_RUNS_DIR ?? join(process.cwd(), ".harness", "runs"));
 /** As perguntas do Maestro que esperam o usuário. */
 const QUESTIONS_PATH = join(RUNS_DIR, "..", "perguntas.json");
@@ -222,7 +222,7 @@ const EPICS_PATH = join(RUNS_DIR, "..", "epicos.json");
 /** boards.json: $HARNESS_DIR se definido, senão ~/.config/gaqno-harness (migra o legado de ./harness ou do pacote na primeira leitura). */
 const boardsFile = async () => {
   const { readBoardsFile, userBoardsPath } = await import("./boards.js");
-  return readBoardsFile({ harnessDir: process.env.HARNESS_DIR && HARNESS_DIR, userPath: userBoardsPath(), legacy: [join(LOCAL_HARNESS, "boards.json"), join(PKG_HARNESS, "boards.json")] });
+  return readBoardsFile({ harnessDir: process.env.HARNESS_DIR ? HARNESS_DIR : undefined, userPath: userBoardsPath(), legacy: [join(LOCAL_HARNESS, "boards.json"), join(PKG_HARNESS, "boards.json")] });
 };
 const boardsText = async () => (await boardsFile()).text;
 
