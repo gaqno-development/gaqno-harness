@@ -723,7 +723,7 @@ async function tuiCommand(line: string): Promise<import("./tui.js").CommandResul
       interactive: true,
       run: async () => {
         const { spawnSync } = await import("node:child_process");
-        spawnSync(process.execPath, [process.argv[1], ...argv], { stdio: "inherit", cwd: process.cwd(), env: process.env });
+        spawnSync(process.execPath, [process.argv[1], ...argv], { stdio: "inherit", cwd: process.cwd(), env: { ...process.env, [INSIDE_PANEL]: "1" } });
         return "comando interativo concluído — de volta ao board";
       },
     };
@@ -894,6 +894,16 @@ async function printConnections(): Promise<void> {
   console.log(connectionReport(await checkAll()));
 }
 
+/** Marca o comando que o painel abriu por cima dele: ao terminar, a pessoa já volta para lá. */
+const INSIDE_PANEL = "HARNESS_INSIDE_PANEL";
+
+/** A tela de conexões e, se a pessoa pedir, o painel em seguida. */
+async function connectThenOpen(): Promise<void> {
+  const { runConnect } = await import("./tui/connect/app.js");
+  const insidePanel = process.env[INSIDE_PANEL] === "1";
+  if ((await runConnect({ insidePanel })) === "panel" && !insidePanel) await openDashboard();
+}
+
 /** O destino de quem abre o harness: o dashboard TUI (ou o board estático sem TTY). */
 async function openDashboard(): Promise<void> {
   if (process.stdout.isTTY) {
@@ -1053,9 +1063,8 @@ async function main() {
   if (!cmd) {
     const { readyLocally } = await import("./connections/catalog.js");
     if (!process.stdin.isTTY) return printConnections();
-    if (!(await readyLocally())) await (await import("./tui/connect/app.js")).runConnect({ leaveLabel: "abrir o painel" });
-    await openDashboard();
-    return;
+    if (await readyLocally()) return openDashboard();
+    return connectThenOpen();
   }
 
   switch (cmd) {
@@ -1489,7 +1498,7 @@ async function main() {
     }
     case "connect": {
       if (!process.stdin.isTTY) return printConnections();
-      await (await import("./tui/connect/app.js")).runConnect({ leaveLabel: "sair" });
+      await connectThenOpen();
       break;
     }
     case "tracker": {

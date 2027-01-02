@@ -23,7 +23,7 @@ export interface ConnectState {
 }
 
 /** O que a pessoa pediu, sem dizer como se faz. */
-export type Intent = { type: "step"; step: Step } | { type: "test" } | { type: "refresh" } | { type: "leave" } | { type: "quit" };
+export type Intent = { type: "step"; step: Step } | { type: "test" } | { type: "refresh" } | { type: "panel" } | { type: "leave" } | { type: "quit" };
 
 export const initialConnectState = (connections: Connection[]): ConnectState => ({ rows: connections.map((connection) => ({ connection })), selected: 0, moved: false });
 
@@ -67,6 +67,7 @@ const KEYS: Record<string, (state: ConnectState) => { state: ConnectState; inten
   m: (state) => ({ state, intent: stepIntent(configureOf(selectedRow(state))) }),
   x: (state) => ({ state, intent: stepIntent(removalOf(selectedRow(state))) }),
   r: (state) => ({ state: { ...state, error: undefined }, intent: { type: "refresh" } }),
+  p: (state) => ({ state, intent: { type: "panel" } }),
   "\u001b": (state) => ({ state, intent: { type: "leave" } }),
   "\u0003": (state) => ({ state, intent: { type: "quit" } }),
 };

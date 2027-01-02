@@ -10,9 +10,12 @@ const ENTER_SCREEN = "\x1b[?1049h\x1b[?25l\x1b[?7l";
 const LEAVE_SCREEN = "\x1b[?7h\x1b[?25h\x1b[?1049l";
 const FRAME_MS = 90;
 
+/** Para onde a pessoa quis ir. */
+export type Destination = "panel" | "exit";
+
 interface ConnectOptions {
-  /** O que acontece ao sair, na voz da tela: "abrir o painel", "sair". */
-  leaveLabel: string;
+  /** Aberta de dentro do painel: sair já é voltar para ele. */
+  insidePanel?: boolean;
   connections?: Connection[];
   terminal?: Terminal;
 }
@@ -22,23 +25,24 @@ class ConnectApp {
   private state: ConnectState;
   private frame = 0;
   private timer?: NodeJS.Timeout;
-  private finish: () => void = () => {};
+  private finish: (to: Destination) => void = () => {};
 
   constructor(
-    private readonly leaveLabel: string,
+    private readonly insidePanel: boolean,
     connections: Connection[],
     private readonly terminal: Terminal,
   ) {
     this.state = initialConnectState(connections);
   }
 
-  async run(): Promise<void> {
-    const left = new Promise<void>((resolve) => (this.finish = resolve));
+  async run(): Promise<Destination> {
+    const left = new Promise<Destination>((resolve) => (this.finish = resolve));
     emitKeypressEvents(process.stdin);
     this.open();
     this.checkAll();
-    await left;
+    const destination = await left;
     this.close();
+    return destination;
   }
 
   private open(): void {
@@ -61,7 +65,7 @@ class ConnectApp {
 
   private readonly draw = (): void => {
     const size = { width: process.stdout.columns || 100, height: process.stdout.rows || 30 };
-    const screen = renderConnect(this.state, this.frame++, size, this.leaveLabel);
+    const screen = renderConnect(this.state, this.frame++, size, this.insidePanel);
     process.stdout.write(`\x1b[H${screen.split("\n").join("\x1b[K\n")}\x1b[K\x1b[J`);
   };
 
@@ -81,7 +85,8 @@ class ConnectApp {
     if (intent.type === "step") void this.takeStep(row, intent.step);
     if (intent.type === "test") void this.test(row);
     if (intent.type === "refresh") this.checkAll();
-    if (intent.type === "leave") this.finish();
+    if (intent.type === "panel") this.finish("panel");
+    if (intent.type === "leave") this.finish("exit");
     if (intent.type === "quit") {
       this.close();
       process.kill(process.pid, "SIGINT"); // o harness encerra em ordem, como em qualquer tela
@@ -117,4 +122,4 @@ class ConnectApp {
   }
 }
 
-export const runConnect = ({ leaveLabel, connections = CONNECTIONS, terminal = new ProcessTerminal() }: ConnectOptions): Promise<void> => new ConnectApp(leaveLabel, connections, terminal).run();
+export const runConnect = ({ insidePanel = false, connections = CONNECTIONS, terminal = new ProcessTerminal() }: ConnectOptions = {}): Promise<Destination> => new ConnectApp(insidePanel, connections, terminal).run();

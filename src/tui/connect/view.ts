@@ -39,10 +39,10 @@ function logo({ width, height }: ScreenSize): string[] {
   return [``, ...(width > LOGO_WIDTH ? logoLines() : compactLogoLines()), ``];
 }
 
-function summary(state: ConnectState, spin: string): string {
+function summary(state: ConnectState, spin: string, insidePanel: boolean): string {
   if (state.rows.some((row) => !row.health)) return `${accent(spin)} ${muted("verificando as conexões…")}`;
   const missing = missingEssentials(state.rows);
-  return missing.length ? warn(`Falta conectar ${missing.join(" e ")}.`) : ok("Pronto para trabalhar.");
+  return missing.length ? warn(`Falta conectar ${missing.join(" e ")}.`) : ok(insidePanel ? "Pronto para trabalhar." : "Pronto para trabalhar. Aperte p para abrir o painel.");
 }
 
 function rowLine({ connection, health }: ConnectRow, isSelected: boolean, spin: string, width: number): string {
@@ -88,7 +88,7 @@ function panelLines(state: ConnectState, spin: string, width: number): string[] 
   return Array.from({ length: PANEL_HEIGHT }, (_, i) => lines[i] ?? "");
 }
 
-function hints(state: ConnectState, leaveLabel: string): string[] {
+function hints(state: ConnectState, insidePanel: boolean): string[] {
   const row = selectedRow(state);
   const step = nextStepOf(row);
   const configure = configureOf(row);
@@ -100,15 +100,15 @@ function hints(state: ConnectState, leaveLabel: string): string[] {
     ...(configure ? [`m: ${configure.label}`] : []),
     ...(removal ? [`x: ${removal.label}`] : []),
     "r: verificar de novo",
-    `Esc: ${leaveLabel}`,
+    ...(insidePanel ? ["Esc: voltar ao painel"] : ["p: abrir o painel", "Esc: sair"]),
   ];
 }
 
-export function renderConnect(state: ConnectState, frame: number, size: ScreenSize, leaveLabel: string): string {
+export function renderConnect(state: ConnectState, frame: number, size: ScreenSize, insidePanel = false): string {
   const width = Math.max(20, size.width - 2);
   const spin = SPINNER[frame % SPINNER.length];
-  const head = [...logo(size), ...wrapItems([bold("CONEXÕES"), summary(state, spin)], width).map((line) => clip(line, width)), ``];
-  const foot = [...panelLines(state, spin, width), ...wrapItems(hints(state, leaveLabel), width).map(dim)];
+  const head = [...logo(size), ...wrapItems([bold("CONEXÕES"), summary(state, spin, insidePanel)], width).map((line) => clip(line, width)), ``];
+  const foot = [...panelLines(state, spin, width), ...wrapItems(hints(state, insidePanel), width).map(dim)];
   const body = groupLines(state, spin, width);
   const room = Math.max(1, size.height - head.length - foot.length);
   const at = body.findIndex((line) => line.includes("❯"));
