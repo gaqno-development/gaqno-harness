@@ -1,6 +1,8 @@
 import type { HarnessRun } from "../contract.js";
 import { accent, bold, danger, muted, padEndVisible, selected as selectedStyle, visibleWidth, warn } from "../theme.js";
+import { overSoftLimit, QUOTA_SOFT_LIMIT } from "../failover.js";
 import { lastMessage } from "../tree.js";
+import { latestLimits } from "../usage.js";
 import { runOutcome, STEP_TIMEOUT_MS, type RunRecord } from "../types.js";
 import { fmtDuration, heartbeat, heartbeatLabel, retryLabel, SPINNER } from "./format.js";
 import { dockLines, workingLine } from "./dock.js";
@@ -11,11 +13,12 @@ import { scrollWindow, type ScrollState } from "./scroll.js";
 import { clip, fit, oneLine, wrapItems } from "./text.js";
 import type { CancelTarget, TuiData, TuiState } from "./state.js";
 
+const WINDOW_NAME = { five_hour: "janela de 5 horas", seven_day: "janela de 7 dias" } as const;
 const FAILURE_WINDOW_MS = 24 * 60 * 60_000;
 const ACTIVE_V2 = new Set(["queued", "planning", "running", "verifying"]);
 
 export interface AttentionItem {
-  kind: "permission" | "question" | "approval" | "stuck" | "failure";
+  kind: "permission" | "question" | "approval" | "stuck" | "failure" | "quota";
   id: string;
   /** O épico (ou card) que o Enter abre; ausente quando o run não tem épico. */
   epicKey?: string;
@@ -73,7 +76,16 @@ export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "quest
   ].filter((item) => !seen.has(item.id));
   const permissions = (data.permissions ?? []).map((p): AttentionItem => ({ kind: "permission", id: p.key, epicKey: p.epic, title: `${p.agent} pede para usar ${p.toolName}`, detail: p.description || "Enter mostra o pedido inteiro", text: p.description, since: p.since }));
   const questions = (data.questions ?? []).map((q): AttentionItem => ({ kind: "question", id: q.id, epicKey: q.key, title: q.text, text: q.text, detail: "s: sim · n: não · Enter: escrever a resposta", since: q.ts }));
-  return [...permissions, ...questions.sort(oldestFirst), ...approvals.sort(oldestFirst), ...stuck.sort(oldestFirst), ...failures.sort(oldestFirst).reverse()];
+  const quota = [...latestLimits(data.records, now)].flatMap(([provider, limits]) =>
+    overSoftLimit(provider, data.records, now).map((w): AttentionItem => ({
+      kind: "quota",
+      id: `quota:${provider}:${w.id}`,
+      title: `${provider} em ${Math.round(w.used * 100)}% da ${WINDOW_NAME[w.id]}`,
+      detail: `despachos novos dos agentes dele vão para outro provedor conectado abaixo de ${Math.round(QUOTA_SOFT_LIMIT * 100)}%, se houver`,
+      since: new Date(limits.at).toISOString(),
+    })),
+  );
+  return [...permissions, ...questions.sort(oldestFirst), ...approvals.sort(oldestFirst), ...stuck.sort(oldestFirst), ...failures.sort(oldestFirst).reverse(), ...quota];
 }
 
 /** Os runs do épico, rodando ou à espera de nova tentativa, que a tecla x pode cancelar, o mais recente primeiro. */
@@ -102,6 +114,7 @@ const GROUPS: { kind: AttentionItem["kind"]; title: string }[] = [
   { kind: "approval", title: "ESPERANDO A SUA APROVAÇÃO" },
   { kind: "stuck", title: "EMPACADOS" },
   { kind: "failure", title: "FALHAS DAS ÚLTIMAS 24H" },
+  { kind: "quota", title: "PROVEDOR PERTO DO LIMITE DO PLANO" },
 ];
 /** Linhas que o pé nunca perde: a situação, o campo entre réguas e os atalhos. */
 const MIN_DOCK = 6;
@@ -132,7 +145,7 @@ function layout(data: TuiData, state: TuiState, now: number, fullWidth: number, 
   const text = chosen ? fullText(chosen, titleWidth, width) : [];
   // O texto escolhido tem a vez: a conversa do pé só ocupa o que sobrar.
   const wanted = Math.min(items.length * 2 + GROUPS.length * 2 + text.length, height - head.length - MIN_DOCK);
-  const keys = chosen?.kind === "failure" ? ["r: refazer", "d: dispensar", "D: dispensar todas"] : ["s/n: responder sim ou não"];
+  const keys = chosen?.kind === "failure" ? ["r: refazer", "d: dispensar", "D: dispensar todas"] : chosen?.kind === "quota" ? [] : ["s/n: responder sim ou não"];
   const hints = (reading: boolean) => wrapItems([...(reading ? ["PgUp/PgDn: ler o resto"] : []), "↑/↓: escolher", "Enter: abrir", ...keys, "Tab: próxima aba", "Esc: voltar", ": approve <id>, stop <id>", "q: sair"], width);
   const dockFor = (reading: boolean) => dockLines(state, SPINNER[state.frame % SPINNER.length], width, hints(reading), Math.max(2, height - head.length - Math.max(1, wanted)), 4, workingLine(data, now));
   let dock = dockFor(false);
@@ -150,7 +163,7 @@ function layout(data: TuiData, state: TuiState, now: number, fullWidth: number, 
     const group = items.filter((item) => item.kind === kind);
     if (!group.length) continue;
     if (body.length) body.push(``);
-    const paint = ["approval", "question"].includes(kind) ? accent : kind === "stuck" || kind === "permission" ? warn : danger;
+    const paint = ["approval", "question"].includes(kind) ? accent : ["stuck", "permission", "quota"].includes(kind) ? warn : danger;
     const groupAt = body.length;
     body.push(`${paint(title)} ${muted(`(${group.length})`)}`);
     for (const item of group) {

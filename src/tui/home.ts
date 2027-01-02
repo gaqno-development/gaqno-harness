@@ -9,7 +9,7 @@ import { clip, fit, oneLine } from "./text.js";
 
 const DAY_MS = 24 * 60 * 60_000;
 const endOf = (r: RunRecord): number => Date.parse(r.updatedAt ?? r.startedAt);
-const MARK: Record<AttentionItem["kind"], string> = { permission: "🔑", question: "❓", approval: "✋", stuck: "⚠ ", failure: "✗ " };
+const MARK: Record<AttentionItem["kind"], string> = { permission: "🔑", question: "❓", approval: "✋", stuck: "⚠ ", failure: "✗ ", quota: "⏳" };
 
 /** Uma rodada encerrada em uma linha: quem, onde, há quanto tempo e o que entregou. */
 export function resultLine(r: RunRecord, records: RunRecord[], now: number, width: number): string {

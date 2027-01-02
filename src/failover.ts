@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { excerpt } from "./maestro.js";
 import { outOfQuota } from "./retry.js";
 import { latestLimits } from "./usage.js";
-import { runOutcome, type Provider, type RunRecord } from "./types.js";
+import { runOutcome, type PlanLimits, type Provider, type RunRecord } from "./types.js";
 
 /** Sem a hora em que a cota volta, quanto esperar antes de tentar o provider de novo. */
 const BLIND_WAIT_MS = 30 * 60_000;
@@ -10,6 +10,8 @@ const BLIND_WAIT_MS = 30 * 60_000;
 export const MAX_QUOTA_WAIT_MS = 6 * 60 * 60_000;
 /** Folga depois da hora anunciada, para não bater no limite que está zerando. */
 const SLACK_MS = 30_000;
+/** Fração de qualquer janela do plano a partir da qual despachos novos procuram outro provider. */
+export const QUOTA_SOFT_LIMIT = 0.8;
 
 const endOf = (r: RunRecord): number => Date.parse(r.updatedAt ?? r.startedAt);
 
@@ -23,6 +25,11 @@ export function quotaUntil(provider: string, records: RunRecord[], now: number):
   if (full.length) return Math.max(...full);
   const blind = last && outOfQuota(last) && !last.limits?.windows.some((w) => w.used >= 1) ? endOf(last) + BLIND_WAIT_MS : 0;
   return blind > now ? blind : undefined;
+}
+
+/** As janelas medidas em que o provider já passou do limite suave; janela que zerou não conta. */
+export function overSoftLimit(provider: string, records: RunRecord[], now: number): PlanLimits["windows"] {
+  return (latestLimits(records, now).get(provider)?.windows ?? []).filter((w) => w.used >= QUOTA_SOFT_LIMIT);
 }
 
 export interface FailoverDeps {
@@ -42,9 +49,13 @@ async function candidates(own: Provider, deps: FailoverDeps): Promise<Provider[]
   return [own, ...others.filter((_, i) => ready[i])];
 }
 
-/** O provider do agente, se tem cota; senão, outro conectado que tenha. undefined: todos sem cota. */
+/**
+ * O provider do agente, se tem cota e está abaixo do limite suave; senão, o primeiro conectado abaixo dele;
+ * senão, o primeiro que ainda tem cota. undefined: todos sem cota. Recalculado a cada despacho, sem estado.
+ */
 export async function pickProvider(own: Provider, deps: FailoverDeps): Promise<Provider | undefined> {
-  return (await candidates(own, deps)).find((p) => !deps.skip?.includes(p.id) && quotaUntil(p.id, deps.records, deps.now) === undefined);
+  const withQuota = (await candidates(own, deps)).filter((p) => !deps.skip?.includes(p.id) && quotaUntil(p.id, deps.records, deps.now) === undefined);
+  return withQuota.find((p) => !overSoftLimit(p.id, deps.records, deps.now).length) ?? withQuota[0];
 }
 
 /** Quando tentar de novo: já, se alguém tem cota; na primeira que voltar, se não. undefined: longe demais. */
