@@ -24,7 +24,13 @@ describe("boards.json", () => {
   it("um quadro fora do ar não derruba o outro", async () => {
     const read = await fetchBoards(tracker(async (jql) => { if (jql.includes("SUP")) throw new Error("Jira respondeu 403"); return [issue("ABC-1")]; }), BOARDS);
     expect(read.epics.map((e) => [e.epic.key, e.childrenDone, e.childrenTotal])).toEqual([["ABC-1", 1, 2]]);
-    expect(read.boards).toEqual([{ projeto: "ABC", nome: "ABC" }, { projeto: "SUP", nome: "Chamados", error: "Jira respondeu 403" }]);
+    expect(read.boards).toEqual([{ projeto: "ABC", nome: "ABC", jql: boardJql(BOARDS[0]) }, { projeto: "SUP", nome: "Chamados", jql: boardJql(BOARDS[1]), error: "Jira respondeu 403" }]);
+  });
+  it("o status guarda a JQL que a leitura mandou, com sucesso e com erro", async () => {
+    const sent: string[] = [];
+    const read = await fetchBoards(tracker(async (jql) => { sent.push(jql); if (jql.includes("SUP")) throw new Error("falhou"); return []; }), BOARDS);
+    expect(read.boards.map((b) => b.jql).sort()).toEqual(sent.sort());
+    expect(read.boards[1]).toMatchObject({ error: "falhou", jql: expect.stringMatching(/^project = "SUP"/) });
   });
 });
 

@@ -18,6 +18,8 @@ export interface JiraBoard {
 export interface BoardStatus {
   projeto: string;
   nome: string;
+  /** A JQL usada na leitura; ausente só quando o quadro nem chegou a ser lido (boards.json inválido). */
+  jql?: string;
   error?: string;
 }
 
