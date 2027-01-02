@@ -64,6 +64,21 @@ O dashboard é a casa: você não sai do programa pra rodar comando nenhum. Aper
 
 **Tab** alterna entre o board e as **sessões**: em cima, a transcrição aberta (mensagens, ferramentas, thinking) acompanhando ao vivo; embaixo, o input e a lista com o `main` (Maestro), os agentes e os subagentes deles. **↓** com o input vazio desce para a lista, **Enter** abre, **Esc** volta ao main, **PgUp/PgDn** rolam. Escrever num agente terminado continua a conversa dele (Claude Code); em execução, a tela avisa que ainda não aceita mensagem. A transcrição fica em `.harness/runs/<id>.jsonl`, com permissão 0600.
 
+## Proteção
+
+Duas camadas cuidam do que os agentes fazem:
+
+1. **Regras fixas, sempre ligadas**, conferidas antes de cada comando dos agentes do Claude Code. Bloqueiam push forçado, pular hooks do git, apagar repositório e apagar pastas inteiras do sistema. Param e esperam você em merge, push na branch principal, mudança em cluster ou infraestrutura, publicação de pacote, apagar dados do banco e arquivos de credencial.
+2. **Guardião**, um agente que julga os outros pedidos de permissão: libera a rotina, nega o que foge da tarefa e deixa com você o que é decisão sua. Sem resposta clara dele, o pedido fica com você. Ligue com `guardiao.json` no diretório do harness:
+
+```json
+{ "ligado": true, "agente": "guardiao" }
+```
+
+`/protecao` mostra as últimas decisões e o motivo de cada uma.
+
+As regras leem o texto do comando: um script que faça o mesmo por dentro não é reconhecido. Codex, OpenCode e Antigravity não passam por elas; neles vale a proteção do próprio programa.
+
 ## Quando algo não funciona
 
 `/doctor` na conversa, ou `gaqno-harness doctor` no terminal, verifica tudo e conserta o que é seguro:

@@ -73,6 +73,7 @@ export async function runTui(
     onReview?: (pull: Pull) => Promise<string>;
     onBrowse?: (url: string) => void;
     autoReview?: (onUpdate: (text: string) => void) => Promise<{ toggle: () => Promise<void>; stop: () => void } | undefined>;
+    guardian?: (onUpdate: (text: string) => void) => Promise<{ stop: () => void } | undefined>;
     scrum?: (onUpdate: (text: string) => void) => Promise<{ stop: () => void } | undefined>;
     loadDeps?: (onUpdate: (all: DepStatus[]) => void) => Promise<unknown>;
     loadInfo?: (view: InfoView) => Promise<string>;
@@ -191,6 +192,8 @@ export async function runTui(
     if (state.view === "revisor") draw();
   }).then((started) => void (auto = started), (err) => void (state = { ...state, notice: `revisão automática desligada: ${(err as Error).message}` }));
   let scrum: { stop: () => void } | undefined;
+  let guardian: { stop: () => void } | undefined;
+  void opts?.guardian?.((text) => void (state = { ...state, notice: text })).then((started) => void (guardian = started), (err) => void (state = { ...state, notice: `Guardião: ${(err as Error).message}` }));
   void opts?.scrum?.((text) => void (state = { ...state, notice: text })).then((started) => void (scrum = started), (err) => void (state = { ...state, notice: `cobrança de cards desligada: ${(err as Error).message}` }));
   void opts?.onOpen?.().then((text) => text && (state = { ...state, notice: text }), (err) => (state = { ...state, notice: `não retomei os agentes interrompidos: ${(err as Error).message}` }));
   void opts?.loadDeps?.((deps) => {
@@ -505,6 +508,7 @@ export async function runTui(
   clearInterval(revisorTimer);
   auto?.stop();
   scrum?.stop();
+  guardian?.stop();
   process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
   stdin.pause();

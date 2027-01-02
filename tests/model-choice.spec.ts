@@ -70,11 +70,11 @@ describe("modelo e esforço na chamada", () => {
     process.env.HARNESS_CLAUDE_SKIP_PLUGINS = "x@y, z@w";
     const args = await argsOf("claude", claudeCodeProvider, { model: "sonnet", effort: "high" });
     expect(args[args.indexOf("--effort") + 1]).toBe("high");
-    expect(JSON.parse(args[args.indexOf("--settings") + 1])).toEqual({ enabledPlugins: { "x@y": false, "z@w": false } });
+    expect(JSON.parse(args[args.indexOf("--settings") + 1])).toMatchObject({ enabledPlugins: { "x@y": false, "z@w": false }, hooks: { PreToolUse: [{}] } });
     delete process.env.HARNESS_CLAUDE_SKIP_PLUGINS;
     const plain = await argsOf("claude", claudeCodeProvider, {});
     expect(plain).not.toContain("--effort");
-    expect(plain).not.toContain("--settings");
+    expect(JSON.parse(plain[plain.indexOf("--settings") + 1])).not.toHaveProperty("enabledPlugins");
   });
   it("Codex recebe o esforço antes do resume", async () => {
     const args = await argsOf("codex", codexProvider, { effort: "low", resume: "s1" });
