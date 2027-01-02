@@ -68,6 +68,16 @@ const toIssue = (raw: RawIssue): TrackerIssue => ({
   duedate: raw.fields.duedate,
 });
 
+/**
+ * Troca cada segredo por *** na mensagem. Também a forma codificada em URL, que o servidor pode ecoar:
+ * ali o %XX casa em qualquer caixa (%2f%2B); o literal segue exato. As mais longas primeiro, para a menor não cortar a maior ao meio.
+ */
+export function maskSecrets(msg: string, secrets: string[]): string {
+  const encoded = (s: string) =>
+    new RegExp(encodeURIComponent(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%[0-9A-F]{2}/g, (m) => m.replace(/[A-F]/g, (c) => `[${c}${c.toLowerCase()}]`)), "g");
+  return secrets.filter(Boolean).sort((a, b) => b.length - a.length).reduce((m, s) => m.replace(encoded(s), "***").replaceAll(s, "***"), msg);
+}
+
 export class JiraRestTracker implements Tracker {
   id = "jira-rest";
   private fetchFn: typeof fetch;
@@ -84,12 +94,20 @@ export class JiraRestTracker implements Tracker {
 
   private async call(path: string, init?: RequestInit): Promise<unknown> {
     if (!this.config) throw new Error(`Jira não configurado: ${this.configured().detail}.`);
-    const auth = Buffer.from(`${this.config.email}:${this.config.token}`).toString("base64");
-    const res = await this.fetchFn(`${this.config.baseUrl}${path}`, {
-      ...init,
-      headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json", Accept: "application/json", ...(init?.headers ?? {}) },
-    });
-    if (!res.ok) throw new Error(`Jira respondeu ${res.status} em ${path}: ${(await res.text()).slice(0, 300)}`);
+    const { baseUrl, token } = this.config;
+    const auth = Buffer.from(`${this.config.email}:${token}`).toString("base64");
+    // O motivo vai para a tela e para o stderr: nunca com a credencial, mesmo que o servidor a devolva.
+    const fail = (why: string) => new Error(maskSecrets(`Jira em ${baseUrl} ${why}`, [token, auth]));
+    let res: Response;
+    try {
+      res = await this.fetchFn(`${baseUrl}${path}`, {
+        ...init,
+        headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json", Accept: "application/json", ...(init?.headers ?? {}) },
+      });
+    } catch (err) {
+      throw fail(`não respondeu em ${path}: ${(err as Error & { cause?: Error }).cause?.message ?? (err as Error).message}`);
+    }
+    if (!res.ok) throw fail(`respondeu ${res.status} em ${path}: ${(await res.text()).slice(0, 300)}`);
     return res.status === 204 ? null : res.json();
   }
 

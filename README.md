@@ -66,7 +66,7 @@ O dashboard é a casa: você não sai do programa pra rodar comando nenhum. Aper
 
 ## Vários quadros do Jira
 
-Ao conectar o Jira, o `connect` pergunta qual projeto acompanhar: a aba Épicos mostra os épicos abertos dele, ou os cards, se ele não usa épico. Trabalho guardado de outro projeto sai da tela. Sem projeto escolhido, aparecem os épicos em andamento atribuídos a você. Para acompanhar mais de um projeto, crie `boards.json` no diretório do harness:
+Ao conectar o Jira, o `connect` pergunta qual projeto acompanhar: a aba Épicos mostra os épicos abertos dele, ou os cards, se ele não usa épico. Trabalho guardado de outro projeto sai da tela. Sem projeto escolhido, aparecem os épicos em andamento atribuídos a você. Para acompanhar mais de um projeto, crie `boards.json` em `~/.config/gaqno-harness/`, que vale em qualquer pasta, ou em `./harness/`, que vale só naquela pasta e vem antes (com `HARNESS_DIR`, só o de lá é lido):
 
 ```json
 [
@@ -131,7 +131,7 @@ node dist/cli.js logs --filtro app=api --nivel error --desde 1h --texto "timeout
 
 ## Revisor
 
-A aba **Revisor** só lê o GitHub, pelo `gh`, e mostra o que espera o seu review, as suas PRs com checks e votos, a fila dos revisores do time e os últimos reviews. Sem configuração ela usa a conta do `gh`; `revisor.json` no diretório do harness ajusta:
+A aba **Revisor** só lê o GitHub, pelo `gh`, e mostra o que espera o seu review, as suas PRs com checks e votos, a fila dos revisores do time e os últimos reviews. Ela e a linha do tempo mostram **uma organização só**, escolhida no `connect`, linha **Pull requests** (`gh`, login e organização). Sem escolha, nada é buscado. `revisor.json` no diretório do harness ajusta o resto, e também pode dizer a organização; se a escolhida no `connect` for outra, o arquivo é ignorado:
 
 ```json
 { "org": "minha-org", "eu": "minha-conta", "revisores": ["ana", "bia"], "agente": "revisor" }
@@ -179,7 +179,7 @@ O dashboard confere `claude`, `gh`, `ai-memory` e os plugins de `deps.json`, e i
 { "plugins": ["nome@marketplace"], "aiMemory": true }
 ```
 
-O `ai-memory` vem numa versão fixa, e o arquivo só é usado se o sha256 conferir. O estado aparece no topo da aba MCP e em `deps`; `deps --instalar` instala pelo terminal.
+O `ai-memory` vem numa versão fixa, e o arquivo só é usado se o sha256 conferir. Se outro programa já ocupa a porta dele (o OpenCode usa a mesma por padrão), o `connect` escolhe a próxima livre. Para usar um servidor que já existe, escreva `server_url` e `bearer_token_file` no `config.toml` do ai-memory: o `connect` não liga outro. O estado aparece no topo da aba MCP e em `deps`; `deps --instalar` instala pelo terminal.
 
 ## Presets de times
 
@@ -197,7 +197,7 @@ Instalado, o Maestro passa a saber **qual time é dono de cada épico** (regra �
 
 - **Conversa vazia**: o que espera a sua resposta e o que terminou nas últimas 24 horas, uma linha por card, com o veredito.
 - **Épicos**: embaixo da lista, o épico sob o cursor com nome inteiro, datas, quem trabalha nele e as últimas entregas. Some quando a tela é baixa.
-- **PRs abertas e mescladas**: abaixo do limite de uso, os últimos 7 dias em linha do tempo, com as PRs de cada dia juntas por épico e a hora da última; `◇` está aberta, `○` foi para staging e `●` para main. Usa o `gh`, a `org` e o `eu` de `revisor.json` e os projetos de `boards.json`. Cada PR aberta mostra os revisores: ✅ aprovou, 🔴 pediu mudanças, 💬 comentou, ⏳ ainda não respondeu; `(antigo)` é voto de um commit anterior. `linhaDoTempo` em `revisor.json` acrescenta repositórios de fora da organização (`["dono/nome"]`).
+- **PRs abertas e mescladas**: abaixo do limite de uso, os últimos 7 dias em linha do tempo, com as PRs de cada dia juntas por épico e a hora da última; `◇` está aberta, `○` foi para staging e `●` para main. Usa o `gh`, a organização escolhida no `connect` (ou a `org` de `revisor.json`) e os projetos acompanhados. Cada PR aberta mostra os revisores: ✅ aprovou, 🔴 pediu mudanças, 💬 comentou, ⏳ ainda não respondeu; `(antigo)` é voto de um commit anterior. `linhaDoTempo` em `revisor.json` acrescenta repositórios de fora da organização (`["dono/nome"]`).
 - **Movimento**: só anda o que está acontecendo de verdade. `HARNESS_ANIMATION=0` deixa as marcas paradas, útil em conexão lenta ou para quem prefere tela quieta.
 
 ## O Maestro e o detalhe do épico

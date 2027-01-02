@@ -63,13 +63,14 @@ export async function fetchProject(tracker: Tracker & { search(jql: string): Pro
 export async function fetchBoards(tracker: Tracker & { search(jql: string): Promise<TrackerIssue[]> }, boards: JiraBoard[]): Promise<{ epics: EpicProgress[]; boards: BoardStatus[] }> {
   const read = await Promise.all(
     boards.map(async (board) => {
-      const status: BoardStatus = { projeto: board.projeto, nome: board.nome ?? board.projeto };
+      const jql = boardJql(board);
+      const status: BoardStatus = { projeto: board.projeto, nome: board.nome ?? board.projeto, jql };
       try {
         const epics: EpicProgress[] = [];
-        for (const epic of await tracker.search(boardJql(board))) epics.push(await withChildren(tracker, epic));
+        for (const epic of await tracker.search(jql)) epics.push(await withChildren(tracker, epic));
         return { epics, status };
       } catch (err) {
-        return { epics: [], status: { ...status, error: (err as Error).message } };
+        return { epics: [], status: { ...status, error: `projeto ${board.projeto}: ${(err as Error).message}` } };
       }
     }),
   );
