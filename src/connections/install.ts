@@ -11,6 +11,8 @@ export interface Installer {
 export const npmInstaller = (pkg: string): Installer => ({ command: `npm i -g ${pkg}`, needs: ["npm"] });
 export const scriptInstaller = (url: string, shell: "bash" | "sh", ...extra: string[]): Installer => ({ command: `curl -fsSL ${url} | ${shell}`, needs: ["curl", ...extra] });
 
+export const uvInstaller = scriptInstaller("https://astral.sh/uv/install.sh", "sh");
+
 const SYSTEM_INSTALLERS: { manager: string; command(tool: string): string }[] = [
   { manager: "apt-get", command: (tool) => `sudo apt-get update && sudo apt-get install -y ${tool}` },
   { manager: "dnf", command: (tool) => `sudo dnf install -y ${tool}` },

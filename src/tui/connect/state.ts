@@ -1,4 +1,4 @@
-import { isUsable, type Connection, type Health, type Step } from "../../connections/types.js";
+import { isUsable, type Connection, type ConnectionGroup, type Health, type Step } from "../../connections/types.js";
 
 export interface TestStatus {
   state: "running" | "ok" | "failed";
@@ -30,7 +30,8 @@ export const configureOf = ({ connection, health }: ConnectRow): Step | undefine
 export const removalOf = ({ connection, health }: ConnectRow): Step | undefined => (health?.linked ? connection.remove : undefined);
 export const canTest = ({ connection, health, test }: ConnectRow): boolean => Boolean(connection.test) && isUsable(health) && test?.state !== "running";
 
-export const essentialRows = ({ rows }: ConnectState): ConnectRow[] => rows.filter(({ connection }) => connection.group !== "tools");
+const OPTIONAL_GROUPS: ConnectionGroup[] = ["tools", "catalog"];
+export const essentialRows = ({ rows }: ConnectState): ConnectRow[] => rows.filter(({ connection }) => !OPTIONAL_GROUPS.includes(connection.group));
 
 export function withTools(state: ConnectState, tools: Connection[]): ConnectState {
   const known = new Map(state.rows.map((row) => [row.connection.id, row]));

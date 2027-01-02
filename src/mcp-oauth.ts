@@ -1,3 +1,4 @@
+import type { McpServerDef, OauthClient } from "./mcp.js";
 import { learnSecrets } from "./secrets.js";
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile } from "node:fs/promises";
@@ -115,10 +116,29 @@ export async function accessToken(url: string, refused?: string): Promise<string
 }
 
 export const logout = (url: string): Promise<void> => store(url, undefined);
+export const hasLogin = async (url: string): Promise<boolean> => Boolean((await load())[url]);
 
-export async function login(serverUrl: string, open: (url: string) => void, timeoutMs = 5 * 60_000): Promise<void> {
+export async function signIn({ name, url, missing, oauth }: Pick<McpServerDef, "name" | "url" | "missing" | "oauth">, open: (url: string) => void): Promise<void> {
+  if (!url) throw new Error(`${name} roda nesta máquina e não tem login`);
+  if (missing.length) throw new Error(`antes do login, informe ${missing.join(", ")} em /connect`);
+  await login(url, open, { client: oauth });
+}
+
+async function registerClient(endpoint: string | undefined, redirect: string): Promise<Pick<Saved, "clientId" | "clientSecret">> {
+  if (!endpoint) throw new Error("este servidor exige um cliente cadastrado à mão; o login automático não vale para ele");
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ client_name: "gaqno-harness", redirect_uris: [redirect], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" }),
+    signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+  });
+  const client = (await res.json().catch(() => ({}))) as { client_id?: string; client_secret?: string };
+  if (!res.ok || !client.client_id) throw new Error(`o servidor não aceitou o registro do harness (${res.status})`);
+  return { clientId: client.client_id, clientSecret: client.client_secret };
+}
+
+export async function login(serverUrl: string, open: (url: string) => void, { client: own, timeoutMs = 5 * 60_000 }: { client?: OauthClient; timeoutMs?: number } = {}): Promise<void> {
   const auth = await discoverAuth(serverUrl);
-  if (!auth.register) throw new Error("este servidor exige um cliente cadastrado à mão; o login automático não vale para ele");
   const state = randomBytes(24).toString("base64url");
   const verifier = randomBytes(48).toString("base64url");
   let finish!: (code: string) => void;
@@ -137,20 +157,14 @@ export async function login(serverUrl: string, open: (url: string) => void, time
   const timer = setTimeout(() => fail(new Error("o login não foi concluído a tempo")), timeoutMs);
   try {
     const redirect = `http://127.0.0.1:${(server.address() as { port: number }).port}/callback`;
-    const res = await fetch(auth.register, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ client_name: "gaqno-harness", redirect_uris: [redirect], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" }),
-      signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
-    });
-    const client = (await res.json().catch(() => ({}))) as { client_id?: string; client_secret?: string };
-    if (!res.ok || !client.client_id) throw new Error(`o servidor não aceitou o registro do harness (${res.status})`);
+    const client = own ? { clientId: own.clientId, clientSecret: own.clientSecret } : await registerClient(auth.register, redirect);
+    const scope = own?.scopes.join(" ") ?? auth.scope;
     const page = new URL(auth.authorize);
-    const query = { response_type: "code", client_id: client.client_id, redirect_uri: redirect, state, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", resource: auth.resource, ...(auth.scope ? { scope: auth.scope } : {}) };
+    const query = { response_type: "code", client_id: client.clientId, redirect_uri: redirect, state, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", resource: auth.resource, ...(scope ? { scope } : {}), ...own?.params };
     for (const [k, v] of Object.entries(query)) page.searchParams.set(k, v);
     open(page.href);
     const code = await answer;
-    await store(serverUrl, await exchange(auth.token, { clientId: client.client_id, clientSecret: client.client_secret }, { grant_type: "authorization_code", code, redirect_uri: redirect, code_verifier: verifier, resource: auth.resource }));
+    await store(serverUrl, await exchange(auth.token, client, { grant_type: "authorization_code", code, redirect_uri: redirect, code_verifier: verifier, resource: auth.resource }));
   } finally {
     clearTimeout(timer);
     server.close();

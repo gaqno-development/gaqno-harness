@@ -26,7 +26,7 @@ export interface Step {
   run(terminal: Terminal): Promise<void>;
 }
 
-export type ConnectionGroup = "agent" | "model" | "board" | "pulls" | "memory" | "tools";
+export type ConnectionGroup = "agent" | "model" | "board" | "pulls" | "memory" | "tools" | "catalog";
 
 export interface Connection {
   id: string;

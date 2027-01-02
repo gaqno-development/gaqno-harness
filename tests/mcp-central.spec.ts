@@ -7,7 +7,7 @@ import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { claudeGatewayConfig, McpPool, onlyCentral, probe, type McpServerDef } from "../src/mcp.js";
 import { openHub, relay } from "../src/mcp-hub.js";
-import { accessToken, login, logout, tokensPath } from "../src/mcp-oauth.js";
+import { accessToken, login, logout, tokensPath, hasLogin, signIn } from "../src/mcp-oauth.js";
 
 let dir: string;
 let http: Server | undefined;
@@ -135,10 +135,28 @@ it("login no navegador conecta, o token renova sozinho e sair apaga", async () =
   expect(await accessToken(url)).toBeUndefined();
 });
 
+it("com cliente próprio, entra sem registrar outro e leva os escopos e a chave dele", async () => {
+  const { url, state } = await remote();
+  const client = { clientId: "meu-cliente", clientSecret: "minha-chave-secreta", scopes: ["a", "b"], params: { access_type: "offline" } };
+  await signIn({ name: "x", url, missing: [], oauth: client }, (page) => {
+    const q = new URL(page).searchParams;
+    expect([q.get("client_id"), q.get("scope"), q.get("access_type")]).toEqual(["meu-cliente", "a b", "offline"]);
+    expect(page).not.toContain("minha-chave-secreta");
+    state.challenge = q.get("code_challenge")!;
+    void fetch(`${q.get("redirect_uri")}?code=cod&state=${q.get("state")}`);
+  });
+  expect(state.redirect).toBeFalsy();
+  expect(await hasLogin(url)).toBe(true);
+  await logout(url);
+  expect(await hasLogin(url)).toBe(false);
+  await expect(signIn({ name: "x", url, missing: ["ID"] }, () => {})).rejects.toThrow("informe ID");
+  await expect(signIn({ name: "x", missing: [] }, () => {})).rejects.toThrow("não tem login");
+});
+
 it("login recusado, abandonado ou sem https não grava nada", async () => {
   const { url, state } = await remote();
   await expect(login(url, (page) => void fetch(`${state.redirect}?error=access_denied&state=${new URL(page).searchParams.get("state")}`))).rejects.toThrow("negado");
-  await expect(login(url, () => {}, 50)).rejects.toThrow("a tempo");
+  await expect(login(url, () => {}, { timeoutMs: 50 })).rejects.toThrow("a tempo");
   await expect(login("http://exemplo.invalid/mcp", () => {})).rejects.toThrow("https");
   expect(await accessToken(url)).toBeUndefined();
 });

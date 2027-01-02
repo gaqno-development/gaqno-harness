@@ -19,7 +19,8 @@ const GROUPS: { group: ConnectionGroup; title: string; note: string }[] = [
   { group: "board", title: "QUADRO", note: "de onde vêm os épicos" },
   { group: "pulls", title: "PULL REQUESTS", note: "opcional; de uma organização só" },
   { group: "memory", title: "MEMÓRIA", note: "opcional" },
-  { group: "tools", title: "FERRAMENTAS (MCP)", note: "opcionais; as chaves ficam só nesta máquina" },
+  { group: "tools", title: "FERRAMENTAS (MCP)", note: "em uso; as chaves ficam só nesta máquina" },
+  { group: "catalog", title: "MAIS FERRAMENTAS", note: "opcionais, prontas para ligar com chave ou login no navegador" },
 ];
 
 const STATES: Record<HealthState, { mark: string; word: string; paint: Paint }> = {
@@ -53,7 +54,8 @@ function rowLine({ connection, health }: ConnectRow, isSelected: boolean, spin: 
   const detail = health && health.state !== "install" ? oneLine(health.detail) : "";
   const cells = [mark, padEndVisible(clip(connection.label, labelWidth), labelWidth), padEndVisible(word, WORD_WIDTH), detail];
   if (isSelected) return selectedStyle(padEndVisible(clip(`❯ ${cells.join(" ")}`, width), width));
-  const paints = [paint, bold, paint, muted];
+  const quiet = connection.group === "catalog" && health;
+  const paints = quiet ? [muted, bold, muted, muted] : [paint, bold, paint, muted];
   return clip(`  ${cells.map((cell, i) => paints[i](cell)).join(" ")}`, width);
 }
 

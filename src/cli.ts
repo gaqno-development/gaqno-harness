@@ -855,6 +855,11 @@ async function openMcpHub(): Promise<NonNullable<typeof mcpHub>> {
   return (mcpHub = { pool, path: hub?.path, close: () => (hub?.close(), pool.close()) });
 }
 
+async function mcpInUse(defs: import("./mcp.js").McpServerDef[]): Promise<import("./mcp.js").McpServerDef[]> {
+  const agents = await loadAgents(join(HARNESS_DIR, "agents")).catch((): AgentDef[] => []);
+  return (await import("./mcp-catalog.js")).serversInUse(defs, agents.flatMap((agent) => agent.mcp ?? []));
+}
+
 async function rereadMcpServers(): Promise<void> {
   if (!mcpHub) return;
   const { discoverMcp } = await import("./mcp.js");
@@ -903,7 +908,7 @@ async function printConnections(): Promise<void> {
   const { checkAll, CONNECTIONS } = await import("./connections/catalog.js");
   const { mcpConnections } = await import("./connections/mcp-servers.js");
   const { connectionReport } = await import("./connections/report.js");
-  console.log(connectionReport(await checkAll([...CONNECTIONS, ...(await mcpConnections(HARNESS_DIR))])));
+  console.log(connectionReport(await checkAll([...CONNECTIONS, ...(await mcpConnections(HARNESS_DIR)).filter(({ group }) => group !== "catalog")])));
 }
 
 async function runDoctor(repair: boolean): Promise<void> {
@@ -1045,7 +1050,7 @@ async function openDashboard(): Promise<void> {
       loadMcp: async (onUpdate) => {
         const { discoverMcp, probeAll } = await import("./mcp.js");
         pool.replace(await discoverMcp({ harnessDir: HARNESS_DIR }));
-        return probeAll(pool.defs, onUpdate, undefined, pool);
+        return probeAll(await mcpInUse(pool.defs), onUpdate, undefined, pool);
       },
       onMcp: async (name, onPage) => {
         const def = pool.defs.find((d) => d.name === name);
@@ -1054,8 +1059,8 @@ async function openDashboard(): Promise<void> {
         pool.drop(name);
         let status = await probe(def, undefined, pool);
         if (status.state === "auth" && def.url) {
-          const { login } = await import("./mcp-oauth.js");
-          await login(def.url, (page) => (openInBrowser(page), onPage()));
+          const { signIn } = await import("./mcp-oauth.js");
+          await signIn(def, (page) => (openInBrowser(page), onPage()));
           status = await probe(def, undefined, pool);
         }
         return status;
@@ -1411,13 +1416,13 @@ async function main() {
       if (rest[0] === "login" || rest[0] === "logout") {
         const def = defs.find((d) => d.name === rest[1]);
         if (!def?.url) throw new Error(`Uso: gaqno-harness mcp ${rest[0]} <servidor remoto>. Remotos: ${defs.filter((d) => d.url).map((d) => d.name).join(", ") || "nenhum"}`);
-        const { login, logout } = await import("./mcp-oauth.js");
+        const { logout, signIn } = await import("./mcp-oauth.js");
         if (rest[0] === "logout") await logout(def.url);
-        else await login(def.url, (page) => (openInBrowser(page), console.log(`Conclua o login no navegador. Se ele não abriu, use este endereço:\n${page}`)));
+        else await signIn(def, (page) => (openInBrowser(page), console.log(`Conclua o login no navegador. Se ele não abriu, use este endereço:\n${page}`)));
         console.log(rest[0] === "logout" ? `Login de ${def.name} esquecido nesta máquina.` : renderMcp([await probe(def)]));
         break;
       }
-      console.log(renderMcp(await probeAll(defs)));
+      console.log(renderMcp(await probeAll(await mcpInUse(defs))));
       break;
     }
     case "logs": {

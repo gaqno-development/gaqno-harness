@@ -1,5 +1,5 @@
 const NAME = /(token|secret|passw(or)?d|api_?key|private_?key|access_?key|credentials?|database_ur[il]|dsn)$/i;
-const PUBLIC_NAME = /(ur[il]|host|port|user(name)?|email|mode|region|project|org|dir|path)$/i;
+const PUBLIC_NAME = /(ur[il]|host|port|user(name)?|client_?id|email|mode|region|project|org|dir|path)$/i;
 const MIN_LENGTH = 8;
 
 export const isPublicName = (name: string): boolean => PUBLIC_NAME.test(name) && !NAME.test(name);
