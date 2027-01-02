@@ -57,7 +57,7 @@ export interface Provider {
   id: string;
   resumable?: boolean;
   handsOn?: boolean;
-  available(): Promise<{ ok: boolean; detail: string }>;
+  available(model?: string): Promise<{ ok: boolean; detail: string }>;
   run(input: ProviderRunInput): Promise<ProviderRunResult>;
 }
 

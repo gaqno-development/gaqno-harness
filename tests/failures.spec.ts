@@ -62,15 +62,13 @@ describe("Ollama", () => {
 describe("quem pode receber trabalho", () => {
   const agent = (name: string, provider: string): AgentDef => ({ name, provider, skills: [], prompt: "", file: "" }) as AgentDef;
 
-  it("avisa que o agente só conversa, e tira da lista quem está fora", async () => {
+  it("tira da lista quem só conversa e diz ao coordenador que o despacho para ele é recusado", async () => {
     vi.stubEnv("OLLAMA_MODEL", undefined);
     installed("qwen3:8b");
     const agents = [agent("dev", "claude-code"), agent("local", "ollama")];
     const up = await dispatchable(agents, getProvider);
-    expect(up.names).toEqual(["dev", "local"]);
-    expect(agentsContext(up.names, up.notes)).toContain("local só conversa");
-    installed();
-    expect(await dispatchable(agents, getProvider)).toMatchObject({ names: ["dev"], notes: [expect.stringContaining("local está fora")] });
+    expect(up.names).toEqual(["dev"]);
+    expect(agentsContext(up.names, up.notes)).toContain("despacho recusado: local roda no ollama, que só conversa");
   });
 
   it("o pacote traz um revisor que lê arquivos e não escreve", async () => {

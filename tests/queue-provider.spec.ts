@@ -77,49 +77,19 @@ function team() {
 }
 
 describe("fila x provider do agente", () => {
-  it("(a) com o Ollama no ar e com modelo, o despacho que esperava roda quando a vaga abre", async () => {
-    const ollama = await fakeOllama(["qwen3:8b"]);
-    stop = ollama.close;
-    vi.stubEnv("OLLAMA_HOST", ollama.host);
-    const t = team();
-    await t.add("a", "ocupado");
-    expect(await t.add("b", "local")).toMatch(/espera vaga/);
-    await t.scheduler.sweep();
-    expect(t.scheduler.waiting().map((w) => w.id)).toEqual(["b"]);
-    await t.end("a");
-    expect(t.ran).toEqual(["ocupado", "local"]);
-    expect(t.events.filter((e) => e.error)).toEqual([]);
-  }, 30_000);
-
-  it("(b) o Ollama fica sem modelo enquanto o despacho espera: sai da fila como falha, com o motivo, e não roda", async () => {
+  it("(a) o despacho do agente local que esperava sai da fila recusado, com o motivo, mesmo com o Ollama no ar", async () => {
     const ollama = await fakeOllama(["qwen3:8b"]);
     stop = ollama.close;
     vi.stubEnv("OLLAMA_HOST", ollama.host);
     const t = team();
     await t.add("a", "ocupado");
     await t.add("b", "local");
-    ollama.state.models = [];
     await t.scheduler.sweep();
     expect(t.scheduler.waiting()).toEqual([]);
     const gone = t.events.find((e) => e.job.id === "b")!;
     expect(gone.job.state).toBe("failed");
     expect(gone.record).toBeUndefined();
-    expect(gone.error).toMatch(/^local está fora: Ollama em .* não tem nenhum modelo/);
-    await t.end("a");
-    expect(t.ran).toEqual(["ocupado"]);
-  }, 30_000);
-
-  it("(b) o Ollama cai enquanto o despacho espera: sai da fila e o motivo diz que ele está fora do ar", async () => {
-    const ollama = await fakeOllama(["qwen3:8b"]);
-    stop = ollama.close;
-    vi.stubEnv("OLLAMA_HOST", ollama.host);
-    const t = team();
-    await t.add("a", "ocupado");
-    await t.add("b", "local");
-    await ollama.close();
-    await t.scheduler.sweep();
-    expect(t.scheduler.waiting()).toEqual([]);
-    expect(t.events.find((e) => e.job.id === "b")?.error).toMatch(/^local está fora: Ollama fora do ar em /);
+    expect(gone.error).toMatch(/^despacho recusado: local roda no ollama, que só conversa/);
     await t.end("a");
     expect(t.ran).toEqual(["ocupado"]);
   }, 30_000);
