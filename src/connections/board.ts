@@ -1,7 +1,10 @@
 import { createBoardProvider } from "../boardprovider.js";
-import { loadConfig, rememberConfig, type HarnessConfig } from "../config.js";
+import { forgetConfig, loadConfig, rememberConfig, type HarnessConfig } from "../config.js";
 import { validateGitHub } from "../github.js";
+import { jiraConfigFromEnv } from "../jira.js";
 import type { Connection, Step, Terminal, Validation } from "./types.js";
+
+const CHECK_TIMEOUT_MS = 8_000;
 
 type JiraConfig = NonNullable<HarnessConfig["jira"]>;
 
@@ -9,10 +12,10 @@ type JiraConfig = NonNullable<HarnessConfig["jira"]>;
 export async function validateJira(cfg: JiraConfig, fetchFn: typeof fetch = fetch): Promise<Validation> {
   try {
     const auth = Buffer.from(`${cfg.email}:${cfg.apiToken}`).toString("base64");
-    const res = await fetchFn(`${cfg.baseUrl.replace(/\/$/, "")}/rest/api/3/myself`, { headers: { Authorization: `Basic ${auth}`, Accept: "application/json" } });
+    const res = await fetchFn(`${cfg.baseUrl.replace(/\/$/, "")}/rest/api/3/myself`, { headers: { Authorization: `Basic ${auth}`, Accept: "application/json" }, signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
     if (!res.ok) return { ok: false, detail: `o Jira respondeu ${res.status} (confira site, e-mail e token)` };
-    const me = (await res.json()) as { displayName?: string; emailAddress?: string };
-    return { ok: true, detail: `conectado como ${me.displayName ?? "?"} (${me.emailAddress ?? cfg.email})` };
+    const { displayName } = (await res.json()) as { displayName?: string };
+    return { ok: true, detail: displayName ? `conta de ${displayName}` : "conta conectada" };
   } catch (err) {
     return { ok: false, detail: `sem resposta do site (${(err as Error).message})` };
   }
@@ -60,16 +63,32 @@ const connectBoard: Step = {
   },
 };
 
+/** Remove o quadro em uso. Se o outro também estiver guardado, ele assume. */
+const removeBoard: Step = {
+  label: "remover o quadro",
+  async run(terminal) {
+    const config = await loadConfig();
+    const active = createBoardProvider(config);
+    if (!active) return;
+    if (!(await terminal.confirm(`Remover o ${active.label} e apagar o acesso guardado nesta máquina`))) return;
+    await forgetConfig([active.id === "github" ? "github" : "jira", "board"]);
+    if (active.id === "jira" && process.env.JIRA_API_TOKEN) throw new Error("o acesso guardado foi apagado, mas o seu shell ainda define JIRA_API_TOKEN: remova de lá também");
+  },
+};
+
 export const boardConnection: Connection = {
   id: "board",
   label: "Quadro",
   group: "board",
   configure: { ...connectBoard, label: "trocar o quadro" },
+  remove: removeBoard,
   async check() {
     const provider = createBoardProvider(await loadConfig());
     if (!provider) return { state: "setup", detail: "nenhum quadro escolhido (Jira ou GitHub Projects)" };
-    const { ok, detail } = await provider.authStatus();
-    return { state: ok ? "ok" : "setup", detail: `${provider.label} · ${detail}` };
+    const jira = provider.id === "jira" && jiraConfigFromEnv();
+    // O authStatus do Jira só diz se os campos estão preenchidos; aqui interessa se o acesso funciona.
+    const { ok, detail } = jira ? await validateJira({ ...jira, apiToken: jira.token }) : await provider.authStatus();
+    return { state: ok ? "ok" : "setup", detail: `${provider.label} · ${detail}`, linked: true };
   },
   nextStep: ({ state }) => (state === "ok" ? undefined : connectBoard),
 };

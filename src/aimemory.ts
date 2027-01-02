@@ -35,6 +35,12 @@ export function aiMemoryCandidates(env: NodeJS.ProcessEnv = process.env, home: s
   return [env.AI_MEMORY_BIN, "ai-memory", join(home, ".local", "bin", "ai-memory")].filter((x): x is string => Boolean(x));
 }
 
+/** O primeiro ai-memory que roda nesta máquina. */
+export async function aiMemoryBinary(): Promise<string | undefined> {
+  for (const binary of aiMemoryCandidates()) if ((await defaultRunner(binary)(["--version"])).code === 0) return binary;
+  return undefined;
+}
+
 export class AiMemoryClient {
   private readonly run: AiMemoryRunner;
 
@@ -43,20 +49,14 @@ export class AiMemoryClient {
       this.run = runner;
       return;
     }
-    // Sem runner injetado, resolve o binário de verdade: o primeiro
-    // candidato que o spawn alcança (ENOENT pula pro próximo).
+    // Sem runner injetado, procura o programa uma vez e guarda.
     let resolved: AiMemoryRunner | undefined;
     this.run = async (args, input) => {
       if (resolved) return resolved(args, input);
-      for (const binary of aiMemoryCandidates()) {
-        const candidate = defaultRunner(binary);
-        const probe = await candidate(["--version"]).catch(() => ({ code: 1, stdout: "" }));
-        if (probe.code === 0) {
-          resolved = candidate;
-          return candidate(args, input);
-        }
-      }
-      return { code: 1, stdout: "" };
+      const binary = await aiMemoryBinary();
+      if (!binary) return { code: 1, stdout: "" };
+      resolved = defaultRunner(binary);
+      return resolved(args, input);
     };
   }
 

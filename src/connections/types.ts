@@ -4,6 +4,8 @@ export type HealthState = "ok" | "unverified" | "install" | "login" | "setup" | 
 export interface Health {
   state: HealthState;
   detail: string;
+  /** Há algo guardado que dá para remover, mesmo que não esteja funcionando. */
+  linked?: boolean;
 }
 
 /** A resposta de um serviço às credenciais informadas. */
@@ -43,6 +45,8 @@ export interface Connection {
   nextStep(health: Health): Step | undefined;
   /** Um ajuste opcional, disponível com a conexão já pronta. */
   configure?: Step;
+  /** Esquece o que foi guardado desta conexão. */
+  remove?: Step;
   /** Uma pergunta curta de verdade: conta conectada não garante que o modelo responde. */
   test?(): Promise<string>;
 }

@@ -1,8 +1,9 @@
 import { rememberConfig } from "../config.js";
 import { spawnCapture, getProvider } from "../providers.js";
 import { chooseFrom } from "./choose.js";
+import { install, npmInstaller, scriptInstaller, type Installer } from "./install.js";
 import { testProvider } from "./provider-test.js";
-import type { Connection, Health, Step, Terminal } from "./types.js";
+import type { Connection, Health, Step } from "./types.js";
 
 const CHECK_TIMEOUT_MS = 10_000;
 
@@ -15,10 +16,8 @@ interface CommandOutput {
 export interface CliAgentSpec {
   id: string;
   label: string;
-  install: string;
+  installer: Installer;
   login: string[];
-  /** Dito antes de abrir o login, quando o programa não sai sozinho. */
-  loginHint?: string;
   account: { command: string[]; read(result: CommandOutput): Health };
   configure?: Step;
 }
@@ -42,7 +41,7 @@ function readOpencodeAccounts({ code, output }: CommandOutput): Health {
   return { state: "ok", detail: model ? `${names} · modelo ${model}` : names };
 }
 
-/** O Antigravity não tem comando que só diga se há conta: listar os modelos exige estar dentro. */
+/** O Antigravity não tem comando que só diga se há conta: listar os modelos exige ter entrado. */
 function readAntigravityAccount({ code, output }: CommandOutput): Health {
   if (code === 0) return { state: "ok", detail: "conta Google conectada" };
   return /auth|sign.?in|log.?in/i.test(output) ? LOGGED_OUT : { state: "unverified", detail: "instalado, conta não conferida" };
@@ -63,21 +62,21 @@ export const CLI_AGENTS: CliAgentSpec[] = [
   {
     id: "claude-code",
     label: "Claude Code",
-    install: "npm i -g @anthropic-ai/claude-code",
+    installer: npmInstaller("@anthropic-ai/claude-code"),
     login: ["claude", "auth", "login"],
     account: { command: ["claude", "auth", "status"], read: readClaudeAccount },
   },
   {
     id: "codex",
     label: "Codex",
-    install: "npm i -g @openai/codex",
+    installer: npmInstaller("@openai/codex"),
     login: ["codex", "login"],
     account: { command: ["codex", "login", "status"], read: readCodexAccount },
   },
   {
     id: "opencode",
     label: "OpenCode",
-    install: "npm i -g opencode-ai",
+    installer: npmInstaller("opencode-ai"),
     login: ["opencode", "auth", "login"],
     // --standalone: sem ele, a primeira chamada sobe um serviço e pode não voltar.
     account: { command: ["opencode", "auth", "list", "--standalone"], read: readOpencodeAccounts },
@@ -86,9 +85,8 @@ export const CLI_AGENTS: CliAgentSpec[] = [
   {
     id: "antigravity",
     label: "Antigravity",
-    install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
-    login: ["agy"],
-    loginHint: "Entre com a conta Google e depois saia do agy para voltar.",
+    installer: scriptInstaller("https://antigravity.google/cli/install.sh", "bash"),
+    login: ["agy", "login"],
     account: { command: ["agy", "models"], read: readAntigravityAccount },
   },
 ];
@@ -102,16 +100,15 @@ async function checkAccount({ command: [cmd, ...args], read }: CliAgentSpec["acc
   }
 }
 
+/** Escolher um agente que falta é vinculá-lo: instala o que for preciso e emenda no login. */
 function installStep(spec: CliAgentSpec): Step {
   return {
-    label: "instalar",
-    command: spec.install,
+    label: "instalar e entrar na conta",
+    command: spec.installer.command,
     async run(terminal) {
-      if (!(await terminal.confirm(`Instalar o ${spec.label} com: ${spec.install}`))) return;
-      // O pipe do instalador precisa de um shell; o resto roda igual nele.
-      await terminal.run("bash", ["-c", spec.install]);
-      if (!(await getProvider(spec.id).available()).ok) throw new Error(`a instalação não deixou o ${spec.label} no PATH. Rode à mão: ${spec.install}`);
-      await loginStep(spec).run(terminal);
+      await install(terminal, spec.installer);
+      if (!(await getProvider(spec.id).available()).ok) throw new Error(`a instalação não deixou o ${spec.label} no PATH. Rode à mão: ${spec.installer.command}`);
+      if ((await checkAccount(spec.account)).state !== "ok") await loginStep(spec).run(terminal);
     },
   };
 }
@@ -121,8 +118,7 @@ function loginStep(spec: CliAgentSpec): Step {
   return {
     label: "entrar na conta",
     command: spec.login.join(" "),
-    async run(terminal: Terminal) {
-      if (spec.loginHint) terminal.say(spec.loginHint);
+    async run(terminal) {
       const code = await terminal.run(command, args);
       if (code !== 0) throw new Error(`o login do ${spec.label} não terminou (saída ${code})`);
     },

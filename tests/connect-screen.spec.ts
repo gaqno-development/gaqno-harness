@@ -48,6 +48,9 @@ describe("teclas da tela de conexões", () => {
   it("m ajusta só o que está conectado; r, Esc, q e Ctrl+C", () => {
     expect(press(screen({ claude: ready }), "m").intent?.type).toBe("step");
     expect(press(screen({ claude: loggedOut }), "m").intent).toBeUndefined();
+    const removable = initialConnectState([connection("quadro", "board", { remove: step })]);
+    expect(press(updateRow(removable, "quadro", { health: { ...loggedOut, linked: true } }), "x").intent?.type).toBe("step");
+    expect(press(updateRow(removable, "quadro", { health: loggedOut }), "x").intent).toBeUndefined();
     expect(["r", "\u001b", "q", "\u0003"].map((key) => press(screen({}), key).intent?.type)).toEqual(["refresh", "leave", "leave", "quit"]);
   });
 });

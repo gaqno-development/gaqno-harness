@@ -1,4 +1,4 @@
-import { learnSecrets, setOwnEnv } from "./secrets.js";
+import { dropOwnEnv, learnSecrets, setOwnEnv } from "./secrets.js";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -32,9 +32,12 @@ export async function loadConfig(path: string = CONFIG_PATH): Promise<HarnessCon
 }
 
 export async function saveConfig(partial: HarnessConfig, path: string = CONFIG_PATH): Promise<void> {
-  const merged = { ...(await loadConfig(path)), ...partial };
+  await writeConfig({ ...(await loadConfig(path)), ...partial }, path);
+}
+
+async function writeConfig(config: HarnessConfig, path: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify(merged, null, 2), { mode: 0o600 });
+  await writeFile(path, JSON.stringify(config, null, 2), { mode: 0o600 });
   await chmod(path, 0o600);
 }
 
@@ -47,6 +50,15 @@ export async function applyConfigToEnv(path: string = CONFIG_PATH): Promise<void
 export async function rememberConfig(partial: HarnessConfig, path: string = CONFIG_PATH): Promise<void> {
   await saveConfig(partial, path);
   exportConfig(partial, () => true);
+}
+
+/** Apaga do arquivo o que foi guardado e tira do ambiente o que o harness pôs lá. O que veio do shell da pessoa fica. */
+export async function forgetConfig(keys: (keyof HarnessConfig)[], path: string = CONFIG_PATH): Promise<void> {
+  const config = await loadConfig(path);
+  for (const key of keys) delete config[key];
+  await writeConfig(config, path);
+  if (keys.includes("jira")) dropOwnEnv("JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN");
+  if (keys.includes("openrouterApiKey")) dropOwnEnv("OPENROUTER_API_KEY");
 }
 
 function exportConfig(cfg: HarnessConfig, wanted: (name: string) => boolean): void {

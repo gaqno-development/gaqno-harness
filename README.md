@@ -2,6 +2,14 @@
 
 O fluxo do office em CLI: uma abstração sobre Claude Code, Codex e OpenRouter com agentes e skills declarativos. Despacho no formato da operação (resultado, critérios de aceite, evidência, parada), provedor trocável por uma linha, custo registrado por run.
 
+## Máquina nova (Linux, macOS ou WSL)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gaqno-development/gaqno-harness/master/install.sh | bash
+```
+
+Instala `git` e o Node 22 (com o nvm) se faltarem, com a sua confirmação, e abre as conexões. Lá, **Enter** instala o provedor escolhido com o que ele precisa e abre o login, **m** ajusta, **x** remove o que está guardado e **t** testa. O BRAIN também é instalado por ali. No WSL, rode no terminal do Linux: o Node do Windows não serve.
+
 ## Rodar de qualquer máquina (npx)
 
 ```bash
