@@ -39,7 +39,7 @@ const delivery = (record: RunRecord): Pick<RunRecord, "verdict" | "summary"> => 
 
 export async function runAndRecord(
   runsDir: string,
-  input: { agent: string; provider: Provider; model?: string; mode: RunRecord["mode"]; epic?: string; card?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[]; mcp?: import("./mcp.js").McpAccess; takeover?: boolean; live?: LiveHub; resume?: string; continues?: string; onStart?: () => void; clean?: (text: string) => string; onRaw?: (text: string) => void },
+  input: { agent: string; provider: Provider; model?: string; effort?: string; mode: RunRecord["mode"]; epic?: string; card?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[]; mcp?: import("./mcp.js").McpAccess; takeover?: boolean; live?: LiveHub; resume?: string; continues?: string; onStart?: () => void; clean?: (text: string) => string; onRaw?: (text: string) => void },
 ): Promise<RunRecord> {
   if (input.live?.closed) throw new Error("a TUI foi encerrada: nenhum agente novo é iniciado");
   // Dois agentes iguais podem nascer no mesmo milissegundo; o id é o nome do arquivo, então cada um pega o seu.
@@ -51,6 +51,7 @@ export async function runAndRecord(
     agent: input.agent,
     provider: input.provider.id,
     model: input.model,
+    effort: input.effort,
     mode: input.mode,
     epic: input.epic,
     card: input.card,
@@ -113,6 +114,7 @@ export async function runAndRecord(
       prompt: input.prompt,
       takeover: input.takeover,
       model: input.model,
+      effort: input.effort,
       cwd: input.cwd,
       pluginDirs: input.pluginDirs,
       mcp: input.mcp,

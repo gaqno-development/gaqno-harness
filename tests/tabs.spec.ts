@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentesPage, memoriaPage } from "../src/info.js";
+import { memoriaPage } from "../src/info.js";
 import { visibleWidth } from "../src/theme.js";
 import { applyKey, initialTuiState, measurePanel, renderTui, type TuiData, type TuiState } from "../src/tui.js";
 import { TABS } from "../src/tui/tabs.js";
@@ -7,7 +7,7 @@ import type { RunRecord } from "../src/types.js";
 
 const NOW = Date.parse("2026-12-30T12:00:00.000Z");
 const run = (p: Partial<RunRecord>): RunRecord => ({ id: "r", agent: "dev", provider: "fake", mode: "dispatch", task: "t", epic: "E-1", startedAt: "2026-12-30T11:00:00.000Z", durationMs: 1, exitCode: 0, output: "feito", costUsd: 1, ...p });
-const data: TuiData = { records: [], commits: [], info: { memoria: Array.from({ length: 80 }, (_, i) => `linha ${i}.`).join("\n"), agentes: "a" } };
+const data: TuiData = { records: [], commits: [], info: { memoria: Array.from({ length: 80 }, (_, i) => `linha ${i}.`).join("\n") } };
 
 describe("abas do topo", () => {
   it("Tab percorre todas e volta à primeira; Shift+Tab faz o caminho inverso", () => {
@@ -50,11 +50,5 @@ describe("textos das abas", () => {
     expect(page).toContain("**time** (dev)");
     expect(page).toContain("no E-11");
     expect(page).not.toContain("quebrou");
-  });
-  it("agentes mostra quem está livre e quem trabalha, e onde", () => {
-    const agent = (name: string) => ({ name, provider: "claude-code", skills: [], prompt: "", file: "" });
-    const page = agentesPage([agent("dev"), agent("qa")], [run({ status: "running", card: "E-11" })], "/a");
-    expect(page).toMatch(/dev.*trabalhando no E-11/);
-    expect(page).toMatch(/qa.*livre/);
   });
 });

@@ -3,7 +3,7 @@ import { initialScroll } from "./scroll.js";
 import type { TuiState } from "./state.js";
 import { clip } from "./text.js";
 
-export type InfoView = "memoria" | "agentes";
+export type InfoView = "memoria";
 
 /** As abas do topo, na ordem em que o Tab anda. */
 export const TABS: { view: TuiState["view"]; label: string }[] = [
@@ -18,7 +18,7 @@ export const TABS: { view: TuiState["view"]; label: string }[] = [
   { view: "mcp", label: "MCP" },
 ];
 
-export const isInfoView = (view: TuiState["view"]): view is InfoView => view === "memoria" || view === "agentes";
+export const isInfoView = (view: TuiState["view"]): view is InfoView => view === "memoria";
 
 const tabLabel = (view: TuiState["view"], attention: number) => (tab: (typeof TABS)[number]) => {
   const text = tab.view === "attention" && attention ? `${tab.label} ${attention}` : tab.label;

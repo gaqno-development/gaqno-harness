@@ -13,6 +13,8 @@ export interface HarnessConfig {
   ollama?: { host: string; model: string };
   /** Modelo do OpenCode (provedor/modelo) para quem não declara um. */
   opencode?: { model: string };
+  /** Plugins do Claude Code (nome@marketplace) que os agentes abrem desligados. */
+  claude?: { skipPlugins: string[] };
   jira?: { baseUrl: string; email: string; apiToken: string };
   github?: { token?: string; owner: string; ownerType: "org" | "user"; projectNumber: number };
   /** Board ativo: qual BoardProvider o harness usa (jira | github). */
@@ -64,7 +66,7 @@ export async function forgetConfig(keys: (keyof HarnessConfig)[], path: string =
 function exportConfig(cfg: HarnessConfig, wanted: (name: string) => boolean): void {
   learnSecrets(cfg.openrouterApiKey, cfg.jira?.apiToken, cfg.github?.token);
   const own = { OPENROUTER_API_KEY: cfg.openrouterApiKey, JIRA_BASE_URL: cfg.jira?.baseUrl, JIRA_EMAIL: cfg.jira?.email, JIRA_API_TOKEN: cfg.jira?.apiToken };
-  const shared = { OLLAMA_HOST: cfg.ollama?.host, OLLAMA_MODEL: cfg.ollama?.model, HARNESS_OPENCODE_MODEL: cfg.opencode?.model };
+  const shared = { OLLAMA_HOST: cfg.ollama?.host, OLLAMA_MODEL: cfg.ollama?.model, HARNESS_OPENCODE_MODEL: cfg.opencode?.model, HARNESS_CLAUDE_SKIP_PLUGINS: cfg.claude?.skipPlugins.join(",") };
   for (const [name, value] of Object.entries(own)) if (value && wanted(name)) setOwnEnv(name, value);
   for (const [name, value] of Object.entries(shared)) if (value && wanted(name)) process.env[name] = value;
 }

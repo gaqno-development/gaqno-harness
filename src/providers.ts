@@ -96,6 +96,9 @@ async function runLive(live: LiveSession, args: string[], input: ProviderRunInpu
   }
 }
 
+/** Plugins do Claude Code que os agentes não usam: cada um pesa no começo de toda conversa. */
+const skippedPlugins = (): string[] => (process.env.HARNESS_CLAUDE_SKIP_PLUGINS ?? "").split(",").map((p) => p.trim()).filter(Boolean);
+
 /** Claude Code via o CLI `claude -p` com saída JSON (traz custo e uso). */
 export const claudeCodeProvider: Provider = {
   id: "claude-code",
@@ -115,6 +118,9 @@ export const claudeCodeProvider: Provider = {
     if (input.mcp) args.push("--mcp-config", claudeGatewayConfig(input.mcp.gateway), ...(input.mcp.only ? ["--strict-mcp-config"] : []));
     if (input.resume) args.unshift("--resume", input.resume);
     if (input.model) args.push("--model", input.model);
+    if (input.effort) args.push("--effort", input.effort);
+    const skipped = skippedPlugins();
+    if (skipped.length) args.push("--settings", JSON.stringify({ enabledPlugins: Object.fromEntries(skipped.map((p) => [p, false])) }));
     for (const dir of input.pluginDirs ?? []) args.push("--plugin-dir", dir);
     // Sem pedir, o Claude em modo -p não emite blocos de thinking: o
     // MAX_THINKING_TOKENS liga o raciocínio estendido (HARNESS_THINKING_TOKENS ajusta; 0 desliga).
@@ -163,7 +169,7 @@ export const codexProvider: Provider = {
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
     const started = Date.now();
     // A pasta de trabalho pode juntar vários repositórios sem ser um: sem a opção, o Codex a recusa. O sandbox continua o mesmo.
-    const args = ["exec", "--skip-git-repo-check", ...(input.takeover ? await codexSandbox(input.cwd) : []), ...(input.mcp?.gateway ? codexGatewayArgs(input.mcp.gateway) : []), ...(input.model ? ["--model", input.model] : [])];
+    const args = ["exec", "--skip-git-repo-check", ...(input.takeover ? await codexSandbox(input.cwd) : []), ...(input.mcp?.gateway ? codexGatewayArgs(input.mcp.gateway) : []), ...(input.model ? ["--model", input.model] : []), ...(input.effort ? ["--effort", input.effort] : [])];
     if (input.resume) args.push("resume", "--json", "--", input.resume, input.prompt);
     else args.push("--json", "--", input.prompt);
     const feed = streamFeed(input, codexParser());

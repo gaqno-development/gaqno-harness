@@ -20,8 +20,9 @@ import type { LiveHub } from "./live.js";
 import { writeRecord } from "./record-file.js";
 import { cancelRunById, liveRunCount, ownerState, runAndRecord, shutdownRuns, waitClosed } from "./run.js";
 import { accent, bold, dim, muted, padEndVisible, statusDot } from "./theme.js";
-import { runOutcome, type Provider, type RunRecord } from "./types.js";
+import { runOutcome, type AgentDef, type Provider, type RunRecord } from "./types.js";
 import { COORDINATOR } from "./coordinator.js";
+import { isStale } from "./stale-conversation.js";
 import type { MaestroAction } from "./maestro.js";
 import type { Scheduler } from "./scheduler.js";
 
@@ -99,16 +100,19 @@ async function failoverDeps(skip?: string[]): Promise<import("./failover.js").Fa
 }
 
 /** O provider do agente ou, se a cota dele acabou, outro conectado. Com todos sem cota fica o do agente, e a nova tentativa espera. */
-async function providerFor(agent: { provider: string; model?: string }, skip?: string[]): Promise<{ provider: Provider; takeover: boolean; model?: string }> {
+type AgentEngine = Pick<AgentDef, "provider" | "model" | "effort">;
+
+async function providerFor(agent: AgentEngine, skip?: string[]): Promise<{ provider: Provider; takeover: boolean } & Omit<AgentEngine, "provider">> {
   const { pickProvider } = await import("./failover.js");
   const own = getProvider(agent.provider);
   const provider = (await pickProvider(own, await failoverDeps(skip))) ?? own;
   const takeover = provider.id !== own.id;
-  return { provider, takeover, model: takeover ? undefined : agent.model };
+  // Modelo e esforço são do provider que o agente declara: quem assume usa os seus.
+  return takeover ? { provider, takeover } : { provider, takeover, model: agent.model, effort: agent.effort };
 }
 
 /** De quem é a conversa: do provider do agente, a não ser que alguém a tenha começado em outro de propósito. */
-async function ownerOf(last: RunRecord): Promise<{ provider: string; model?: string }> {
+async function ownerOf(last: RunRecord): Promise<AgentEngine> {
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), last.agent).catch(() => undefined);
   return agent && (last.takeover || last.provider === agent.provider) ? agent : last;
 }
@@ -129,7 +133,8 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
   for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
   const body = mode === "dispatch" ? buildBrief(task) : task;
   const prompt = assemblePrompt(agent.prompt, skillTexts, `${opts.prompt ?? (opts.context ? `${body}\n\n${opts.context}` : body)}\n\n${memoryBlock(await loadLessons(RUNS_DIR, agent.name))}`);
-  const { provider, model, takeover } = opts.provider || opts.model || opts.dryRun ? { provider: getProvider(opts.provider ?? agent.provider), model: opts.model ?? agent.model, takeover: false } : await providerFor(agent);
+  const chosen = opts.provider || opts.model || opts.dryRun;
+  const { provider, model, effort, takeover } = chosen ? { provider: getProvider(opts.provider ?? agent.provider), model: opts.model ?? agent.model, effort: opts.provider && opts.provider !== agent.provider ? undefined : agent.effort, takeover: false } : await providerFor(agent);
   // Plugins do Claude Code que o agente declarou no frontmatter: resolve
   // pros diretórios instalados e carrega na sessão via --plugin-dir.
   let pluginDirs: string[] | undefined;
@@ -143,7 +148,7 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
   const mcp = await mcpAccess(agent.mcp);
 
   if (opts.dryRun) {
-    console.log(`[dry-run] agente=${agent.name} provider=${provider.id} modelo=${model ?? "(default do provedor)"}\n`);
+    console.log(`[dry-run] agente=${agent.name} provider=${provider.id} modelo=${model ?? "(default do provedor)"} esforço=${effort ?? "(default do provedor)"}\n`);
     console.log(prompt);
     return;
   }
@@ -159,6 +164,7 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     agent: agent.name,
     provider,
     model,
+    effort,
     mode,
     epic: opts.epic,
     card: opts.card,
@@ -327,6 +333,7 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
   const data: import("./tui.js").TuiData = { records: await readAllRuns(), commits: (view?.background ? commitsRead.peek() : await recentCommits(process.cwd()).catch(() => undefined)) ?? [], epics, boards, unread, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
   await refreshCodexLimits();
   data.waiting = liveTeam?.waiting();
+  data.agents = (await import("./agent-rows.js")).agentRows(await loadAgents(join(HARNESS_DIR, "agents")).catch(() => []), data.records);
   data.hidden = await loadHidden(HIDDEN_PATH);
   if (view?.background) {
     const read = await (deliveriesRead ??= openDeliveries());
@@ -495,7 +502,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       const talk = (id: string, text: string, onStart = () => {}) =>
         new Promise<RunRecord>((resolve, reject) => {
           const brief = async (last: RunRecord, work: string) => switching.brief(last, coordinatorBrief(epic, work, await portrait()));
-          continueRun(RUNS_DIR, id, text, { getProvider, ...switching, brief, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, clean, onRaw, onDone: resolve, onFail: reject }).then(onStart, reject);
+          continueRun(RUNS_DIR, id, text, { getProvider, ...switching, brief, restart: (last) => isStale(last, Date.now()), pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, clean, onRaw, onDone: resolve, onFail: reject }).then(onStart, reject);
         });
       const settle = (first: RunRecord, id: string) => withRetries(first, { ...retries, quotaOnly: true, resume: (_, text) => ((raw = ""), talk(id, `${text}\n\n${ASK_PROTOCOL}`)) });
       const portrait = async () => {
@@ -618,7 +625,7 @@ async function maestroAnswer(
   const agent = await loadAgent(join(HARNESS_DIR, "agents"), "maestro");
   const skillTexts: string[] = [];
   for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
-  let { provider, takeover } = await providerFor(agent);
+  let { provider, takeover, model, effort } = await providerFor(agent);
   const availability = await provider.available();
   if (!availability.ok) throw new Error(`Maestro indisponível: provedor ${provider.id} — ${availability.detail}`);
   const data = await loadBoardData({ jiraWaitMs: JIRA_WAIT_MS });
@@ -666,7 +673,7 @@ async function maestroAnswer(
   const logPath = join(RUNS_DIR, "..", "maestro.jsonl");
   await logMaestro(logPath, { role: "user", text: message });
   const mcp = await mcpAccess(agent.mcp);
-  const ask = () => askMaestro(message, history, context, { provider, takeover, agentPrompt: agent.prompt, skills: skillTexts, onEvents: opts?.onEvents, protocol: hasCoordinator ? CTO_PROTOCOL : undefined, mcp });
+  const ask = () => askMaestro(message, history, context, { provider, takeover, model, effort, agentPrompt: agent.prompt, skills: skillTexts, onEvents: opts?.onEvents, protocol: hasCoordinator ? CTO_PROTOCOL : undefined, mcp });
   const { reply, actions, ideias, questions } = await ask().catch(async (err: Error) => {
     const { saysNoQuota } = await import("./retry.js");
     const refused = provider.id;
@@ -792,12 +799,10 @@ async function loadFlow(): Promise<import("./flow.js").FlowStage[] | undefined> 
 let sharedMemory: { at: number; ok: boolean } | undefined;
 
 /** O texto das abas Ideias, Memória e Agentes da TUI. */
-async function loadInfo(view: import("./tui/tabs.js").InfoView): Promise<string> {
-  const { agentesPage, memoriaPage } = await import("./info.js");
-  const agentsPath = join(HARNESS_DIR, "agents");
-  const agents = await loadAgents(agentsPath);
+async function loadInfo(): Promise<string> {
+  const { memoriaPage } = await import("./info.js");
+  const agents = await loadAgents(join(HARNESS_DIR, "agents"));
   const records = await readAllRuns();
-  if (view === "agentes") return agentesPage(agents, records, agentsPath);
   const skillsPath = join(HARNESS_DIR, "skills");
   const names = (await readdir(skillsPath, { withFileTypes: true }).catch(() => [])).filter((e) => e.isDirectory()).map((e) => e.name).sort();
   const skills = await Promise.all(
@@ -999,6 +1004,7 @@ async function openDashboard(): Promise<void> {
         team.prioritize(next);
         return next;
       },
+      onModel: async ({ agent, choice }) => (await import("./model-choice.js")).saveChoice(agent.file, choice),
       onHide: (key, hidden) => setHidden(HIDDEN_PATH, key, hidden),
       onIdeia: async ({ index, titulo, estado }) => {
         const { setIdeiaEstado } = await import("./ideias.js");
@@ -1022,6 +1028,8 @@ async function openDashboard(): Promise<void> {
     logs.close();
     const stopped = await shutdown();
     if (stopped) console.log(`[harness] ${stopped} agente(s) interrompido(s) na saída. Quem trabalhava num épico volta quando você abrir de novo.`);
+    // Tudo já foi encerrado em ordem: uma leitura de rede pendente não segura o terminal da pessoa.
+    process.exit(0);
   } else {
     const data = await loadBoardData();
     console.log(renderBoard(data.records, data.commits, data.epics));
@@ -1057,6 +1065,21 @@ async function main() {
         console.log(`${bold(padEndVisible(a.name, 14))} ${muted("provider")} ${padEndVisible(a.provider, 12)} ${muted("modelo")} ${padEndVisible(a.model ?? "-", 22)} ${muted("skills")} ${a.skills.join(", ") || "-"}`);
       }
       if (!agents.length) console.log("Nenhum agente em harness/agents/.");
+      break;
+    }
+    case "model": {
+      const { choiceLabel, DEFAULT_WORD, parseChoice, saveChoice } = await import("./model-choice.js");
+      const [name, ...wanted] = rest;
+      const agents = name ? [await loadAgent(join(HARNESS_DIR, "agents"), name)] : await loadAgents(join(HARNESS_DIR, "agents"));
+      const rows = (await import("./agent-rows.js")).agentRows(agents, []);
+      if (!wanted.length) {
+        for (const a of rows) console.log(`${bold(padEndVisible(a.name, 14))} ${padEndVisible(choiceLabel(a.choice), 34)} ${muted(a.provider)}`);
+        console.log(muted(`Trocar: harness model <agente> <modelo|${DEFAULT_WORD}> [esforço|${DEFAULT_WORD}]`));
+        break;
+      }
+      const choice = parseChoice(rows[0].provider, rows[0].choice, wanted);
+      await saveChoice(rows[0].file, choice);
+      console.log(`${rows[0].name}: ${choiceLabel(choice)}. Vale a partir da próxima conversa dele.`);
       break;
     }
     case "providers": {

@@ -21,6 +21,8 @@ import type { DepStatus } from "../deps.js";
 import type { Pull, RevisorPage } from "../revisor.js";
 import type { McpStatus } from "../mcp.js";
 import { initialLogsUi } from "./logs-view.js";
+import { choiceLabel } from "../model-choice.js";
+import type { ChoiceRequest } from "./agents-view.js";
 import { isInfoView, type InfoView } from "./tabs.js";
 import type { SessionsData } from "./session-data.js";
 import { sessionKeyContext } from "./session-view.js";
@@ -87,6 +89,8 @@ export async function runTui(
     onMcp?: (name: string, onPage: () => void) => Promise<McpStatus>;
     /** Grava a prioridade de um épico; resolve com todas. */
     onPriority?: (key: string, level: number) => Promise<Record<string, number>>;
+    /** Grava o modelo e o esforço de um agente. */
+    onModel?: (request: ChoiceRequest) => Promise<void>;
     onHide?: (key: string, hidden: boolean) => Promise<string[]>;
     /** Os arquivos em que um agente mexeu, para a árvore do épico. */
     loadFiles?: (run: RunRecord) => Promise<AgentFiles>;
@@ -277,6 +281,16 @@ export async function runTui(
       put(target);
     }
   };
+  const changeModel = async (request: ChoiceRequest) => {
+    const { agent, choice } = request;
+    try {
+      await opts?.onModel?.(request);
+      data = { ...data, agents: data.agents?.map((row) => (row.name === agent.name ? { ...row, choice } : row)) };
+      state = { ...state, notice: `${agent.name}: ${choiceLabel(choice)}. Vale a partir da próxima conversa dele.` };
+    } catch (err) {
+      state = { ...state, notice: `não gravei o modelo de ${agent.name}: ${(err as Error).message}` };
+    }
+  };
   const onResize = () => {
     forceFull = true;
     draw();
@@ -428,6 +442,7 @@ export async function runTui(
         ideias: data.ideias,
         logs: data.logs,
         mcpCount: data.mcp?.length,
+        agents: data.agents,
         revisor: data.revisor,
         boards: data.boards?.filter((b) => b.projeto).map((b) => b.projeto),
         cancelTargets: cancelTargets(data.records, state.detailKey, Date.now()),
@@ -446,6 +461,7 @@ export async function runTui(
         await reload();
       }
       if (result.connect) void connectMcp();
+      if (result.modelChoice) await changeModel(result.modelChoice);
       if (state.view === "mcp" && (result.remeasure || !data.mcp)) void measureMcp();
       if (state.view === "session" && (seq === "@" || seq === "/")) void refreshCompletion();
       if (isInfoView(state.view) && !data.info?.[state.view]) void refreshInfo().then(draw);

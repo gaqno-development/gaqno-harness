@@ -2,7 +2,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { agentesPage, memoriaPage } from "../src/info.js";
+import { memoriaPage } from "../src/info.js";
 import { loadLessons, memoryBlock, memoryNews, memoryPath, saveLessons } from "../src/rolememory.js";
 import { runAndRecord } from "../src/run.js";
 import { continueRun } from "../src/tui/session-data.js";
@@ -45,16 +45,7 @@ describe("memória do papel", () => {
   });
 });
 
-describe("aba Agentes", () => {
-  const rec = (agent: string, epic: string, status = "running"): RunRecord => ({ id: `${agent}${epic}`, agent, epic, status, provider: "x", mode: "run", task: "", startedAt: "2026-12-30T11:00:00.000Z", durationMs: 1, exitCode: 0, output: "" }) as RunRecord;
-  const agent = (name: string) => ({ name, provider: "claude-code", skills: [], prompt: "", file: "" });
-  it("lista cada instância, e o coordenador que aguarda o time não aparece como livre", () => {
-    const page = agentesPage([agent("coordenador"), agent("dev"), agent("qa")], [rec("coordenador", "E-3"), rec("coordenador", "E-1", "done"), rec("dev", "E-1"), rec("dev", "E-2")], "/a");
-    expect(page).toMatch(/\*\*coordenador\*\* \| 2 instâncias/);
-    expect(page).toMatch(/coordenador 1 \| trabalhando no E-3[\s\S]*coordenador 2 \| aguardando o time do E-1/);
-    expect(page).toMatch(/dev 1 \| trabalhando no E-1[\s\S]*dev 2 \| trabalhando no E-2/);
-    expect(page).toMatch(/\*\*qa\*\* \| livre/);
-  });
+describe("aba Memória", () => {
   it("a aba Memória mostra o que cada papel aprendeu e de onde veio", () => {
     expect(memoriaPage({ skills: [], agents: [], records: [], dirs: {}, shared: true, skillsPath: "/s", lessons: [{ agent: "dev", lessons: [{ at: 1, from: "E-1", text: "usar pnpm" }] }] })).toContain("**dev** no E-1: usar pnpm");
   });

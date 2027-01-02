@@ -158,7 +158,7 @@ function thinkingPanel(data: TuiData, state: TuiState, now: number, width: numbe
   return { head, body: wrapText(state.frozen?.text ?? thinkingText(run), width), foot, follow: true };
 }
 
-/** As abas Ideias, Memória e Agentes: texto rolável com o mesmo pé das outras telas. */
+/** A aba Memória: texto rolável com o mesmo pé das outras telas. */
 function infoPanel(data: TuiData, state: TuiState, view: InfoView, now: number, fullWidth: number, height: number): Panel {
   const width = Math.max(20, fullWidth - 1);
   const spin = SPINNER[state.frame % SPINNER.length];
