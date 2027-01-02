@@ -7,6 +7,7 @@ export interface HarnessConfig {
   openrouterApiKey?: string;
   ollama?: { host: string; model: string };
   opencode?: { model: string };
+  openrouter?: { model: string };
   claude?: { skipPlugins: string[] };
   jira?: { baseUrl: string; email: string; apiToken: string; project?: string };
   github?: { token?: string; owner: string; ownerType: "org" | "user"; projectNumber: number };
@@ -91,6 +92,7 @@ const tuningVars = (cfg: HarnessConfig): Record<string, string | undefined> => (
   OLLAMA_HOST: cfg.ollama?.host,
   OLLAMA_MODEL: cfg.ollama?.model,
   HARNESS_OPENCODE_MODEL: cfg.opencode?.model,
+  HARNESS_OPENROUTER_MODEL: cfg.openrouter?.model,
   HARNESS_CLAUDE_SKIP_PLUGINS: cfg.claude?.skipPlugins.join(","),
 });
 

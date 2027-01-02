@@ -221,6 +221,8 @@ export const antigravityProvider: Provider = {
   },
 };
 
+export const OPENROUTER_DEFAULT_MODEL = "z-ai/glm-5.3:free";
+
 export const openRouterProvider: Provider = {
   id: "openrouter",
   async available() {
@@ -231,7 +233,7 @@ export const openRouterProvider: Provider = {
     const started = Date.now();
     const key = process.env.OPENROUTER_API_KEY;
     if (!key) throw new Error("OPENROUTER_API_KEY não definida no ambiente.");
-    const model = input.model ?? "deepseek/deepseek-chat";
+    const model = input.model ?? process.env.HARNESS_OPENROUTER_MODEL ?? OPENROUTER_DEFAULT_MODEL;
     const abort = new AbortController();
     input.onChild?.(() => abort.abort());
     const gateway = input.mcp?.gateway && input.mcp.open();

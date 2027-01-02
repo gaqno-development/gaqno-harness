@@ -31,11 +31,13 @@ export interface FailoverDeps {
   now: number;
   skip?: string[];
   continuing?: boolean;
+  readOnly?: boolean;
 }
 
 async function candidates(own: Provider, deps: FailoverDeps): Promise<Provider[]> {
   if (!own.handsOn || process.env.HARNESS_FALLBACK === "0") return [own];
-  const all = [own, ...deps.providers.filter((p) => p.id !== own.id && p.handsOn)];
+  const others = deps.providers.filter((p) => p.id !== own.id);
+  const all = [own, ...others.filter((p) => p.handsOn), ...(deps.readOnly ? others.filter((p) => p.id === "openrouter") : [])];
   const ready = await Promise.all(all.map((p) => p.available().then((a) => a.ok, () => false)));
   const usable = all.filter((_, i) => ready[i]);
   return usable.length ? usable : [own];

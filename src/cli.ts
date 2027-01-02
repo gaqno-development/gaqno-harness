@@ -100,17 +100,17 @@ function usage(): string {
   ].join("\n");
 }
 
-async function failoverDeps(skip?: string[], continuing?: boolean): Promise<import("./failover.js").FailoverDeps> {
+async function failoverDeps(skip?: string[], continuing?: boolean, readOnly?: boolean): Promise<import("./failover.js").FailoverDeps> {
   await refreshCodexLimits(true);
-  return { providers: Object.values(PROVIDERS), records: await readAllRuns(), now: Date.now(), skip, continuing };
+  return { providers: Object.values(PROVIDERS), records: await readAllRuns(), now: Date.now(), skip, continuing, readOnly };
 }
 
-type AgentEngine = Pick<AgentDef, "provider" | "model" | "effort">;
+type AgentEngine = Pick<AgentDef, "provider" | "model" | "effort" | "readOnly">;
 
 async function providerFor(agent: AgentEngine, skip?: string[], continuing?: boolean): Promise<{ provider: Provider; takeover: boolean } & Omit<AgentEngine, "provider">> {
   const { pickProvider } = await import("./failover.js");
   const own = getProvider(agent.provider);
-  const provider = (await pickProvider(own, await failoverDeps(skip, continuing))) ?? own;
+  const provider = (await pickProvider(own, await failoverDeps(skip, continuing, agent.readOnly))) ?? own;
   const takeover = provider.id !== own.id;
   return takeover ? { provider, takeover } : { provider, takeover, model: agent.model, effort: agent.effort };
 }
@@ -458,7 +458,10 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
 
   const retries = {
     max: process.env.HARNESS_RETRIES === "0" ? 0 : positive("HARNESS_RETRIES", DEFAULT_RETRIES),
-    nextQuota: async (last: RunRecord) => nextTry(getProvider((await ownerOf(last)).provider), await failoverDeps()),
+    nextQuota: async (last: RunRecord) => {
+      const owner = await ownerOf(last);
+      return nextTry(getProvider(owner.provider), await failoverDeps(undefined, undefined, owner.readOnly));
+    },
     mark: (last: RunRecord, retry: RunRecord["retry"]) => saveRun({ ...last, retry }),
     taken: async (last: RunRecord) => (await readAllRuns()).some((r) => r.continues === last.id || (r.id === last.id && runOutcome(r) === "cancelled")),
   };
@@ -1014,7 +1017,8 @@ async function openDashboard(): Promise<void> {
           },
           quotaAt: async () => {
             const { nextTry } = await import("./failover.js");
-            return nextTry(getProvider((await loadAgent(join(HARNESS_DIR, "agents"), cfg.agente)).provider), await failoverDeps());
+            const reviewer = await loadAgent(join(HARNESS_DIR, "agents"), cfg.agente);
+            return nextTry(getProvider(reviewer.provider), await failoverDeps(undefined, undefined, reviewer.readOnly));
           },
           askPerson: async (p) => void (await (await import("./questions.js")).updateQuestions(QUESTIONS_PATH, { asked: [{ text: `O revisor tentou duas vezes e não publicou o review de ${pullName(p)}. Ele segue tentando, cada vez mais espaçado. Você olha essa PR?` }] })),
           closing: () => live.closed,
