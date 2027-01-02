@@ -42,6 +42,8 @@ export interface SchedulerDeps {
   note?: () => string;
   /** A fila mudou. */
   onChange?: () => void;
+  /** Motivo para quem espera não começar mais (o provider do agente saiu do ar); undefined é que ainda pode. */
+  gone?: (job: Job) => Promise<string | undefined>;
 }
 
 const BLOCKED = /^\W*BLOQUEADO\b/m;
@@ -137,6 +139,18 @@ export class Scheduler {
   /** Tenta de novo quem espera: a máquina aliviou ou a prioridade mudou. */
   poke(): void {
     if (this.jobs.some((j) => j.state === "waiting")) this.pump();
+  }
+
+  /** Quem espera um agente que não pode mais trabalhar sai da fila como falha, com o motivo; quem dependia dele não começa. */
+  async sweep(): Promise<void> {
+    const gone = this.deps.gone;
+    if (!gone) return;
+    await Promise.all(
+      this.jobs.filter((j) => j.state === "waiting").map(async (job) => {
+        const reason = await gone(job).catch(() => undefined);
+        if (reason && job.state === "waiting") this.settle(job, undefined, reason);
+      }),
+    );
   }
 
   private pump(): void {

@@ -53,6 +53,8 @@ export interface TuiData {
   mcp?: import("../mcp.js").McpStatus[];
   /** Quem declarou acesso a quais servidores. */
   agents?: AgentRow[];
+  /** Os provedores de CLI no PATH, para a tecla p da aba Agentes. */
+  providersOnPath?: string[];
   /** O quadro em uso, por extenso. */
   source?: string;
   mcpUsers?: { agent: string; allow: string[] }[];
@@ -167,6 +169,8 @@ export interface KeyContext {
   logs?: LogsData;
   mcpCount?: number;
   agents?: AgentRow[];
+  /** Os provedores de CLI no PATH, para a tecla p da aba Agentes. */
+  providersOnPath?: string[];
   revisor?: RevisorData;
   boards?: string[];
   cancelTargets?: CancelTarget[];
@@ -182,7 +186,7 @@ export interface KeyResult {
   command?: string;
   /** Id da pergunta do Maestro que esta tecla respondeu. */
   answered?: string;
-  /** O modelo ou o esforço que um agente passa a usar. */
+  /** O modelo, o esforço ou o provedor que um agente passa a usar. */
   modelChoice?: ChoiceRequest;
   /** A decisão tomada sobre uma ideia. */
   ideia?: { index: number; titulo: string; estado: string };
@@ -450,7 +454,7 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
   }
 
   if (next.view === "agentes") {
-    const hit = applyAgentsKey(ctx.agents ?? [], next.agentSelected, key);
+    const hit = applyAgentsKey(ctx.agents ?? [], next.agentSelected, key, ctx.providersOnPath);
     if (hit) return { state: { ...next, agentSelected: hit.selected, notice: hit.notice ?? next.notice }, refresh, modelChoice: hit.request };
   }
 

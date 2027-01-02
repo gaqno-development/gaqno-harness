@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import type { AgentRow } from "../agent-rows.js";
-import { nextEffort, nextModel, type ModelChoice } from "../model-choice.js";
+import { nextEffort, nextModel, takesEffort, type ModelChoice } from "../model-choice.js";
 import { accent, bold, danger, faint, muted, ok, padEndVisible, selected as selectedStyle, visibleWidth, warn } from "../theme.js";
 import type { RunRecord } from "../types.js";
 import { attentionItems } from "./attention.js";
@@ -11,10 +11,12 @@ import type { TuiData, TuiState } from "./state.js";
 import { runTitle } from "./task-title.js";
 import { clip, fit, oneLine, wrapCells, wrapItems } from "./text.js";
 
-/** A troca de modelo ou de esforço pedida por uma tecla. */
+/** A troca de modelo, de esforço ou de provedor pedida por uma tecla. */
 export interface ChoiceRequest {
   agent: AgentRow;
   choice: ModelChoice;
+  /** O provedor novo; ausente quando só muda o modelo ou o esforço. */
+  provider?: string;
 }
 
 export interface AgentsKeyResult {
@@ -26,13 +28,22 @@ export interface AgentsKeyResult {
 const clampIndex = (index: number, length: number): number => Math.max(0, Math.min(index, length - 1));
 const STEPS: Record<string, number> = { j: 1, "\u001b[B": 1, k: -1, "\u001b[A": -1 };
 
-/** As teclas da aba Agentes; undefined = a tecla não é dela. */
-export function applyAgentsKey(rows: AgentRow[], selected: number, key: string): AgentsKeyResult | undefined {
+/** O próximo provedor entre os que estão no PATH. O modelo volta ao padrão: o nome de um não vale no outro. */
+function nextProvider(agent: AgentRow, onPath: string[]): Pick<AgentsKeyResult, "request" | "notice"> {
+  const provider = onPath[(onPath.indexOf(agent.provider) + 1) % onPath.length];
+  if (!provider) return { notice: "Nenhum provedor no PATH para trocar" };
+  if (provider === agent.provider) return { notice: `Só o ${provider} está no PATH: ${agent.name} continua nele` };
+  return { request: { agent, provider, choice: { effort: takesEffort(provider) ? agent.choice.effort : undefined } } };
+}
+
+/** As teclas da aba Agentes; undefined = a tecla não é dela. `onPath`: os provedores de CLI instalados. */
+export function applyAgentsKey(rows: AgentRow[], selected: number, key: string, onPath: string[] = []): AgentsKeyResult | undefined {
   const at = clampIndex(selected, rows.length);
   if (key in STEPS) return { selected: clampIndex(at + STEPS[key], rows.length) };
-  if (key !== "m" && key !== "e") return undefined;
+  if (key !== "m" && key !== "e" && key !== "p") return undefined;
   const agent = rows[at];
   if (!agent) return { selected: at };
+  if (key === "p") return { selected: at, ...nextProvider(agent, onPath) };
   const choice = (key === "m" ? nextModel : nextEffort)(agent.provider, agent.choice);
   if (choice) return { selected: at, request: { agent, choice } };
   return { selected: at, notice: key === "m" ? `Para o ${agent.provider}, digite /model ${agent.name} <modelo>` : `O ${agent.provider} não aceita esforço por aqui` };
@@ -149,7 +160,7 @@ export function renderAgentsView(data: TuiData, state: TuiState, now: number, fu
   const rows = data.agents ?? [];
   const at = clampIndex(state.agentSelected, rows.length);
   const lines = [...header("agentes", data, width, height, attentionItems(data, now).length, "", false)];
-  const hints = wrapItems("↑/↓: escolher · m: trocar o modelo · e: trocar o esforço (valem na próxima conversa) · Tab: próxima aba · Esc: épicos".split(" · "), width);
+  const hints = wrapItems("↑/↓: escolher · m: trocar o modelo · e: trocar o esforço · p: trocar o provedor (valem na próxima conversa) · Tab: próxima aba · Esc: épicos".split(" · "), width);
   const dock = dockLines(state, SPINNER[state.frame % SPINNER.length], width, hints, Math.max(2, height - lines.length - 5), 4);
   const room = Math.max(1, height - lines.length - dock.length - 2);
   if (!rows.length) lines.push(muted(clip(data.agents ? "Nenhum agente em harness/agents." : "carregando…", width)));

@@ -46,15 +46,17 @@ export function parseChoice(provider: string, current: ModelChoice, [model, effo
 }
 
 /** O arquivo do agente com a escolha no frontmatter, e o resto intacto. */
-export function withChoice(content: string, choice: ModelChoice): string {
+export function withChoice(content: string, choice: ModelChoice, provider?: string): string {
   const match = /^---\n([\s\S]*?)\n---/.exec(content);
   if (!match) throw new Error("frontmatter ausente no arquivo do agente");
-  const kept = match[1].split("\n").filter((line) => !/^(model|effort)\s*:/.test(line.trim()));
-  const at = kept.findIndex((line) => line.startsWith("provider:")) + 1 || kept.length;
+  if (provider !== undefined && !/^[\w.-]+$/.test(provider)) throw new Error(`provedor "${provider}" inválido`);
+  const isProvider = (line: string) => /^provider\s*:/.test(line.trim());
+  const kept = match[1].split("\n").filter((line) => !/^(model|effort)\s*:/.test(line.trim())).map((line) => (provider !== undefined && isProvider(line) ? `provider: ${provider}` : line));
+  const at = kept.findIndex(isProvider) + 1 || kept.length;
   const added = [...(choice.model ? [`model: ${choice.model}`] : []), ...(choice.effort ? [`effort: ${choice.effort}`] : [])];
   return `---\n${[...kept.slice(0, at), ...added, ...kept.slice(at)].join("\n")}\n---${content.slice(match[0].length)}`;
 }
 
-export async function saveChoice(file: string, choice: ModelChoice): Promise<void> {
-  await writeFile(file, withChoice(await readFile(file, "utf8"), choice));
+export async function saveChoice(file: string, choice: ModelChoice, provider?: string): Promise<void> {
+  await writeFile(file, withChoice(await readFile(file, "utf8"), choice, provider));
 }

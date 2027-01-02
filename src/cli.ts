@@ -36,7 +36,7 @@ import { homedir } from "node:os";
 import { loadPriorities, priorityContext, setPriority, type Priorities } from "./priority.js";
 import { machineContext, machineInfo, overload } from "./sysinfo.js";
 import { inScope, NO_ORG, pullScope } from "./scope.js";
-import { dispatchable } from "./dispatchable.js";
+import { dispatchable, unavailable } from "./dispatchable.js";
 import { dismiss, hiddenContext, loadHidden, setHidden } from "./hidden.js";
 import { loadLessons, memoryBlock } from "./rolememory.js";
 import { dirname } from "node:path";
@@ -99,18 +99,18 @@ function usage(): string {
 }
 
 /** Lê o que há de mais novo sobre a cota de cada provider e quem pode assumir. */
-async function failoverDeps(skip?: string[]): Promise<import("./failover.js").FailoverDeps> {
+async function failoverDeps(skip?: string[], continuing?: boolean): Promise<import("./failover.js").FailoverDeps> {
   await refreshCodexLimits(true);
-  return { providers: Object.values(PROVIDERS), records: await readAllRuns(), now: Date.now(), skip };
+  return { providers: Object.values(PROVIDERS), records: await readAllRuns(), now: Date.now(), skip, continuing };
 }
 
 /** O provider do agente ou, se a cota dele acabou, outro conectado. Com todos sem cota fica o do agente, e a nova tentativa espera. */
 type AgentEngine = Pick<AgentDef, "provider" | "model" | "effort">;
 
-async function providerFor(agent: AgentEngine, skip?: string[]): Promise<{ provider: Provider; takeover: boolean } & Omit<AgentEngine, "provider">> {
+async function providerFor(agent: AgentEngine, skip?: string[], continuing?: boolean): Promise<{ provider: Provider; takeover: boolean } & Omit<AgentEngine, "provider">> {
   const { pickProvider } = await import("./failover.js");
   const own = getProvider(agent.provider);
-  const provider = (await pickProvider(own, await failoverDeps(skip))) ?? own;
+  const provider = (await pickProvider(own, await failoverDeps(skip, continuing))) ?? own;
   const takeover = provider.id !== own.id;
   // Modelo e esforço são do provider que o agente declara: quem assume usa os seus.
   return takeover ? { provider, takeover } : { provider, takeover, model: agent.model, effort: agent.effort };
@@ -124,7 +124,8 @@ async function ownerOf(last: RunRecord): Promise<AgentEngine> {
 
 /** O que a continuação de uma conversa precisa para trocar de provider. */
 const switching = {
-  pick: async (last: RunRecord) => providerFor(await ownerOf(last)),
+  // Conversa que já terminou só troca quando a cota acaba, não aos 80%.
+  pick: async (last: RunRecord) => providerFor(await ownerOf(last), undefined, true),
   brief: async (last: RunRecord, text: string) => {
     const agent = await loadAgent(join(HARNESS_DIR, "agents"), last.agent);
     const skills = await Promise.all(agent.skills.map((s) => loadSkill(join(HARNESS_DIR, "skills"), s)));
@@ -360,6 +361,7 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
   await refreshCodexLimits();
   data.waiting = liveTeam?.waiting();
   data.agents = (await import("./agent-rows.js")).agentRows(await loadAgents(join(HARNESS_DIR, "agents")).catch(() => []), data.records);
+  data.providersOnPath = await (await import("./connections/catalog.js")).providersOnPath().catch(() => []);
   data.hidden = await loadHidden(HIDDEN_PATH);
   data.dismissed = await loadHidden(DISMISSED_PATH);
   if (view?.background) {
@@ -478,7 +480,8 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
 
   let priorities: Priorities = await loadPriorities(PRIORITY_PATH);
   // Nada avisa quando a máquina alivia: enquanto houver fila, confere de tempos em tempos.
-  setInterval(() => scheduler.poke(), 10_000).unref();
+  // Na mesma volta, quem espera um agente cujo provider saiu do ar deixa a fila em vez de ficar preso.
+  setInterval(() => void scheduler.sweep().then(() => scheduler.poke()), 10_000).unref();
 
   const scheduler = new Scheduler({
     priority: (epic) => priorities[epic ?? ""] ?? 0,
@@ -491,6 +494,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       return first && withRetries(first, { ...retries, resume: (_, message) => resumeRun(resume ?? first.id, message) });
     },
     onChange: () => savePending(),
+    gone: async ({ action }) => unavailable((await loadAgents(join(HARNESS_DIR, "agents"))).find((a) => a.name === action.agent), getProvider),
     onSettled: ({ job, record, error, dropped, continues }) => {
       if (record && runOutcome(record) === "cancelled") return; // quem cancelou foi a pessoa: ninguém decide por cima
       const { agent, epic, card, task } = job.action;
@@ -499,7 +503,10 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
         ...(job.resume ? ["Ele foi retomado depois de o harness reabrir."] : []),
         ...(dropped.length ? [`Por causa disso não começaram: ${dropped.map((d) => `${d.action.agent} (${d.id})`).join(", ")}.`] : []),
       ].join(" ");
-      const shown: RunRecord = record ?? { id: job.id, agent, epic, card, task, provider: "", mode: "dispatch", startedAt: new Date().toISOString(), durationMs: 0, exitCode: 1, output: `não começou: ${error}` };
+      const startedAt = new Date().toISOString();
+      const shown: RunRecord = record ?? { id: `${startedAt.replace(/[:.]/g, "-")}-${agent}`, agent, epic, card, task, provider: "", mode: "dispatch", startedAt, durationMs: 0, exitCode: 1, output: `não começou: ${error}` };
+      // Sem registro, o motivo só passaria pela conversa: gravado, ele fica na aba Atenção.
+      if (!record) void loadAgents(join(HARNESS_DIR, "agents")).then((all) => saveRun({ ...shown, provider: all.find((a) => a.name === agent)?.provider ?? "" }), () => saveRun(shown));
       if (coordinators.leads(epic)) coordinators.news(epic!, agentDoneMessage(shown, extra), job.state === "failed");
       else if (!continues) opts.report({ record: shown, extra });
     },
@@ -1044,7 +1051,7 @@ async function openDashboard(): Promise<void> {
         team.prioritize(next);
         return next;
       },
-      onModel: async ({ agent, choice }) => (await import("./model-choice.js")).saveChoice(agent.file, choice),
+      onModel: async ({ agent, choice, provider }) => (await import("./model-choice.js")).saveChoice(agent.file, choice, provider),
       onHide: (key, hidden) => setHidden(HIDDEN_PATH, key, hidden),
       onDismiss: (ids) => dismiss(DISMISSED_PATH, ids),
       onIdeia: async ({ index, titulo, estado }) => {
