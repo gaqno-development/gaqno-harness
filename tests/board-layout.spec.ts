@@ -211,3 +211,41 @@ describe("masthead com sparkbars de provider", () => {
     expect(renderTui({ records, commits: [] }, initialTuiState(), NOW, 18, 24).split("\n")[1]).toContain("8 providers");
   });
 });
+
+describe("fila de atenção no board", () => {
+  const waiting = manyEpics(3, {
+    records: [
+      ...manyEpics(3).records,
+      record({ id: "falhou", epic: "EP-2", exitCode: 1, output: "quebrou o build", startedAt: new Date(NOW - 30 * 60_000).toISOString() }),
+      record({ id: "empacado", epic: "EP-3", status: "running", task: "migrar o banco", startedAt: new Date(NOW - 40 * 60_000).toISOString(), updatedAt: new Date(NOW - 35 * 60_000).toISOString() }),
+    ],
+    questions: [{ id: "q1", key: "EP-1", text: "Posso apagar a branch velha?", ts: new Date(NOW - 5 * 60_000).toISOString() }],
+  } as Partial<TuiData>);
+
+  it.each([[100, 40], [160, 45]])("%ix%i: mostra a contagem e um item por linha, na ordem de attentionItems", (width, height) => {
+    const lines = renderTui(waiting, initialTuiState(), NOW, width, height).split("\n");
+    const head = lines.findIndex((l) => l.includes("PEDE A SUA ATENÇÃO"));
+    expect(head).toBeGreaterThanOrEqual(0);
+    expect(lines[head]).toContain("PEDE A SUA ATENÇÃO (3) · g abre");
+    // Uma linha por item, logo abaixo do título (no painel da direita quando há duas colunas), na ordem de attentionItems.
+    const rowOf = (re: RegExp) => lines.findIndex((l) => re.test(l));
+    const question = rowOf(/EP-1\s+Posso apagar a branch/);
+    const stuck = rowOf(/EP-3\s+migrar o banco/);
+    const failure = rowOf(/EP-2\s+t\s*$/);
+    expect([question, stuck, failure]).toEqual([head + 1, head + 2, head + 3]);
+    expect(lines.length).toBeLessThanOrEqual(height);
+    for (const line of lines) expect(visibleWidth(line)).toBeLessThan(width);
+  });
+
+  it("sem itens de atenção o bloco não aparece", () => {
+    expect(renderTui(manyEpics(3), initialTuiState(), NOW, 100, 40)).not.toContain("PEDE A SUA ATENÇÃO");
+  });
+
+  it("tela baixa: a fila cede lugar para a tabela, que continua com a seleção à vista", () => {
+    const lines = renderTui(waiting, at(waiting, "EP-3"), NOW, 80, 12).split("\n");
+    expect(lines.length).toBeLessThanOrEqual(12);
+    expect(lines.some((l) => l.startsWith("❯ EP-3 "))).toBe(true);
+    expect(lines.join("\n")).not.toContain("PEDE A SUA ATENÇÃO");
+    expect(lines[0]).toContain("Atenção 3");
+  });
+});

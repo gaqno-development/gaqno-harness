@@ -134,6 +134,8 @@ const MIN_TABLE = 3;
 const PREVIEW_ROOM = 13;
 /** Sem limite de altura (saída fora da tela), a linha do tempo para aqui. */
 const TIMELINE_MAX = 40;
+/** Quantos itens da fila de atenção o board mostra; o resto fica na aba Atenção (g). */
+const ATTENTION_MAX = 4;
 
 /**
  * O board: masthead, conversa, tabela de épicos (com os painéis de provider e
@@ -152,7 +154,8 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   // Diagramação em duas colunas: tabela à esquerda, painéis à direita.
   const usage = providerUsage(records, now);
   const limits = latestLimits(records, now);
-  const twoColumns = width >= 120 && usage.size + limits.size + commits.length + (data.deliveries?.value?.list.length ?? 0) > 0;
+  const attention = attentionItems(data, now);
+  const twoColumns = width >= 120 && attention.length + usage.size + limits.size + commits.length + (data.deliveries?.value?.list.length ?? 0) > 0;
   const panelWidth = twoColumns ? sideWidthFor(width) : inner;
   const tableWidth = twoColumns ? inner - panelWidth - 2 : inner;
   const { columns, nameWidth } = fitColumns(tableWidth);
@@ -161,17 +164,23 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   let providerLines: string[] = !summarized && usage.size + limits.size
     ? [muted(`PROVIDERS · JANELA DE 5H`), ...renderProviderUsage(usage, data.budgets, panelWidth, limits, now).split("\n")]
     : [];
+  const attentionWidth = panelWidth - 2 - KEY_WIDTH;
+  let attentionLines: string[] = attention.length
+    ? [
+        clip(`${warn("PEDE A SUA ATENÇÃO")} ${muted(`(${attention.length}) · g abre`)}`, panelWidth),
+        ...attention.slice(0, ATTENTION_MAX).map((i) => `  ${cell(bold(i.epicKey ?? "(sem épico)"), KEY_WIDTH)}${clip(oneLine(i.title), attentionWidth)}`),
+      ]
+    : [];
   let commitLines: string[] = commits.length ? [muted(`COMMITS RECENTES`), ...commits.slice(0, 5).map((c) => `  ${dim(clip(c, panelWidth - 2))}`)] : [];
 
   const arrow = state.sortDir === -1 ? "▼" : "▲";
   const marker = (id: SortKey, label: string) => muted(state.sortKey === id ? `${label}${arrow}` : label);
   const hiddenSort = COLUMNS.find((c) => c.id === state.sortKey && !columns.includes(c));
 
-  const attention = attentionItems(data, now).length;
   const notes =
     `${hiddenSort ? muted(` · por ${hiddenSort.label}${arrow}`) : ""}` +
     `${state.paused ? ` ${muted("· ⏸ pausado (p retoma)")}` : ""}`;
-  const top = header("board", data, inner, height, attention, notes);
+  const top = header("board", data, inner, height, attention.length, notes);
   const masthead = roomyHeader(inner, height) ? top : top.slice(0, 1); // na tela pequena, o respiro é o `gap`
   if (summarized) masthead.push(renderProviderSparks(records, now, data.budgets, inner));
   const quadros = boardsLine(data, state);
@@ -184,15 +193,17 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   const gap = room - 1 >= MIN_TABLE * 2 ? [``] : [];
   const budget = Math.max(1, room - gap.length);
 
-  if (!twoColumns) {
-    // Faltou altura: saem os commits, depois o painel de providers.
-    const table = rows.length + 1;
-    const providers = providerLines.length && providerLines.length + 1;
-    if (table + providers + commitLines.length + 1 > budget) commitLines = [];
-    if (table + providers > budget) providerLines = [];
-  }
   const block = (lines: string[]) => lines.length && lines.length + 1;
-  const others = block(providerLines) + block(commitLines);
+  if (!twoColumns) {
+    // Faltou altura: saem os commits, depois o painel de providers e, por último, a fila de atenção.
+    const table = rows.length + 1;
+    const providers = block(providerLines);
+    const waiting = block(attentionLines);
+    if (table + waiting + providers + commitLines.length + 1 > budget) commitLines = [];
+    if (table + waiting + providers > budget) providerLines = [];
+    if (table + waiting > budget) attentionLines = [];
+  }
+  const others = block(attentionLines) + block(providerLines) + block(commitLines);
   // A linha do tempo fica com a sobra da coluna; empilhada, só entra depois da tabela e da prévia do épico.
   const spare = twoColumns ? budget - others : budget - others - rows.length - 1 - PREVIEW_ROOM - 1;
   const timeline = timelineLines(data.deliveries?.value, now, panelWidth, Number.isFinite(spare) ? spare : TIMELINE_MAX, data.deliveries?.error);
@@ -231,14 +242,14 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
 
   const body: string[] = [];
   if (twoColumns) {
-    const sideLines = [providerLines, timeline, commitLines].filter((lines) => lines.length).flatMap((lines, i) => (i ? [``, ...lines] : lines));
+    const sideLines = [attentionLines, providerLines, timeline, commitLines].filter((lines) => lines.length).flatMap((lines, i) => (i ? [``, ...lines] : lines));
     const total = Math.min(budget, Math.max(tableLines.length, sideLines.length));
     for (let i = 0; i < total; i++) {
       const left = tableLines[i] ?? "";
       body.push(sideLines[i] ? `${padEndVisible(left, tableWidth)}  ${sideLines[i]}` : left);
     }
   } else {
-    for (const lines of [providerLines, timeline]) if (lines.length) body.push(...lines, ``);
+    for (const lines of [attentionLines, providerLines, timeline]) if (lines.length) body.push(...lines, ``);
     body.push(...tableLines);
     if (commitLines.length) body.push(``, ...commitLines);
   }
