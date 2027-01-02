@@ -468,7 +468,7 @@ export function opencodeConfig(access?: Pick<McpAccess, "gateway" | "only">): st
   const rule = (action: string, effect: string) => ({ action, resource: "*", effect });
   return JSON.stringify({
     ...(access?.only ? { permissions: [rule("*_*", "deny"), rule("external_directory", "allow"), ...(gw ? [rule("harness_*", "allow")] : [])] } : {}),
-    ...(gw ? { mcp: { servers: { harness: { type: "local", command: [gw.command, ...gw.args] } } } } : {}),
+    ...(gw ? { mcp: { servers: { harness: { type: "local", command: [gw.command, ...gw.args], timeout: { startup: 120_000, execution: 90_000 } } } } } : {}),
   });
 }
 
