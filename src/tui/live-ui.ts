@@ -94,7 +94,8 @@ export function bannerLines(ui: LiveUi, ctx: LiveScreen): string[] {
   if (ui.notice) lines.push(muted(ui.notice));
   if (inEpic(state) && !ui.message) {
     const running = ctx.records.filter((r) => r.epic === state.detailKey && r.status === "running");
-    if (running.some((r) => r.provider === "codex")) lines.push(muted("codex segue a própria política de permissão: os pedidos dele não chegam aqui"));
+    const apart = [...new Set(running.map((r) => r.provider))].filter((id) => ["codex", "opencode", "antigravity"].includes(id));
+    if (apart.length) lines.push(muted(`${apart.join(" e ")} ${apart.length > 1 ? "seguem" : "segue"} a própria política de permissão: os pedidos não chegam aqui`));
     if (hub.sessions().some((s) => s.epic === state.detailKey)) lines.push(dim(`${MESSAGE_KEY}: falar com o agente em execução`));
   }
   return lines;

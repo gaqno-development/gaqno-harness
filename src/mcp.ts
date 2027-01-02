@@ -457,6 +457,21 @@ export function codexGatewayArgs(gw: GatewayCommand): string[] {
   return [...set("command", gw.command), ...set("args", gw.args), ...set("env_vars", gw.vars), ...set("startup_timeout_sec", 120), ...set("tool_timeout_sec", 90), ...set("default_tools_approval_mode", "approve")];
 }
 
+/**
+ * A configuração do OpenCode para uma rodada: o portão do harness e, se só ele
+ * vale, a recusa de qualquer outro MCP. Toda ferramenta de MCP tem `_` no nome
+ * (servidor_ferramenta) e vence a última regra que casa; assim a recusa não
+ * depende de saber que servidores a máquina tem.
+ */
+export function opencodeConfig(access?: Pick<McpAccess, "gateway" | "only">): string {
+  const gw = access?.gateway;
+  const rule = (action: string, effect: string) => ({ action, resource: "*", effect });
+  return JSON.stringify({
+    ...(access?.only ? { permissions: [rule("*_*", "deny"), rule("external_directory", "allow"), ...(gw ? [rule("harness_*", "allow")] : [])] } : {}),
+    ...(gw ? { mcp: { servers: { harness: { type: "local", command: [gw.command, ...gw.args] } } } } : {}),
+  });
+}
+
 export const claudeGatewayConfig = (gw?: GatewayCommand): string => JSON.stringify({ mcpServers: gw ? { harness: { command: gw.command, args: gw.args } } : {} });
 
 /** O portão visto por fora: um servidor MCP em stdio com as ferramentas liberadas. */
