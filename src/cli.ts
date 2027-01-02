@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import "./select-org.js";
+import { openInBrowser } from "./browser.js";
 import { maskSecrets } from "./secrets.js";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -703,7 +704,7 @@ async function tuiCommand(line: string): Promise<import("./tui.js").CommandResul
       run: async () => {
         const { spawnSync } = await import("node:child_process");
         spawnSync(process.execPath, [process.argv[1], ...argv], { stdio: "inherit", cwd: process.cwd(), env: { ...envWithoutConfig(), [INSIDE_PANEL]: "1" } });
-        await forgetBoardReads();
+        await Promise.all([forgetBoardReads(), rereadMcpServers()]);
         return "comando interativo concluído — de volta ao board";
       },
     };
@@ -812,6 +813,12 @@ async function openMcpHub(): Promise<NonNullable<typeof mcpHub>> {
   return (mcpHub = { pool, path: hub?.path, close: () => (hub?.close(), pool.close()) });
 }
 
+async function rereadMcpServers(): Promise<void> {
+  if (!mcpHub) return;
+  const { discoverMcp } = await import("./mcp.js");
+  mcpHub.pool.replace(await discoverMcp({ harnessDir: HARNESS_DIR }));
+}
+
 async function mcpAccess(allow: string[] = []): Promise<import("./mcp.js").McpAccess | undefined> {
   const { discoverMcp, McpGateway, onlyCentral } = await import("./mcp.js");
   const only = await onlyCentral(HARNESS_DIR);
@@ -829,11 +836,6 @@ async function mcpAccess(allow: string[] = []): Promise<import("./mcp.js").McpAc
 
 async function agentMcp(record: RunRecord): Promise<import("./mcp.js").McpAccess | undefined> {
   return mcpAccess((await loadAgent(join(HARNESS_DIR, "agents"), record.agent).catch(() => undefined))?.mcp);
-}
-
-function openInBrowser(url: string): void {
-  if (!/^https?:/.test(url)) return;
-  spawn(process.platform === "darwin" ? "open" : "xdg-open", [url], { stdio: "ignore", detached: true }).on("error", () => {}).unref();
 }
 
 const harnessJson = async <T>(file: string): Promise<T> => {
@@ -854,9 +856,10 @@ async function openLogs(): Promise<{ reader: import("./logs.js").LogReader; clos
 }
 
 async function printConnections(): Promise<void> {
-  const { checkAll } = await import("./connections/catalog.js");
+  const { checkAll, CONNECTIONS } = await import("./connections/catalog.js");
+  const { mcpConnections } = await import("./connections/mcp-servers.js");
   const { connectionReport } = await import("./connections/report.js");
-  console.log(connectionReport(await checkAll()));
+  console.log(connectionReport(await checkAll([...CONNECTIONS, ...(await mcpConnections(HARNESS_DIR))])));
 }
 
 async function runDoctor(repair: boolean): Promise<void> {
@@ -883,8 +886,10 @@ const INSIDE_PANEL = "HARNESS_INSIDE_PANEL";
 
 async function connectThenOpen(): Promise<void> {
   const { runConnect } = await import("./tui/connect/app.js");
+  const { addServer, mcpConnections } = await import("./connections/mcp-servers.js");
   const insidePanel = process.env[INSIDE_PANEL] === "1";
-  if ((await runConnect({ insidePanel })) === "panel" && !insidePanel) await openDashboard();
+  const tools = { add: addServer(HARNESS_DIR), list: () => mcpConnections(HARNESS_DIR) };
+  if ((await runConnect({ insidePanel, tools })) === "panel" && !insidePanel) await openDashboard();
 }
 
 async function openDashboard(): Promise<void> {
@@ -979,7 +984,7 @@ async function openDashboard(): Promise<void> {
       loadDeps: async (onUpdate) => (await import("./deps.js")).ensureDeps(await harnessJson("deps.json"), true, onUpdate),
       loadMcp: async (onUpdate) => {
         const { discoverMcp, probeAll } = await import("./mcp.js");
-        pool.defs = await discoverMcp({ harnessDir: HARNESS_DIR });
+        pool.replace(await discoverMcp({ harnessDir: HARNESS_DIR }));
         return probeAll(pool.defs, onUpdate, undefined, pool);
       },
       onMcp: async (name, onPage) => {

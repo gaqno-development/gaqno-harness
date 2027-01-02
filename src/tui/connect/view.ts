@@ -4,7 +4,7 @@ import { accent, bold, danger, dim, muted, ok, padEndVisible, selected as select
 import { SPINNER } from "../format.js";
 import { compactLogoLines, LOGO_WIDTH, logoLines } from "../logo.js";
 import { clip, oneLine, wrapCells, wrapItems } from "../text.js";
-import { canTest, configureOf, nextStepOf, removalOf, selectedRow, type ConnectRow, type ConnectState } from "./state.js";
+import { canTest, configureOf, essentialRows, nextStepOf, removalOf, selectedRow, type ConnectRow, type ConnectState } from "./state.js";
 
 export interface ScreenSize {
   width: number;
@@ -19,6 +19,7 @@ const GROUPS: { group: ConnectionGroup; title: string; note: string }[] = [
   { group: "board", title: "QUADRO", note: "de onde vêm os épicos" },
   { group: "pulls", title: "PULL REQUESTS", note: "opcional; de uma organização só" },
   { group: "memory", title: "MEMÓRIA", note: "opcional" },
+  { group: "tools", title: "FERRAMENTAS (MCP)", note: "opcionais; as chaves ficam só nesta máquina" },
 ];
 
 const STATES: Record<HealthState, { mark: string; word: string; paint: Paint }> = {
@@ -31,6 +32,7 @@ const STATES: Record<HealthState, { mark: string; word: string; paint: Paint }> 
   offline: { mark: "○", word: "fora do ar", paint: muted },
 };
 const LABEL_WIDTH = 13;
+const MAX_LABEL_WIDTH = 22;
 const WORD_WIDTH = 17;
 const MIN_LOGO_HEIGHT = 30;
 const PANEL_HEIGHT = 4;
@@ -41,15 +43,15 @@ function logo({ width, height }: ScreenSize): string[] {
 }
 
 function summary(state: ConnectState, spin: string, insidePanel: boolean): string {
-  if (state.rows.some((row) => !row.health)) return `${accent(spin)} ${muted("verificando as conexões…")}`;
+  if (essentialRows(state).some((row) => !row.health)) return `${accent(spin)} ${muted("verificando as conexões…")}`;
   const missing = missingEssentials(state.rows);
   return missing.length ? warn(`Falta conectar ${missing.join(" e ")}.`) : ok(insidePanel ? "Pronto para trabalhar." : "Pronto para trabalhar. Aperte p para abrir o painel.");
 }
 
-function rowLine({ connection, health }: ConnectRow, isSelected: boolean, spin: string, width: number): string {
+function rowLine({ connection, health }: ConnectRow, isSelected: boolean, spin: string, width: number, labelWidth: number): string {
   const { mark, word, paint } = health ? STATES[health.state] : { mark: spin, word: "verificando", paint: accent };
   const detail = health && health.state !== "install" ? oneLine(health.detail) : "";
-  const cells = [mark, padEndVisible(connection.label, LABEL_WIDTH), padEndVisible(word, WORD_WIDTH), detail];
+  const cells = [mark, padEndVisible(clip(connection.label, labelWidth), labelWidth), padEndVisible(word, WORD_WIDTH), detail];
   if (isSelected) return selectedStyle(padEndVisible(clip(`❯ ${cells.join(" ")}`, width), width));
   const paints = [paint, bold, paint, muted];
   return clip(`  ${cells.map((cell, i) => paints[i](cell)).join(" ")}`, width);
@@ -59,7 +61,8 @@ function groupLines(state: ConnectState, spin: string, width: number): string[] 
   return GROUPS.flatMap(({ group, title, note }) => {
     const rows = state.rows.filter((row) => row.connection.group === group);
     if (!rows.length) return [];
-    return [clip(`${accent(title)} ${muted(`· ${note}`)}`, width), ...rows.map((row) => rowLine(row, row === selectedRow(state), spin, width)), ``];
+    const labelWidth = Math.min(MAX_LABEL_WIDTH, Math.max(LABEL_WIDTH, ...rows.map((row) => row.connection.label.length)));
+    return [clip(`${accent(title)} ${muted(`· ${note}`)}`, width), ...rows.map((row) => rowLine(row, row === selectedRow(state), spin, width, labelWidth)), ``];
   });
 }
 
@@ -98,6 +101,7 @@ function hints(state: ConnectState, insidePanel: boolean): string[] {
     ...(canTest(row) ? [`${step ? "t" : "Enter"}: testar a resposta`] : []),
     ...(configure ? [`m: ${configure.label}`] : []),
     ...(removal ? [`x: ${removal.label}`] : []),
+    ...(state.add ? [`n: ${state.add.label}`] : []),
     "r: verificar de novo",
     ...(insidePanel ? ["Esc: voltar ao painel"] : ["p: abrir o painel", "Esc: sair"]),
   ];

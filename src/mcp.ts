@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { withoutClaudeSession } from "./mcp-bridge.js";
 import { accessToken } from "./mcp-oauth.js";
-import { learnNamed, learnSecrets } from "./secrets.js";
+import { ownServers, savedKeys } from "./mcp-own.js";
+import { isPublicName, learnNamed, learnSecrets } from "./secrets.js";
 import { discoverPlugins } from "./plugins.js";
 
 export interface McpServerDef {
@@ -18,6 +19,8 @@ export interface McpServerDef {
   headers: Record<string, string>;
   missing: string[];
   vars: string[];
+  fields: string[];
+  withKeys(keys: Record<string, string>): McpServerDef;
 }
 
 export interface McpTool {
@@ -43,7 +46,9 @@ export interface McpStatus {
   ms?: number;
 }
 
-type RawServer = { type?: string; command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string> };
+export const OWN_SOURCE = "você, pelo /connect";
+
+export type RawServer = { type?: string; command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string> };
 interface HarnessMcpFile {
   mcpServers?: Record<string, RawServer>;
   usarClaudeCode?: boolean;
@@ -60,18 +65,25 @@ const readJson = async <T>(path: string): Promise<T | undefined> => {
   }
 };
 
-export function resolveServer(name: string, raw: RawServer, source: string, env: NodeJS.ProcessEnv, root = ""): McpServerDef {
+export function resolveServer(name: string, raw: RawServer, source: string, env: NodeJS.ProcessEnv, root = "", keys: Record<string, string> = {}): McpServerDef {
   const missing = new Set<string>();
   const vars = new Set<string>();
+  const fields = new Set<string>();
   const fill = (text: string): string =>
     text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (_, key: string, fallback?: string) => {
       if (key === "CLAUDE_PLUGIN_ROOT") return root;
       vars.add(key);
-      const value = env[key] || fallback;
+      fields.add(key);
+      const value = keys[key] || env[key] || fallback;
       if (value === undefined) missing.add(key);
       return value ?? "";
     });
-  const fillAll = (map: Record<string, string> = {}) => Object.fromEntries(Object.entries(map).map(([k, v]) => [k, fill(String(v))]));
+  const fillOrReplace = (key: string, text: string): string => {
+    if (text.includes("${")) return fill(text);
+    fields.add(key);
+    return keys[key] || text;
+  };
+  const fillAll = (map: Record<string, string> = {}) => Object.fromEntries(Object.entries(map).map(([k, v]) => [k, fillOrReplace(k, String(v))]));
   const def = {
     name,
     source,
@@ -82,8 +94,11 @@ export function resolveServer(name: string, raw: RawServer, source: string, env:
     headers: fillAll(raw.headers),
     missing: [...missing],
     vars: [...vars],
+    fields: [...fields],
+    withKeys: (other: Record<string, string>) => resolveServer(name, raw, source, env, root, other),
   };
   learnNamed(def.env);
+  learnSecrets(...Object.entries(keys).filter(([key]) => !isPublicName(key)).map(([, value]) => value));
   for (const [k, v] of Object.entries(def.headers)) if (/auth|key|token|secret/i.test(k)) learnSecrets(v.replace(/^\w+ /, ""));
   return def;
 }
@@ -91,9 +106,10 @@ export function resolveServer(name: string, raw: RawServer, source: string, env:
 export async function discoverMcp(opts: { harnessDir: string; env?: NodeJS.ProcessEnv; home?: string }): Promise<McpServerDef[]> {
   const env = opts.env ?? process.env;
   const home = opts.home ?? homedir();
+  const keys = await savedKeys();
   const found = new Map<string, McpServerDef>();
   const add = (servers: Record<string, RawServer> | undefined, source: string, root?: string) => {
-    for (const [name, raw] of Object.entries(servers ?? {})) if (!found.has(name) && (raw?.command || raw?.url)) found.set(name, resolveServer(name, withoutClaudeSession(raw), source, env, root));
+    for (const [name, raw] of Object.entries(servers ?? {})) if (!found.has(name) && (raw?.command || raw?.url)) found.set(name, resolveServer(name, withoutClaudeSession(raw), source, env, root, keys[name]));
   };
   const plugins: { source: string; root: string; servers: Record<string, RawServer> }[] = [];
   for (const plugin of await discoverPlugins(join(home, ".claude"))) {
@@ -102,6 +118,7 @@ export async function discoverMcp(opts: { harnessDir: string; env?: NodeJS.Proce
     if (file) plugins.push({ source: `${plugin.name}${plugin.marketplace ? `@${plugin.marketplace}` : ""}`, root: plugin.dir, servers: file.mcpServers ?? file });
   }
   const own = await readJson<HarnessMcpFile>(join(opts.harnessDir, "mcp.json"));
+  add(await ownServers(), OWN_SOURCE);
   add(own?.mcpServers, "harness");
   if (own?.usarClaudeCode) {
     const mine = (await readJson<{ mcpServers?: Record<string, RawServer> }>(join(home, ".claude.json")))?.mcpServers ?? {};
@@ -326,6 +343,12 @@ export class McpPool {
     this.sweep.unref();
   }
 
+  replace(defs: McpServerDef[]): void {
+    const shape = (def?: McpServerDef) => JSON.stringify(def);
+    for (const { name } of this.defs) if (shape(this.defs.find((d) => d.name === name)) !== shape(defs.find((d) => d.name === name))) this.drop(name);
+    this.defs = defs;
+  }
+
   drop(server: string): void {
     this.clients.get(server)?.then((c) => c.close(), () => {});
     this.clients.delete(server);
@@ -465,6 +488,6 @@ const STATE_LABEL: Record<McpState, string> = { checking: "… verificando", ok:
 export const mcpStateLabel = (s: McpState): string => STATE_LABEL[s];
 
 export function renderMcp(all: McpStatus[]): string {
-  if (!all.length) return "Nenhum servidor MCP declarado: instale um plugin que traga um, ou crie mcp.json no diretório do harness.";
+  if (!all.length) return "Nenhum servidor MCP declarado: adicione um pelo connect, com a tecla n.";
   return all.map((s) => `${STATE_LABEL[s.state].padEnd(20)} ${s.name.padEnd(18)} ${s.state === "ok" ? `${s.tools.length} ferramentas, ${s.tools.filter((t) => t.readOnly).length} só de leitura · ${((s.ms ?? 0) / 1000).toFixed(1)}s` : s.detail} · ${s.source}`).join("\n");
 }
