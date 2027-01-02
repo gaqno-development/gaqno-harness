@@ -64,6 +64,15 @@ O dashboard é a casa: você não sai do programa pra rodar comando nenhum. Aper
 
 **Tab** alterna entre o board e as **sessões**: em cima, a transcrição aberta (mensagens, ferramentas, thinking) acompanhando ao vivo; embaixo, o input e a lista com o `main` (Maestro), os agentes e os subagentes deles. **↓** com o input vazio desce para a lista, **Enter** abre, **Esc** volta ao main, **PgUp/PgDn** rolam. Escrever num agente terminado continua a conversa dele (Claude Code); em execução, a tela avisa que ainda não aceita mensagem. A transcrição fica em `.harness/runs/<id>.jsonl`, com permissão 0600.
 
+## Quando algo não funciona
+
+`/doctor` na conversa, ou `gaqno-harness doctor` no terminal, verifica tudo e conserta o que é seguro:
+
+- **conserta sozinho**: permissão das credenciais, skill que sumiu e existe no pacote, trabalho sem processo há mais de um dia, registro ilegível (vai para `quarentena`, sem apagar), temporários de processos fechados, memória instalada que não responde (inclusive com a porta ocupada por outro programa) e dependências de `deps.json`;
+- **mostra e diz o que fazer**: JSON inválido, agente com cabeçalho errado, provedor que não está pronto e conexão que caiu.
+
+`doctor --dry-run` só mostra. A saída é 1 enquanto houver algo que dependa de você.
+
 ## Várias organizações na mesma máquina
 
 `--org <nome>` abre o harness com conexões, quadros, papéis e histórico só daquela organização:

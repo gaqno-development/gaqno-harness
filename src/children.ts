@@ -13,6 +13,15 @@ function procStat(pid: number): { ppid: number; start: string } | undefined {
   }
 }
 
+export function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 export const processStart = (pid: number): string | undefined => procStat(pid)?.start;
 
 function familyOf(root: number): Map<number, string> {

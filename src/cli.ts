@@ -33,7 +33,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { loadPriorities, priorityContext, setPriority, type Priorities } from "./priority.js";
 import { machineContext, machineInfo, overload } from "./sysinfo.js";
-import { currentOrg, listOrgs, orgRoles, orgRuns } from "./org.js";
+import { configDir, currentOrg, listOrgs, orgRoles, orgRuns } from "./org.js";
 import { inScope, NO_ORG, pullScope } from "./scope.js";
 import { dispatchable, unavailable } from "./dispatchable.js";
 import { dismiss, hiddenContext, loadHidden, setHidden } from "./hidden.js";
@@ -68,6 +68,7 @@ function usage(): string {
     `  tracker                      status da integração com o tracker (Jira REST)`,
     `  tracker epic <KEY>           mostra o épico e as issues filhas no Jira`,
     `  connect                      conecta os provedores de IA e o quadro: instala, entra na conta e testa`,
+    `  doctor [--dry-run]           verifica configuração, agentes, conexões e histórico, e conserta o que for seguro`,
     `  improve <agente> "<tarefa>"  loop do Harness² (Google): propõe variantes do prompt, sonda, compõe e adota a vencedora (--k variantes)`,
     `  work <KEY|título>            pipeline v2: contexto → plano → execução → verificação → aprovação → commit (--agent, --verify, --max-attempts, --budget)`,
     `  runs                         runs v2 e seus estados (queued…done|failed)`,
@@ -849,6 +850,26 @@ async function printConnections(): Promise<void> {
   console.log(connectionReport(await checkAll()));
 }
 
+async function runDoctor(repair: boolean): Promise<void> {
+  const [{ diagnose, LOCAL_SECTIONS, needsPerson, renderDiagnosis }, { connectionsAnswer, dependenciesAreInstalled }, { checkAll }, { ensureDeps }, { hubPath }, { memoryAnswers }] = await Promise.all([
+    import("./doctor/index.js"),
+    import("./doctor/environment.js"),
+    import("./connections/catalog.js"),
+    import("./deps.js"),
+    import("./mcp-hub.js"),
+    import("./doctor/memory.js"),
+  ]);
+  const sections = [
+    ...LOCAL_SECTIONS,
+    ...(currentOrg() ? [] : [{ title: "Memória", check: memoryAnswers() }]),
+    { title: "Conexões", check: connectionsAnswer(checkAll) },
+    { title: "Dependências", check: dependenciesAreInstalled(() => harnessJson("deps.json"), ensureDeps) },
+  ];
+  const all = await diagnose(sections, { harnessDir: HARNESS_DIR, packagedDir: PKG_HARNESS, runsDir: RUNS_DIR, configDir: configDir(), socketsDir: dirname(hubPath()), repair, now: Date.now() });
+  console.log(renderDiagnosis(all));
+  if (needsPerson(all)) process.exitCode = 1;
+}
+
 const INSIDE_PANEL = "HARNESS_INSIDE_PANEL";
 
 async function connectThenOpen(): Promise<void> {
@@ -1454,6 +1475,10 @@ async function main() {
         console.log(`\n${bold(STATUS_LABEL[status].toUpperCase())} (${group.length})`);
         for (const item of group) console.log(`  ${accent(item.key.padEnd(10))} ${item.title}${item.url ? muted(` · ${item.url}`) : ""}`);
       }
+      break;
+    }
+    case "doctor": {
+      await runDoctor(!rest.includes("--dry-run"));
       break;
     }
     case "connect": {
