@@ -10,20 +10,22 @@ import { parseMaestroActions, runDispatches } from "../src/maestro.js";
 import { getProvider, ollamaProvider } from "../src/providers.js";
 import { Scheduler } from "../src/scheduler.js";
 import { continueRun } from "../src/tui/session-data.js";
+import { blockedReason } from "../src/tui/session-model.js";
 import type { AgentDef, RunRecord } from "../src/types.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const TSX = join(ROOT, "node_modules", ".bin", "tsx");
 const CLI = join(ROOT, "src", "cli.ts");
 
-async function fakeOllama(models: string[]): Promise<{ host: string; chats: number; close: () => Promise<void> }> {
-  const state = { chats: 0 };
+async function fakeOllama(models: string[]): Promise<{ host: string; chats: number; bodies: { messages: { role: string; content?: string }[] }[]; close: () => Promise<void> }> {
+  const state = { chats: 0, bodies: [] as { messages: { role: string; content?: string }[] }[] };
   const server: Server = createServer((req, res) => {
     if (req.url === "/api/tags") return void res.end(JSON.stringify({ models: models.map((name) => ({ name })) }));
     if (req.url === "/api/chat") {
       state.chats++;
-      req.resume();
-      return void req.on("end", () => res.end(JSON.stringify({ message: { role: "assistant", content: "feito" } })));
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      return void req.on("end", () => (state.bodies.push(JSON.parse(body)), res.end(JSON.stringify({ message: { role: "assistant", content: "feito" } }))));
     }
     res.statusCode = 404;
     res.end();
@@ -35,6 +37,7 @@ async function fakeOllama(models: string[]): Promise<{ host: string; chats: numb
     get chats() {
       return state.chats;
     },
+    bodies: state.bodies,
     close: () => new Promise((ok) => server.close(() => ok())),
   };
 }
@@ -194,6 +197,35 @@ describe("despacho para o agente local", () => {
       const done = await new Promise<RunRecord>((ok, no) => void continueRun(box.runs, "a", "e agora?", { getProvider: () => ollamaProvider, brief: async (_, text) => text, restart: () => true, onDone: ok, onFail: no }).catch(no));
       expect(done).toMatchObject({ agent: "local", provider: "ollama", continues: "a", exitCode: 0, output: "feito" });
       expect(ollama.chats).toBe(1);
+    } finally {
+      if (prev === undefined) delete process.env.OLLAMA_HOST;
+      else process.env.OLLAMA_HOST = prev;
+    }
+  }, 60_000);
+});
+
+describe("continuar a conversa com o agente local", () => {
+  it("retoma o run terminado do local sem reiniciar, reenviando o histórico gravado com a mensagem nova", async () => {
+    const ollama = await fakeOllama(["qwen3:8b"]);
+    stop = ollama.close;
+    const box = sandbox();
+    const history = [{ role: "user", content: "oi, PROJX-1" }, { role: "assistant", content: "olá" }];
+    const first: RunRecord = { id: "a", agent: "local", provider: "ollama", mode: "run", task: "oi, PROJX-1", startedAt: "2027-01-02T10:00:00.000Z", updatedAt: "2027-01-02T10:00:01.000Z", durationMs: 1, exitCode: 0, output: "olá", status: "done", sessionId: JSON.stringify(history) };
+    writeFileSync(join(box.runs, "a.json"), JSON.stringify(first));
+    expect(blockedReason(first)).toBeUndefined();
+    const prev = process.env.OLLAMA_HOST;
+    process.env.OLLAMA_HOST = ollama.host;
+    try {
+      const done = await new Promise<RunRecord>((ok, no) => void continueRun(box.runs, "a", "e agora?", { getProvider: () => ollamaProvider, onDone: ok, onFail: no }).catch(no));
+      expect(done).toMatchObject({ agent: "local", provider: "ollama", continues: "a", exitCode: 0, output: "feito" });
+      expect(ollama.chats).toBe(1);
+      const sent = ollama.bodies[0].messages;
+      expect(sent.slice(0, 2)).toEqual(history);
+      expect(sent).toHaveLength(3);
+      expect(sent[2]).toMatchObject({ role: "user" });
+      expect(sent[2].content).toContain("e agora?");
+      expect(JSON.parse(done.sessionId!)).toEqual([...history, sent[2], { role: "assistant", content: "feito" }]);
+      expect(blockedReason(done)).toBeUndefined();
     } finally {
       if (prev === undefined) delete process.env.OLLAMA_HOST;
       else process.env.OLLAMA_HOST = prev;
