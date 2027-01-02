@@ -200,14 +200,23 @@ export async function runTui(
     if (doing) state = { ...state, notice: `instalando ${doing.name}…` };
   }).catch(() => {});
   let measuring = false;
+  let mcpGeneration = 0;
   const measureMcp = async () => {
     if (!opts?.loadMcp || measuring) return;
     measuring = true;
+    const generation = mcpGeneration;
+    const current = () => generation === mcpGeneration;
     await opts.loadMcp((all) => {
+      if (!current()) return;
       data = { ...data, mcp: all };
       draw();
-    }).catch((err) => (state = { ...state, notice: `não medi os servidores: ${(err as Error).message}` }));
+    }).catch((err) => current() && (state = { ...state, notice: `não medi os servidores: ${(err as Error).message}` }));
+    if (current()) measuring = false;
+  };
+  const forgetMcp = () => {
+    mcpGeneration++;
     measuring = false;
+    data = { ...data, mcp: undefined };
   };
   const connectMcp = async () => {
     const target = data.mcp?.[Math.min(state.mcpSelected, data.mcp.length - 1)];
@@ -467,6 +476,7 @@ export async function runTui(
             process.stdout.write(LEAVE_SCREEN);
             stdin.setRawMode?.(false);
             output = await res.run().catch((err) => `⚠ ${(err as Error).message}`);
+            forgetMcp();
             process.stdout.write(ENTER_SCREEN);
             stdin.setRawMode?.(true);
             forceFull = true;
