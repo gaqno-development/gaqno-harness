@@ -334,6 +334,7 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
   const v2runs = boardV2Runs(allV2runs, Date.now());
   const data: import("./tui.js").TuiData = { records: recordsOf(source, await readAllRuns()), source: source?.label, commits: (view?.background ? commitsRead.peek() : await recentCommits(process.cwd()).catch(() => undefined)) ?? [], epics, boards, unread, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
   await refreshCodexLimits();
+  void (await import("./plan-limits.js")).refreshPlanLimits();
   data.waiting = liveTeam?.waiting();
   data.agents = (await import("./agent-rows.js")).agentRows(await loadAgents(join(HARNESS_DIR, "agents")).catch(() => []), data.records);
   data.providersOnPath = await (await import("./connections/catalog.js")).providersOnPath().catch(() => []);
@@ -1080,7 +1081,7 @@ async function main() {
     }
     case "providers": {
       const { latestLimits, limitsText } = await import("./usage.js");
-      await refreshCodexLimits();
+      await Promise.all([refreshCodexLimits(), (await import("./plan-limits.js")).refreshPlanLimits()]);
       const now = Date.now();
       const limits = latestLimits(await readAllRuns(), now);
       for (const p of Object.values(PROVIDERS)) {

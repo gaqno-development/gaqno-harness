@@ -13,7 +13,7 @@ import { scrollWindow, type ScrollState } from "./scroll.js";
 import { clip, fit, oneLine, wrapItems } from "./text.js";
 import type { CancelTarget, TuiData, TuiState } from "./state.js";
 
-const WINDOW_NAME = { five_hour: "janela de 5 horas", seven_day: "janela de 7 dias" } as const;
+const WINDOW_NAME = { five_hour: "janela de 5 horas", seven_day: "janela de 7 dias", month: "janela do mês" } as const;
 const FAILURE_WINDOW_MS = 24 * 60 * 60_000;
 const ACTIVE_V2 = new Set(["queued", "planning", "running", "verifying"]);
 
