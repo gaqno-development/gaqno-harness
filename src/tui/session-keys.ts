@@ -25,8 +25,10 @@ export interface SessionKeyContext {
   completion?: CompletionSource;
 }
 
-export function openCompletion(state: TuiState, source: CompletionSource | undefined): Completion | undefined {
-  if (!source || state.session.focus !== "input" || !state.input || state.edit.paste !== undefined) return undefined;
+const NOT_LOADED: CompletionSource = { files: [], agents: [] };
+
+export function openCompletion(state: TuiState, source: CompletionSource = NOT_LOADED): Completion | undefined {
+  if (state.session.focus !== "input" || !state.input || state.edit.paste !== undefined) return undefined;
   const found = completionAt(state.input, state.edit.cursor, source);
   return found && state.session.menu?.hidden !== found.from ? found : undefined;
 }
