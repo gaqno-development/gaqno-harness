@@ -1,7 +1,7 @@
 import { createBoardProvider } from "../boardprovider.js";
 import { forgetConfig, loadConfig, rememberConfig, type HarnessConfig } from "../config.js";
 import { validateGitHub } from "../github.js";
-import { JiraRestTracker, jiraConfigFromEnv } from "../jira.js";
+import { JiraRestTracker, jiraConfigFromEnv, maskSecrets } from "../jira.js";
 import { chooseFrom } from "./choose.js";
 import type { Connection, Step, Terminal, Validation } from "./types.js";
 
@@ -22,6 +22,21 @@ export async function validateJira(cfg: JiraConfig, fetchFn: typeof fetch = fetc
   }
 }
 
+/** Confere, no mesmo site e com a mesma conta, que o projeto existe e está visível. O motivo nunca leva token nem auth. */
+export async function validateJiraProject(cfg: JiraConfig, project: string, fetchFn: typeof fetch = fetch): Promise<Validation> {
+  const site = cfg.baseUrl.replace(/\/$/, "");
+  const auth = Buffer.from(`${cfg.email}:${cfg.apiToken}`).toString("base64");
+  const fail = (why: string): Validation => ({ ok: false, detail: maskSecrets(why, [cfg.apiToken, auth]) });
+  try {
+    const res = await fetchFn(`${site}/rest/api/3/project/${encodeURIComponent(project)}`, { headers: { Authorization: `Basic ${auth}`, Accept: "application/json" }, signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
+    if (res.ok) return { ok: true, detail: `projeto ${project}` };
+    if (res.status === 404) return fail(`projeto ${project} não existe ou não está visível em ${site}`);
+    return fail(`o Jira em ${site} respondeu ${res.status} ao conferir o projeto ${project}: ${(await res.text()).slice(0, 300)}`);
+  } catch (err) {
+    return fail(`sem resposta de ${site} ao conferir o projeto ${project} (${(err as Error & { cause?: Error }).cause?.message ?? (err as Error).message})`);
+  }
+}
+
 /** Pergunta mantendo o valor atual quando a pessoa só aperta Enter. */
 async function askKeeping(terminal: Terminal, question: string, current = ""): Promise<string> {
   return (await terminal.ask(`${question}${current ? ` [${current}]` : ""}: `)) || current;
@@ -32,23 +47,25 @@ function requireValid({ ok, detail }: Validation): void {
 }
 
 /** O projeto a acompanhar. Enter mantém o que estava: nenhum significa os épicos da pessoa no site todo. */
-async function chooseProject(terminal: Terminal, { baseUrl, email, apiToken }: JiraConfig, current?: string): Promise<string | undefined> {
-  const projects = await new JiraRestTracker({ baseUrl, email, token: apiToken }).listProjects();
+async function chooseProject(terminal: Terminal, { baseUrl, email, apiToken }: JiraConfig, current?: string, fetchFn: typeof fetch = fetch): Promise<string | undefined> {
+  const projects = await new JiraRestTracker({ baseUrl, email, token: apiToken }, fetchFn).listProjects();
   if (!projects.length) return undefined;
   terminal.say(`\nQual projeto acompanhar? ${current ? `Enter mantém ${current}.` : "Enter acompanha só os épicos em andamento atribuídos a você."}`);
   const picked = await chooseFrom(terminal, "Projeto", projects.map(({ key, name }) => `${key} · ${name}`));
   return picked?.split(" · ")[0] ?? (projects.some(({ key }) => key === current) ? current : undefined);
 }
 
-async function connectJira(terminal: Terminal, current?: JiraConfig): Promise<void> {
+/** Grava a conexão só depois de o site aceitar a conta e, havendo projeto, de o projeto existir lá. */
+export async function connectJira(terminal: Terminal, current?: JiraConfig, fetchFn: typeof fetch = fetch, configPath?: string): Promise<void> {
   const baseUrl = (await askKeeping(terminal, "Site (ex.: https://empresa.atlassian.net)", current?.baseUrl)).replace(/\/$/, "");
   const email = await askKeeping(terminal, "E-mail da conta Atlassian", current?.email);
   const apiToken = (await terminal.askSecret(`API token, criado em id.atlassian.com${current ? " (Enter mantém o atual)" : ""}: `)) || current?.apiToken;
   if (!baseUrl || !email || !apiToken) throw new Error("faltou site, e-mail ou token");
   const jira = { baseUrl, email, apiToken };
-  requireValid(await validateJira(jira));
-  const project = await chooseProject(terminal, jira, current?.project);
-  await rememberConfig({ jira: { ...jira, project }, board: { provider: "jira" } });
+  requireValid(await validateJira(jira, fetchFn));
+  const project = await chooseProject(terminal, jira, current?.project, fetchFn);
+  if (project) requireValid(await validateJiraProject(jira, project, fetchFn));
+  await rememberConfig({ jira: { ...jira, project }, board: { provider: "jira" } }, configPath);
 }
 
 async function connectGitHub(terminal: Terminal, current?: HarnessConfig["github"]): Promise<void> {
