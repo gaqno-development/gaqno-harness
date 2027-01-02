@@ -2,7 +2,7 @@ import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyConfigToEnv, loadConfig, rememberConfig, saveConfig } from "../src/config.js";
+import { applyConfigToEnv, forgetConfig, loadConfig, rememberConfig, saveConfig } from "../src/config.js";
 import { validateJira } from "../src/connections/board.js";
 import { validateOpenRouterKey } from "../src/connections/models.js";
 
@@ -21,6 +21,18 @@ describe("config", () => {
     expect(process.env.OPENROUTER_API_KEY).toBe("sk-file");
     expect(process.env.JIRA_EMAIL).toBe("env@wins.c");
     expect(process.env.JIRA_API_TOKEN).toBe("t");
+  });
+
+  it("remover apaga só o que foi pedido, e não mexe na variável que veio do shell", async () => {
+    const path = join(await mkdtemp(join(tmpdir(), "harness-cfg-")), "config.json");
+    process.env.JIRA_EMAIL = "do@shell";
+    await saveConfig({ openrouterApiKey: "sk", jira: { baseUrl: "https://x", email: "a@b.c", apiToken: "t" }, board: { provider: "jira" } }, path);
+    await applyConfigToEnv(path);
+    await forgetConfig(["jira", "board"], path);
+    expect(await loadConfig(path)).toEqual({ openrouterApiKey: "sk" });
+    expect(process.env.JIRA_API_TOKEN).toBeUndefined();
+    expect(process.env.JIRA_EMAIL).toBe("do@shell");
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
   });
 
   it("o que a pessoa acabou de informar vale na hora, mesmo com outro valor no ambiente", async () => {

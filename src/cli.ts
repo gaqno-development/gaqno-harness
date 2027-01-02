@@ -11,6 +11,7 @@ import { assemblePrompt, buildBrief } from "./brief.js";
 import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
 import { TAGLINE } from "./ascii.js";
 import { logoLines } from "./tui/logo.js";
+import { includeLocalBin } from "./path.js";
 import { WINDOWS_NODE_IN_WSL, windowsNodeInWsl } from "./platform.js";
 import { PROVIDERS, getProvider } from "./providers.js";
 import { processStart } from "./children.js";
@@ -1503,6 +1504,7 @@ if (windowsNodeInWsl()) {
   console.error(WINDOWS_NODE_IN_WSL);
   process.exit(1);
 }
+includeLocalBin();
 stopAgentsOnSignals();
 applyConfigToEnv()
   .then(() => main())

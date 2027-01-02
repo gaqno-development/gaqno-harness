@@ -4,7 +4,7 @@ import { accent, bold, danger, dim, muted, ok, padEndVisible, selected as select
 import { SPINNER } from "../format.js";
 import { compactLogoLines, LOGO_WIDTH, logoLines } from "../logo.js";
 import { clip, oneLine, wrapCells, wrapItems } from "../text.js";
-import { canTest, configureOf, nextStepOf, selectedRow, type ConnectRow, type ConnectState } from "./state.js";
+import { canTest, configureOf, nextStepOf, removalOf, selectedRow, type ConnectRow, type ConnectState } from "./state.js";
 
 export interface ScreenSize {
   width: number;
@@ -92,11 +92,13 @@ function hints(state: ConnectState, leaveLabel: string): string[] {
   const row = selectedRow(state);
   const step = nextStepOf(row);
   const configure = configureOf(row);
+  const removal = removalOf(row);
   return [
     "↑/↓: escolher",
     ...(step ? [`Enter: ${step.label}`] : []),
     ...(canTest(row) ? [`${step ? "t" : "Enter"}: testar a resposta`] : []),
     ...(configure ? [`m: ${configure.label}`] : []),
+    ...(removal ? [`x: ${removal.label}`] : []),
     "r: verificar de novo",
     `Esc: ${leaveLabel}`,
   ];

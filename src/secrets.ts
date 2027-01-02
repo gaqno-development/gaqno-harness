@@ -49,6 +49,11 @@ export function setOwnEnv(name: string, value: string): void {
   own.add(name);
 }
 
+/** Desfaz o `setOwnEnv`; variável que veio do shell não é mexida. */
+export function dropOwnEnv(...names: string[]): void {
+  for (const name of names) if (own.delete(name)) delete process.env[name];
+}
+
 /** O ambiente dos agentes e dos passos: o do harness, sem as credenciais que só ele usa. */
 export function agentEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };

@@ -31,6 +31,7 @@ export const selectedRow = (state: ConnectState): ConnectRow => state.rows[state
 export const isBusy = (state: ConnectState): boolean => state.rows.some((row) => !row.health || row.test?.state === "running");
 export const nextStepOf = ({ connection, health }: ConnectRow): Step | undefined => health && connection.nextStep(health);
 export const configureOf = ({ connection, health }: ConnectRow): Step | undefined => (health?.state === "ok" ? connection.configure : undefined);
+export const removalOf = ({ connection, health }: ConnectRow): Step | undefined => (health?.linked ? connection.remove : undefined);
 export const canTest = ({ connection, health, test }: ConnectRow): boolean => Boolean(connection.test) && isUsable(health) && test?.state !== "running";
 
 export function updateRow(state: ConnectState, id: string, change: Partial<Omit<ConnectRow, "connection">>): ConnectState {
@@ -56,15 +57,15 @@ function primaryIntent(row: ConnectRow): Intent | undefined {
   return canTest(row) ? { type: "test" } : undefined;
 }
 
+const stepIntent = (step: Step | undefined): Intent | undefined => step && { type: "step", step };
+
 const KEYS: Record<string, (state: ConnectState) => { state: ConnectState; intent?: Intent }> = {
   "\u001b[A": (state) => ({ state: move(state, -1) }),
   "\u001b[B": (state) => ({ state: move(state, 1) }),
   "\r": (state) => ({ state, intent: primaryIntent(selectedRow(state)) }),
   t: (state) => ({ state, intent: canTest(selectedRow(state)) ? { type: "test" } : undefined }),
-  m: (state) => {
-    const step = configureOf(selectedRow(state));
-    return { state, intent: step && { type: "step", step } };
-  },
+  m: (state) => ({ state, intent: stepIntent(configureOf(selectedRow(state))) }),
+  x: (state) => ({ state, intent: stepIntent(removalOf(selectedRow(state))) }),
   r: (state) => ({ state: { ...state, error: undefined }, intent: { type: "refresh" } }),
   "\u001b": (state) => ({ state, intent: { type: "leave" } }),
   "\u0003": (state) => ({ state, intent: { type: "quit" } }),

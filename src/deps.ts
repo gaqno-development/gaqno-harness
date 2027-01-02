@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { AiMemoryClient, aiMemoryCandidates } from "./aimemory.js";
+import { AiMemoryClient, aiMemoryBinary } from "./aimemory.js";
 import { discoverPlugins, installPlugin } from "./plugins.js";
 
 /** `deps.json` no diretório do harness: o que ele pode instalar sozinho ao abrir. Só o que está escrito aqui é instalado. */
@@ -43,7 +43,7 @@ export function verifySha(data: Uint8Array, expected: string): void {
   if (got !== expected) throw new Error(`o arquivo baixado não confere (sha256 ${got.slice(0, 12)}…): nada foi instalado`);
 }
 
-export async function installAiMemory(target = join(homedir(), ".local", "bin", "ai-memory")): Promise<string> {
+export async function installAiMemory(target = join(homedir(), ".local", "bin", "ai-memory"), hooks = join(homedir(), ".local", "share", "ai-memory", "hooks")): Promise<string> {
   const build = AI_MEMORY.platforms[`${process.platform}-${process.arch}`];
   if (!build) throw new Error(`sem instalação automática para ${process.platform}-${process.arch}: baixe em github.com/akitaonrails/ai-memory/releases`);
   const res = await fetch(`https://github.com/akitaonrails/ai-memory/releases/download/v${AI_MEMORY.version}/${build.file}`, { signal: AbortSignal.timeout(120_000) });
@@ -59,10 +59,12 @@ export async function installAiMemory(target = join(homedir(), ".local", "bin", 
     // Grava ao lado e troca de uma vez: quem estiver usando o atual não vê um arquivo pela metade.
     await writeFile(`${target}.novo`, await readFile(binary), { mode: 0o755 });
     await rename(`${target}.novo`, target);
+    // O `ai-memory setup` liga os agentes com os arquivos que vêm no pacote, e os procura nesta pasta.
+    await cp(join(dirname(binary), "hooks"), hooks, { recursive: true });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-  return `versão ${AI_MEMORY.version} em ${target}; para ligar o servidor: ai-memory setup`;
+  return `versão ${AI_MEMORY.version} em ${target}`;
 }
 
 async function findBinary(dir: string): Promise<string> {
@@ -77,10 +79,7 @@ export const realHost = (): DepsHost => ({
   plugins: async () => (await discoverPlugins()).flatMap((p) => [p.name, `${p.name}@${p.marketplace}`]),
   installPlugin,
   memoryReady: () => new AiMemoryClient().available(),
-  memoryBinary: async () => {
-    for (const bin of aiMemoryCandidates()) if (await succeeds(bin, ["--version"])) return true;
-    return false;
-  },
+  memoryBinary: async () => Boolean(await aiMemoryBinary()),
   installMemory: installAiMemory,
 });
 

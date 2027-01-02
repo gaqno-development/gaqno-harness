@@ -1,12 +1,11 @@
 import { agentEnv } from "./secrets.js";
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { constants, readFileSync } from "node:fs";
-import { access } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { readFileSync } from "node:fs";
 import { LIVE_ARGS, LiveSession } from "./live.js";
 import { isStopping, processStart, supervise } from "./children.js";
 import { parseCpuTicks, parseVmHwmKb } from "./sysinfo.js";
 import { antigravityParser, claudeParser, codexParser, opencodeParser, parseAll, streamFeed, TASK_TOOLS, type StreamSnapshot } from "./transcript.js";
+import { onPath } from "./path.js";
 import { claudeGatewayConfig, codexGatewayArgs, opencodeConfig } from "./mcp.js";
 import { chatWithTools, type ChatMessage } from "./toolloop.js";
 import { STEP_TIMEOUT_MS, TIMED_OUT_EXIT, type Provider, type ProviderRunInput, type ProviderRunResult } from "./types.js";
@@ -75,12 +74,6 @@ export function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs
   });
 }
 
-async function which(cmd: string): Promise<boolean> {
-  const folders = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
-  const found = await Promise.all(folders.map((folder) => access(join(folder, cmd), constants.X_OK).then(() => true, () => false)));
-  return found.includes(true);
-}
-
 /** O mesmo processo com o stdin aberto e ligado à sessão viva; o tempo esperando a pessoa não conta no limite. */
 async function runLive(live: LiveSession, args: string[], input: ProviderRunInput, env: NodeJS.ProcessEnv, progress?: (chunk: string) => void): Promise<CaptureResult> {
   let stopLimit = () => {};
@@ -109,7 +102,7 @@ export const claudeCodeProvider: Provider = {
   resumable: true,
   handsOn: true,
   async available() {
-    const ok = await which("claude");
+    const ok = await onPath("claude");
     return { ok, detail: ok ? "CLI claude no PATH" : "CLI claude não encontrado no PATH" };
   },
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
@@ -164,7 +157,7 @@ export const codexProvider: Provider = {
   resumable: true,
   handsOn: true,
   async available() {
-    const ok = await which("codex");
+    const ok = await onPath("codex");
     return { ok, detail: ok ? "CLI codex no PATH" : "CLI codex não encontrado no PATH" };
   },
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
@@ -194,7 +187,7 @@ export const opencodeProvider: Provider = {
   resumable: true,
   handsOn: true,
   async available() {
-    const ok = await which("opencode");
+    const ok = await onPath("opencode");
     const model = process.env.HARNESS_OPENCODE_MODEL;
     return { ok, detail: ok ? `CLI opencode no PATH${model ? ` · padrão: ${model}` : ""}` : "CLI opencode não encontrado no PATH" };
   },
@@ -220,7 +213,7 @@ export const antigravityProvider: Provider = {
   resumable: true,
   handsOn: true,
   async available() {
-    const ok = await which("agy");
+    const ok = await onPath("agy");
     return { ok, detail: ok ? "CLI agy no PATH" : "CLI agy não encontrado no PATH" };
   },
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {

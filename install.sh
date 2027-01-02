@@ -12,12 +12,27 @@ fail() {
   exit 1
 }
 
+# O comando que instala pacotes neste sistema, sem sudo para quem já é root.
+install_command() {
+  local sudo=sudo
+  [ "$(id -u)" -eq 0 ] && sudo=
+  if command -v apt-get >/dev/null; then echo "$sudo apt-get update && $sudo apt-get install -y $*"
+  elif command -v dnf >/dev/null; then echo "$sudo dnf install -y $*"
+  elif command -v pacman >/dev/null; then echo "$sudo pacman -S --noconfirm $*"
+  elif command -v brew >/dev/null; then echo "brew install $*"
+  else return 1
+  fi
+}
+
 require_tools() {
-  local missing=() tool
+  local missing=() tool command
   for tool in curl git; do
     command -v "$tool" >/dev/null || missing+=("$tool")
   done
-  [ ${#missing[@]} -eq 0 ] || fail "falta ${missing[*]}. No Ubuntu: sudo apt update && sudo apt install -y ${missing[*]}"
+  [ ${#missing[@]} -eq 0 ] && return
+  command="$(install_command "${missing[@]}")" || fail "falta ${missing[*]}: instale pelo gerenciador de pacotes do sistema"
+  confirm "Falta ${missing[*]}. Rodar: $command?" || fail "sem ${missing[*]} não dá para continuar"
+  bash -c "$command" </dev/tty || fail "não consegui instalar ${missing[*]}"
 }
 
 # No WSL, o Node do Windows aparece no PATH em /mnt: ele não serve aqui.

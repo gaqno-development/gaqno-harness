@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { missingEssentials, type CheckedConnection } from "../src/connections/catalog.js";
 import { chooseFrom } from "../src/connections/choose.js";
 import { CLI_AGENTS, cliAgentConnection } from "../src/connections/cli-agents.js";
+import { install } from "../src/connections/install.js";
 import { connectionReport } from "../src/connections/report.js";
 import type { ConnectionGroup, HealthState, Terminal } from "../src/connections/types.js";
 
@@ -71,27 +72,44 @@ describe("conta de cada agente de terminal", () => {
 });
 
 describe("do zero ao conectado", () => {
-  it("sem o programa, instala com um sim e segue para o login", async () => {
-    const add = pathWith({});
+  const NPM = 'echo /usr/lib/node';
+  const shell = (command: string) => `bash -c set -o pipefail; ${command}`;
+
+  it("sem o programa, instala e segue para o login; sem acesso à pasta global, usa a do usuário", async () => {
+    const add = pathWith({ npm: NPM });
     const codex = agent("codex");
     const health = await codex.check();
     expect(health.state).toBe("install");
-    const { terminal, ran } = fakeTerminal(["s"], (line) => {
-      if (line.startsWith("bash")) add("codex", 'echo "Logged in using ChatGPT"');
+    const { terminal, ran } = fakeTerminal([], (line) => {
+      if (line.startsWith("bash")) add("codex", '[ -f "$0.conta" ] && echo "Logged in using ChatGPT" || exit 1');
+      if (line === "codex login") add("codex.conta", "");
       return 0;
     });
     await codex.nextStep(health)!.run(terminal);
-    expect(ran).toEqual(["bash -c npm i -g @openai/codex", "codex login"]);
+    expect(ran).toEqual([shell('npm i -g @openai/codex --prefix "$HOME/.local"'), "codex login"]);
     expect((await codex.check()).state).toBe("ok");
   });
 
-  it("sem o sim, nada é instalado; instalação que não deixa o programa no PATH avisa", async () => {
-    pathWith({});
+  it("conta que já existia não pede login de novo", async () => {
+    const add = pathWith({ npm: NPM });
+    const { terminal, ran } = fakeTerminal([], () => (add("codex", 'echo "Logged in using ChatGPT"'), 0));
+    await agent("codex").nextStep({ state: "install", detail: "" })!.run(terminal);
+    expect(ran).toHaveLength(1);
+  });
+
+  it("instalação que falha, ou que não deixa o programa no PATH, diz o que rodar à mão", async () => {
+    pathWith({ npm: NPM });
     const step = agent("codex").nextStep({ state: "install", detail: "" })!;
-    const refused = fakeTerminal(["n"]);
-    await step.run(refused.terminal);
-    expect(refused.ran).toEqual([]);
-    await expect(step.run(fakeTerminal(["s"]).terminal)).rejects.toThrow("Rode à mão: npm i -g @openai/codex");
+    await expect(step.run(fakeTerminal([], () => 1).terminal)).rejects.toThrow("saída 1");
+    await expect(step.run(fakeTerminal().terminal)).rejects.toThrow("Rode à mão: npm i -g @openai/codex");
+  });
+
+  it("o que o instalador precisa entra antes, pelo gerenciador de pacotes do sistema", async () => {
+    const add = pathWith({ "apt-get": "exit 0" });
+    const { terminal, ran } = fakeTerminal([], (line) => (line.includes("apt-get") && add("zz-ferramenta", ""), 0));
+    await install(terminal, { command: "zz-ferramenta instala", needs: ["zz-ferramenta"] });
+    expect(ran).toEqual([shell("sudo apt-get update && sudo apt-get install -y zz-ferramenta"), shell("zz-ferramenta instala")]);
+    await expect(install(fakeTerminal().terminal, { command: "x", needs: ["zz-outra"] })).rejects.toThrow("o zz-outra não foi instalado");
   });
 
   it("login que não termina vira erro; conta já conectada não pede nada", async () => {
@@ -120,6 +138,21 @@ describe("o essencial", () => {
     expect(out).toContain("Falta conectar o quadro");
     expect(out).toContain("gaqno-harness connect");
   });
+});
+
+it("quadro guardado que não responde aparece como pendente, e dá para remover", async () => {
+  vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "harness-cfg-")));
+  vi.resetModules();
+  const { rememberConfig, loadConfig } = await import("../src/config.js");
+  const { boardConnection } = await import("../src/connections/board.js");
+  await rememberConfig({ jira: { baseUrl: "http://127.0.0.1:9", email: "a@b.c", apiToken: "t" }, board: { provider: "jira" } });
+  const health = await boardConnection.check();
+  expect(health).toMatchObject({ state: "setup", linked: true });
+  await boardConnection.remove!.run(fakeTerminal(["n"]).terminal);
+  expect((await loadConfig()).jira).toBeDefined();
+  await boardConnection.remove!.run(fakeTerminal(["s"]).terminal);
+  expect(await loadConfig()).toEqual({});
+  expect((await boardConnection.check()).linked).toBeUndefined();
 });
 
 it("escolha em lista: número, filtro até sobrar um, e Enter desiste", async () => {
