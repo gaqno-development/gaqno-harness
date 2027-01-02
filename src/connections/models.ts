@@ -18,7 +18,7 @@ export async function validateOpenRouterKey(key: string, fetchFn: typeof fetch =
     const limit = data?.limit == null ? "sem teto" : `teto US$ ${data.limit}`;
     return { ok: true, detail: `uso US$ ${(data?.usage ?? 0).toFixed(2)} · ${limit}` };
   } catch (err) {
-    return { ok: false, detail: `sem resposta da API (${(err as Error).message})` };
+    return { ok: false, unreachable: true, detail: `sem resposta da API (${(err as Error).message})` };
   }
 }
 
@@ -52,8 +52,10 @@ export const openRouterConnection: Connection = {
   async check() {
     const key = process.env.OPENROUTER_API_KEY ?? (await loadConfig()).openrouterApiKey;
     if (!key) return { state: "setup", detail: "sem chave de API" };
-    const validation = await validateOpenRouterKey(key);
-    return { state: validation.ok ? "ok" : "setup", detail: validation.detail, linked: true };
+    const { ok, unreachable, detail } = await validateOpenRouterKey(key);
+    if (ok) return { state: "ok", detail, linked: true };
+    if (unreachable) return { state: "offline", detail, linked: true };
+    return { state: "setup", detail, linked: true };
   },
   nextStep: ({ state }) => (state === "ok" ? undefined : enterOpenRouterKey),
   test: () => testProvider("openrouter"),

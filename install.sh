@@ -64,14 +64,34 @@ install_node() {
   nvm install "$NODE_MAJOR" && has_node || fail "o Node $NODE_MAJOR não foi instalado"
 }
 
+# O Node do nvm só vale nos próximos terminais se o shell carregar o nvm e a versão padrão servir.
+keep_nvm_node() {
+  local rc="$HOME/.bashrc" default
+  case "${SHELL:-}" in */zsh) rc="$HOME/.zshrc" ;; esac
+  if ! grep -qs 'nvm\.sh' "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile" "$HOME/.zshrc"; then
+    printf '\nexport NVM_DIR="%s"\n[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"\n' "$NVM_DIR" >>"$rc"
+  fi
+  default="$(nvm version default)"
+  default="${default#v}"
+  [ "${default%%.*}" -ge "$NODE_MAJOR" ] 2>/dev/null || nvm alias default "$NODE_MAJOR" >/dev/null
+}
+
 # Dentro de uma função, o bash lê o arquivo inteiro antes de começar: download cortado não roda pela metade.
 main() {
   [ "$(uname -s)" = Linux ] || [ "$(uname -s)" = Darwin ] || fail "rode dentro do Linux, do macOS ou do WSL"
   : 2>/dev/null </dev/tty || fail "abra num terminal interativo"
   require_tools
-  has_node || { load_nvm && has_node; } || install_node
+  local from_nvm=
+  has_node || {
+    from_nvm=1
+    { load_nvm && has_node; } || install_node
+    keep_nvm_node
+  }
   printf '✓ Node %s\n' "$(node --version)"
   npx --yes "$PACKAGE" connect </dev/tty
+  local code=$?
+  [ -z "$from_nvm" ] || printf '\nDa próxima vez, abra um terminal novo (este ainda não enxerga o Node) e rode:\n  npx gaqno-development/gaqno-harness\n'
+  return $code
 }
 
 main

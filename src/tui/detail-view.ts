@@ -214,7 +214,7 @@ function treeBody(data: TuiData, state: TuiState, now: number, fullWidth: number
     }
     lines.push(``);
   }
-  if (data.detail?.loading) lines.push(`${accent(SPINNER[state.frame % SPINNER.length])} ${muted("lendo os cards no Jira…")}`, ``);
+  if (data.detail?.loading) lines.push(`${accent(SPINNER[state.frame % SPINNER.length])} ${muted("lendo os cards no quadro…")}`, ``);
   lines.push(bold("AGENTES NO ÉPICO"));
   if (!direct.length && !tree.unassignedV2.length) lines.push(muted("  nenhum agente direto no épico"));
   for (const r of direct) place(r, runLines(r, width - 2).map((l) => `  ${l}`));

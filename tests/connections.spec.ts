@@ -6,6 +6,7 @@ import { missingEssentials, type CheckedConnection } from "../src/connections/ca
 import { chooseFrom } from "../src/connections/choose.js";
 import { CLI_AGENTS, cliAgentConnection } from "../src/connections/cli-agents.js";
 import { install } from "../src/connections/install.js";
+import { getProvider } from "../src/providers.js";
 import { connectionReport } from "../src/connections/report.js";
 import type { ConnectionGroup, HealthState, Terminal } from "../src/connections/types.js";
 
@@ -110,6 +111,20 @@ describe("do zero ao conectado", () => {
     await install(terminal, { command: "zz-ferramenta instala", needs: ["zz-ferramenta"] });
     expect(ran).toEqual([shell("sudo apt-get update && sudo apt-get install -y zz-ferramenta"), shell("zz-ferramenta instala")]);
     await expect(install(fakeTerminal().terminal, { command: "x", needs: ["zz-outra"] })).rejects.toThrow("o zz-outra não foi instalado");
+  });
+
+  it("OpenCode 1 não conta como pronto: pede atualização e aproveita a conta que já havia", async () => {
+    const add = pathWith({ curl: "", tar: "", opencode: "echo 1.19.6" });
+    const opencode = agent("opencode");
+    const health = await opencode.check();
+    expect(health).toEqual({ state: "outdated", detail: "versão 1.19.6, antiga para o harness" });
+    expect((await getProvider("opencode").available()).ok).toBe(false);
+    const step = opencode.nextStep(health)!;
+    expect(step.label).toBe("atualizar");
+    const { terminal, ran } = fakeTerminal([], () => (add("opencode", 'case "$1" in --version) echo "opencode v2.7.0";; *) echo "OpenRouter  API key  stored";; esac'), 0));
+    await step.run(terminal);
+    expect(ran).toEqual([shell("curl -fsSL https://opencode.ai/install | bash")]);
+    expect(await opencode.check()).toMatchObject({ state: "ok", detail: "OpenRouter" });
   });
 
   it("login que não termina vira erro; conta já conectada não pede nada", async () => {

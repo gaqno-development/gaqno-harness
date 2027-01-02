@@ -13,10 +13,14 @@ export async function onPath(command: string): Promise<boolean> {
   return found.includes(true);
 }
 
-/** Onde os instaladores por usuário põem programas. O shell só passa a ver a pasta num terminal novo; o harness, já. */
+/** Onde os instaladores por usuário põem programas. O shell só passa a ver as pastas num terminal novo; o harness, já. */
 export const localBin = (home: string = homedir()): string => join(home, ".local", "bin");
 
-export function includeLocalBin(home?: string): void {
-  const folder = localBin(home);
-  if (!folders().includes(folder)) process.env.PATH = [...folders(), folder].join(delimiter);
+/** Vem na frente: o OpenCode do instalador oficial vale mais que um antigo deixado pelo npm. */
+const opencodeBin = (home: string = homedir()): string => join(home, ".opencode", "bin");
+
+export function includeUserBins(home?: string): void {
+  const [first, last] = [opencodeBin(home), localBin(home)];
+  const others = folders().filter((folder) => folder !== first);
+  process.env.PATH = [first, ...others, ...(others.includes(last) ? [] : [last])].join(delimiter);
 }

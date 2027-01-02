@@ -20,6 +20,8 @@ npx github:gaqno-development/gaqno-harness
 
 **O board é uma escolha sua** (`connect` pergunta; `boards` mostra o estado; `items` lista o board ativo): **Jira** (REST) ou **GitHub Projects** (GraphQL Projects v2), sobre o mesmo modelo canônico de item (backlog · a fazer · em andamento · em revisão · concluído). Linear entra na próxima rodada.
 
+A aba Épicos lê só o quadro escolhido. No GitHub Projects, cada item aberto é uma linha e as sub-issues são as filhas; o token precisa do escopo `read:project`. O que você conectou vale mais que `JIRA_*` e `OPENROUTER_API_KEY` definidos no shell.
+
 ```bash
 npx github:gaqno-development/gaqno-harness agents
 npx github:gaqno-development/gaqno-harness board
@@ -230,7 +232,7 @@ Fluxo: **Context Loader** (o item do Jira vira contexto) → **Planner** (tarefa
 
 ## Jira (REST)
 
-Configuração só por ambiente, nada é gravado em arquivo:
+O `connect` guarda o acesso. Sem ele, dá para usar o ambiente:
 
 ```bash
 export JIRA_BASE_URL=https://suaempresa.atlassian.net

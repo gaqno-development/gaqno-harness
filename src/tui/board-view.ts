@@ -35,8 +35,8 @@ function shownRows(data: TuiData, state: TuiState): BoardRow[] {
 function trackerNote({ tracker }: TuiData): string {
   if (!tracker) return "";
   const from = tracker.at ? `dados das ${new Date(tracker.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : "";
-  if (tracker.error) return warn(` · o Jira não respondeu${from ? `, ${from}` : ""}: ${oneLine(tracker.error)}${/respondeu 40[13]/.test(tracker.error) ? " · acesso recusado: rode gaqno-harness connect" : ""}`);
-  return tracker.loading && Date.now() - tracker.at > 60_000 ? ` · ${accent(SPINNER[0])} ${muted(`lendo o Jira…${from ? ` ${from}` : ""}`)}` : "";
+  if (tracker.error) return warn(` · o quadro não respondeu${from ? `, ${from}` : ""}: ${oneLine(tracker.error)}${/respondeu 40[13]/.test(tracker.error) ? " · acesso recusado: rode gaqno-harness connect" : ""}`);
+  return tracker.loading && Date.now() - tracker.at > 60_000 ? ` · ${accent(SPINNER[0])} ${muted(`lendo o quadro…${from ? ` ${from}` : ""}`)}` : "";
 }
 
 /** Os quadros com a contagem de abertos, e o motivo de quem não pôde ser lido. */
@@ -202,7 +202,7 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   if (!rows.length) {
     if (state.showHidden) tableLines.push("Nenhum épico oculto. H volta para a lista.");
     else if (state.board) tableLines.push("Nada aberto com você neste quadro. b mostra o próximo.");
-    else if (data.tracker?.loading) tableLines.push(`${accent(spin)} ${muted("lendo os épicos no Jira…")}`);
+    else if (data.tracker?.loading) tableLines.push(`${accent(spin)} ${muted("lendo os épicos do quadro…")}`);
     else tableLines.push("Nenhum épico ou run ainda. Despache com --epic <KEY> ou fale com o Maestro (i).");
   } else {
     const tableHeight = budget - panelsHeight;
