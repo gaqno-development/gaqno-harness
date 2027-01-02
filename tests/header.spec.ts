@@ -7,7 +7,7 @@ import type { RunRecord } from "../src/types.js";
 
 const NOW = Date.parse("2026-12-30T12:00:00.000Z");
 const run: RunRecord = { id: "r", agent: "dev", provider: "fake", mode: "dispatch", task: "t", epic: "E-1", startedAt: "2026-12-30T11:59:00.000Z", updatedAt: "2026-12-30T11:59:59.000Z", durationMs: 1, exitCode: 0, output: "", status: "running", costUsd: 1, tokensUsed: 500 };
-const data: TuiData = { records: [run], commits: ["abc feat"], info: { memoria: "a", agentes: "a" } };
+const data: TuiData = { records: [run], commits: ["abc feat"], info: { memoria: "a" } };
 const show = (view: (typeof TABS)[number]["view"], w: number, h: number) => renderTui(data, measurePanel(data, { ...initialTuiState(), view }, NOW, w, h), NOW, w, h).split("\n");
 
 it("as letras do logo alinham nas três linhas", () => {

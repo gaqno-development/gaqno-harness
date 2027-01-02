@@ -23,7 +23,6 @@ import type { McpStatus } from "../mcp.js";
 import { initialLogsUi } from "./logs-view.js";
 import { choiceLabel } from "../model-choice.js";
 import type { ChoiceRequest } from "./agents-view.js";
-import { isInfoView, type InfoView } from "./tabs.js";
 import type { SessionsData } from "./session-data.js";
 import { sessionKeyContext } from "./session-view.js";
 import { anchorSelection, applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData, type TuiState } from "./state.js";
@@ -76,7 +75,7 @@ export async function runTui(
     guardian?: (onUpdate: (text: string) => void) => Promise<{ stop: () => void } | undefined>;
     scrum?: (onUpdate: (text: string) => void) => Promise<{ stop: () => void } | undefined>;
     loadDeps?: (onUpdate: (all: DepStatus[]) => void) => Promise<unknown>;
-    loadInfo?: (view: InfoView) => Promise<string>;
+    loadInfo?: () => Promise<string>;
     autoSteps?: number;
     onCommand?: (line: string) => Promise<CommandResult>;
     onCancel?: (runId: string) => Promise<string>;
@@ -152,10 +151,9 @@ export async function runTui(
     draw();
   };
   const refreshInfo = async () => {
-    const view = state.view;
-    if (!opts?.loadInfo || !isInfoView(view)) return;
-    const text = await opts.loadInfo(view).catch((err) => `⚠ ${(err as Error).message}`);
-    data = { ...data, info: { ...data.info, [view]: text } };
+    if (!opts?.loadInfo || state.view !== "memoria") return;
+    const text = await opts.loadInfo().catch((err) => `⚠ ${(err as Error).message}`);
+    data = { ...data, info: { memoria: text } };
   };
   let logsRead = 0;
   let logsAt = 0;
@@ -404,7 +402,7 @@ export async function runTui(
       if (result.modelChoice) await changeModel(result.modelChoice);
       if (state.view === "mcp" && (result.remeasure || !data.mcp)) void measureMcp();
       if (state.view === "session" && (seq === "@" || seq === "/")) void refreshCompletion();
-      if (isInfoView(state.view) && !data.info?.[state.view]) void refreshInfo().then(draw);
+      if (state.view === "memoria" && !data.info) void refreshInfo().then(draw);
       if (state.view === "session" && (!inSession || state.session.open !== before)) refreshSessions();
       if (result.answered) {
         const { answered } = result;

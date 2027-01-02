@@ -6,6 +6,7 @@ import { elapsed, heartbeatLabel, SPINNER } from "./format.js";
 import { inputLines } from "./input.js";
 import { attentionItems } from "./attention.js";
 import { dockLines, workingLine } from "./dock.js";
+import { guardLines } from "./guard-view.js";
 import { markdownLines } from "./markdown.js";
 import { header } from "./header.js";
 import { isInfoView, type InfoView } from "./tabs.js";
@@ -153,15 +154,16 @@ function thinkingPanel(data: TuiData, state: TuiState, now: number, width: numbe
   return { head, body: wrapText(state.frozen?.text ?? thinkingText(run), width), foot, follow: true };
 }
 
+const infoText = (data: TuiData, width: number): string[] => (data.info?.memoria === undefined ? [muted("carregando…")] : markdownLines(data.info.memoria, Math.min(width, 120)));
+
 function infoPanel(data: TuiData, state: TuiState, view: InfoView, now: number, fullWidth: number, height: number): Panel {
   const width = Math.max(20, fullWidth - 1);
   const spin = SPINNER[state.frame % SPINNER.length];
   const head = header(view, data, width, height, attentionItems(data, now).length, "", false);
   const hints = ["Tab: próxima aba · ↑/↓ PgUp/PgDn: rolar · Esc: épicos · i: Maestro · /: menu · q: sair"];
-  const text = data.info?.[view];
   return {
     head,
-    body: text === undefined ? [muted("carregando…")] : markdownLines(text, Math.min(width, 120)),
+    body: view === "guardiao" ? guardLines(data, now, width) : infoText(data, width),
     foot: "",
     follow: false,
     dock: dockLines(state, spin, width, hints, Math.max(1, height - head.length - 3), 3, workingLine(data, now)),

@@ -171,6 +171,7 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     pluginDirs,
     mcp,
     takeover,
+    toolless: agent.toolless,
     live: opts.live,
     onStart: opts.onStart,
     clean: opts.clean,
@@ -337,6 +338,8 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
   data.waiting = liveTeam?.waiting();
   data.agents = (await import("./agent-rows.js")).agentRows(await loadAgents(join(HARNESS_DIR, "agents")).catch(() => []), data.records);
   data.providersOnPath = await (await import("./connections/catalog.js")).providersOnPath().catch(() => []);
+  const guardian = await guardianConfig().catch(() => undefined);
+  data.guard = { agent: guardian?.ligado ? guardian.agente : undefined, entries: await (await import("./guard/log.js")).readGuardLog(30) };
   data.hidden = await loadHidden(HIDDEN_PATH);
   data.dismissed = await loadHidden(DISMISSED_PATH);
   if (view?.background) {
@@ -946,7 +949,7 @@ async function openDashboard(): Promise<void> {
         if (!cfg?.ligado) return undefined;
         const { Guardian } = await import("./guard/guardian.js");
         await loadAgent(join(HARNESS_DIR, "agents"), cfg.agente);
-        const guardian = new Guardian({ cfg, hub: live, run: (task) => execute("dispatch", cfg.agente, task, { dryRun: false, quiet: true, live }), onUpdate });
+        const guardian = new Guardian({ cfg, hub: live, run: (task) => execute("run", cfg.agente, task, { dryRun: false, quiet: true }), onUpdate });
         guardian.start();
         return guardian;
       },
