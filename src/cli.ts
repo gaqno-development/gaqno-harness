@@ -35,7 +35,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { loadPriorities, priorityContext, setPriority, type Priorities } from "./priority.js";
 import { machineContext, machineInfo, overload } from "./sysinfo.js";
-import { hiddenContext, loadHidden, setHidden } from "./hidden.js";
+import { dispatchable } from "./dispatchable.js";
+import { dismiss, hiddenContext, loadHidden, setHidden } from "./hidden.js";
 import { loadLessons, memoryBlock } from "./rolememory.js";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,6 +47,8 @@ const RUNS_DIR = resolve(process.env.HARNESS_RUNS_DIR ?? join(process.cwd(), ".h
 /** As perguntas do Maestro que esperam o usuário. */
 const QUESTIONS_PATH = join(RUNS_DIR, "..", "perguntas.json");
 const HIDDEN_PATH = join(RUNS_DIR, "..", "ocultos.json");
+/** As falhas que a pessoa tirou da aba Atenção. */
+const DISMISSED_PATH = join(RUNS_DIR, "..", "dispensados.json");
 const PRIORITY_PATH = join(RUNS_DIR, "..", "prioridades.json");
 const PENDING_DIR = join(RUNS_DIR, "..", "pendentes");
 
@@ -346,6 +349,7 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
   data.waiting = liveTeam?.waiting();
   data.agents = (await import("./agent-rows.js")).agentRows(await loadAgents(join(HARNESS_DIR, "agents")).catch(() => []), data.records);
   data.hidden = await loadHidden(HIDDEN_PATH);
+  data.dismissed = await loadHidden(DISMISSED_PATH);
   if (view?.background) {
     const read = await (deliveriesRead ??= openDeliveries());
     if (read) data.deliveries = { value: read.peek(), error: read.error };
@@ -519,11 +523,11 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       const portrait = async () => {
         const board = await loadBoardData({ jiraWaitMs: JIRA_WAIT_MS });
         const cards = await loadCardFacts(board);
-        const names = (await loadAgents(join(HARNESS_DIR, "agents"))).map((a) => a.name).filter((n) => n !== "maestro" && n !== COORDINATOR);
+        const team = await dispatchable((await loadAgents(join(HARNESS_DIR, "agents"))).filter((a) => a.name !== "maestro" && a.name !== COORDINATOR), getProvider);
         const dirs = await loadWorkdirs();
         const context =
           buildMaestroContext({ epics: board.epics?.filter((e) => e.epic.key === epic), records: board.records.filter((r) => r.epic === epic), v2runs: board.v2runs?.filter((r) => r.itemKey === epic), cards, board: board.source, unread: board.unread }) +
-          agentsContext(names) + foldersContext(dirs) + waiting + questionsContext(await loadQuestions(QUESTIONS_PATH));
+          agentsContext(team.names, team.notes) + foldersContext(dirs) + waiting + questionsContext(await loadQuestions(QUESTIONS_PATH));
         return context;
       };
       const first = root
@@ -648,8 +652,8 @@ async function maestroAnswer(
   let context = buildMaestroContext({ epics: data.epics, records: data.records.filter((r) => !hidden.includes(r.epic ?? "")), v2runs: data.v2runs, cards, board: data.source, unread: data.unread }) + hiddenContext(data.hidden ?? []);
   const agents = (await loadAgents(join(HARNESS_DIR, "agents"))).filter((a) => a.name !== agent.name);
   const hasCoordinator = agents.some((a) => a.name === COORDINATOR);
-  const names = agents.map((a) => a.name);
-  context += agentsContext(names);
+  const { names, notes: roster } = await dispatchable(agents, getProvider);
+  context += agentsContext(names, roster);
   const dirs = await loadWorkdirs();
   context += foldersContext(dirs) + waitingContext(opts?.team?.waiting() ?? []) + priorityContext(data.priorities ?? {}) + machineNote();
   try {
@@ -1029,6 +1033,7 @@ async function openDashboard(): Promise<void> {
       },
       onModel: async ({ agent, choice }) => (await import("./model-choice.js")).saveChoice(agent.file, choice),
       onHide: (key, hidden) => setHidden(HIDDEN_PATH, key, hidden),
+      onDismiss: (ids) => dismiss(DISMISSED_PATH, ids),
       onIdeia: async ({ index, titulo, estado }) => {
         const { setIdeiaEstado } = await import("./ideias.js");
         const path = join(HARNESS_DIR, "IDEIAS.md");

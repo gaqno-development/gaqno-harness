@@ -21,6 +21,16 @@ export async function setHidden(path: string, key: string, hidden: boolean): Pro
   return next;
 }
 
+const MAX_DISMISSED = 500;
+
+/** Falhas já vistas saem da aba Atenção. Ficam só as últimas: a tela esquece falha de mais de um dia. */
+export async function dismiss(path: string, ids: string[]): Promise<string[]> {
+  const next = [...new Set([...(await loadHidden(path)), ...ids])].slice(-MAX_DISMISSED);
+  await mkdir(dirname(path), { recursive: true });
+  await writeRecord(path, next);
+  return next;
+}
+
 /** O que o Maestro precisa saber: épico fora da lista não se cobra por iniciativa própria. */
 export const hiddenContext = (hidden: string[]): string =>
   hidden.length ? `\n\nÉPICOS QUE O USUÁRIO TIROU DA LISTA (não cobre, não sugira nem despache para eles sem ele pedir): ${hidden.join(", ")}` : "";

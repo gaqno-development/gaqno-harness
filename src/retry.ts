@@ -7,6 +7,9 @@ export const RETRY_DELAY_MS = 60_000;
 /** Sem cota (ou sem login), tentar de novo a cada minuto só gasta tentativa: outro provider assume. */
 const NO_QUOTA = /(hit|reached|exceeded|exhausted) (your|the) [\w\s-]{0,24}(limit|quota)|usage limit|insufficient[_ ](quota|credits|balance)|credit balance|quota (has been |was |is )?(exceeded|exhausted|reached)|RESOURCE_EXHAUSTED|provider\.auth\b|authentication required/i;
 
+/** O provedor não tem o modelo pedido: repetir dá no mesmo até alguém mudar a configuração. */
+const NO_MODEL = /model .{0,80}not found|não tem o modelo/i;
+
 export interface RetryDeps {
   max: number;
   delayMs?: number;
@@ -42,7 +45,7 @@ export async function withRetries(first: RunRecord, deps: RetryDeps): Promise<Ru
   let last = first;
   for (let n = 1; n <= deps.max && runOutcome(last) === "failed"; n++) {
     const quota = outOfQuota(last);
-    if (!quota && deps.quotaOnly) break;
+    if (!quota && (deps.quotaOnly || NO_MODEL.test(last.output.slice(-600)))) break;
     const at = quota ? await deps.nextQuota?.(last) : Date.now() + delay;
     if (at === undefined) break;
     await deps.mark(last, { at, n, max: deps.max });

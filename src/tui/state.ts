@@ -1,3 +1,4 @@
+import { retryRequest, type AttentionItem } from "./attention.js";
 import { slashCommand } from "./complete.js";
 import type { Ideia } from "../ideias.js";
 import type { Question } from "../questions.js";
@@ -42,6 +43,8 @@ export interface TuiData {
   logs?: LogsData;
   /** Épicos que a pessoa tirou da lista. */
   hidden?: string[];
+  /** Falhas que a pessoa já viu e tirou da aba Atenção. */
+  dismissed?: string[];
   /** Importância de cada épico, de -2 a 2; ausente é normal. */
   priorities?: Record<string, number>;
   revisor?: RevisorData;
@@ -156,6 +159,8 @@ export interface KeyContext {
   attentionApprovals?: (string | undefined)[];
   /** Na mesma ordem: a pergunta, quando o item é uma. */
   attentionQuestions?: (Question | undefined)[];
+  /** A falha de cada linha; ausente quando a linha é outra coisa. */
+  attentionFailures?: (AttentionItem | undefined)[];
   /** As medidas do texto aberto na Atenção. */
   attentionScroll?: { id?: string; scroll: ScrollState };
   ideias?: Ideia[];
@@ -190,6 +195,8 @@ export interface KeyResult {
   toggleAuto?: boolean;
   /** Épico a tirar da lista, ou a devolver. */
   hide?: { key: string; hidden: boolean };
+  /** Falhas a tirar da aba Atenção. */
+  dismiss?: string[];
   /** Ligar de novo o servidor MCP escolhido, com login se ele pedir. */
   connect?: boolean;
   /** Épico a subir ou descer um nível de prioridade. */
@@ -476,6 +483,14 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     if (reading?.id && (key === "\u001b[5~" || key === "\u001b[6~")) {
       next.attentionScroll = { id: reading.id, top: scrollKey(reading.scroll, key, false)?.top ?? 0 };
       return { state: next, refresh };
+    }
+    const failures = ctx.attentionFailures ?? [];
+    const failure = failures[at];
+    if (failure && key === "d") return { state: next, refresh, dismiss: [failure.id] };
+    if (failure && key === "D") return { state: next, refresh, dismiss: failures.flatMap((f) => f?.id ?? []) };
+    if (failure && key === "r") {
+      next.notice = "Pedi ao Maestro para refazer: a resposta aparece na Conversa.";
+      return { state: next, refresh, submit: say(retryRequest(failure)), dismiss: [failure.id] };
     }
     const question = ctx.attentionQuestions?.[at];
     if (question && (key === "s" || key === "n")) {

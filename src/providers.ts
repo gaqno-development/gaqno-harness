@@ -311,28 +311,42 @@ export const fakeProvider: Provider = {
   },
 };
 
+const ollamaHost = (): string => process.env.OLLAMA_HOST ?? "http://localhost:11434";
+
+/** Os modelos baixados no servidor do Ollama. */
+async function pulledModels(host: string): Promise<string[]> {
+  const res = await fetch(`${host}/api/tags`, { signal: AbortSignal.timeout(3_000) });
+  if (!res.ok) throw new Error(`Ollama respondeu ${res.status} em ${host}`);
+  return ((await res.json()) as { models?: { name: string }[] }).models?.map((m) => m.name) ?? [];
+}
+
+/** Sem a etiqueta, o Ollama entende `:latest`. */
+const sameModel = (a: string, b: string): boolean => (a.includes(":") ? a : `${a}:latest`) === (b.includes(":") ? b : `${b}:latest`);
+
 /**
  * Ollama: IA local, sem chave e sem custo. Fala com o servidor em
  * OLLAMA_HOST (default http://localhost:11434); o modelo vem do
- * frontmatter do agente ou de OLLAMA_MODEL.
+ * frontmatter do agente, de OLLAMA_MODEL ou, sem os dois, é o primeiro
+ * que estiver baixado.
  */
 export const ollamaProvider: Provider = {
   id: "ollama",
   async available() {
-    const host = process.env.OLLAMA_HOST ?? "http://localhost:11434";
+    const host = ollamaHost();
+    const wanted = process.env.OLLAMA_MODEL;
     try {
-      const res = await fetch(`${host}/api/tags`, { signal: AbortSignal.timeout(3_000) });
-      if (!res.ok) return { ok: false, detail: `Ollama respondeu ${res.status} em ${host}` };
-      const data = (await res.json()) as { models?: { name: string }[] };
-      const names = (data.models ?? []).map((m) => m.name);
-      return { ok: true, detail: `Ollama em ${host} · ${names.length} modelo(s)${names.length ? `: ${names.slice(0, 3).join(", ")}` : " — baixe um com: ollama pull llama3.1"}` };
-    } catch {
-      return { ok: false, detail: `Ollama fora do ar em ${host} — instale em ollama.com e rode: ollama serve` };
+      const names = await pulledModels(host);
+      if (!names.length) return { ok: false, detail: `Ollama em ${host} não tem nenhum modelo: baixe um com ollama pull ${wanted ?? "llama3.1"}` };
+      if (wanted && !names.some((name) => sameModel(name, wanted))) return { ok: false, detail: `Ollama em ${host} não tem o modelo ${wanted}: baixe com ollama pull ${wanted}, ou escolha um destes: ${names.slice(0, 3).join(", ")}` };
+      return { ok: true, detail: `Ollama em ${host} · ${names.length} modelo(s): ${names.slice(0, 3).join(", ")}` };
+    } catch (err) {
+      const { message } = err as Error;
+      return { ok: false, detail: message.startsWith("Ollama respondeu") ? message : `Ollama fora do ar em ${host} — instale em ollama.com e rode: ollama serve` };
     }
   },
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
-    const host = process.env.OLLAMA_HOST ?? "http://localhost:11434";
-    const model = input.model ?? process.env.OLLAMA_MODEL ?? "llama3.1";
+    const host = ollamaHost();
+    const model = input.model ?? process.env.OLLAMA_MODEL ?? (await pulledModels(host).catch(() => []))[0] ?? "llama3.1";
     const started = Date.now();
     const abort = new AbortController();
     input.onChild?.(() => abort.abort());
@@ -347,7 +361,8 @@ export const ollamaProvider: Provider = {
           const res = await fetch(`${host}/api/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, messages, tools, stream: false }), signal });
           if (!res.ok) {
             failed = true;
-            return { role: "assistant", content: `Ollama respondeu ${res.status}: ${(await res.text()).slice(0, 300)}` };
+            const reason = res.status === 404 ? `não tem o modelo ${model}. Baixe com: ollama pull ${model}` : `respondeu ${res.status}: ${(await res.text()).slice(0, 300)}`;
+            return { role: "assistant", content: `Ollama ${reason}` };
           }
           return ((await res.json()) as { message?: ChatMessage }).message ?? { role: "assistant", content: "" };
         },
