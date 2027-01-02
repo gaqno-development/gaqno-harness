@@ -3,7 +3,7 @@ import { runOutcome, STEP_TIMEOUT_MS, TIMED_OUT_EXIT, type RunRecord } from "./t
 export const DEFAULT_RETRIES = 5;
 export const RETRY_DELAY_MS = 60_000;
 
-const NO_QUOTA = /(hit|reached|exceeded|exhausted) (your|the) [\w\s-]{0,24}(limit|quota)|usage limit|insufficient[_ ](quota|credits|balance)|credit balance|quota (has been |was |is )?(exceeded|exhausted|reached)|RESOURCE_EXHAUSTED|provider\.(auth|free-limit)\b|authentication required/i;
+const NO_QUOTA = /(hit|reached|exceeded|exhausted) (your|the) [\w\s-]{0,24}(limit|quota)|usage limit|insufficient[_ ](quota|credits|balance)|credit balance|quota (has been |was |is )?(exceeded|exhausted|reached)|RESOURCE_EXHAUSTED|provider\.(auth|free-limit)\b|authentication required|OpenRouter respondeu 429/i;
 
 const NO_MODEL = /model .{0,80}not found|não tem o modelo/i;
 
