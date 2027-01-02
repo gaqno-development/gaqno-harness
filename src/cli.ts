@@ -1046,6 +1046,8 @@ async function openDashboard(): Promise<void> {
   } else {
     const data = await loadBoardData();
     console.log(renderBoard(data.records, data.commits, data.epics));
+    for (const u of data.unread ?? []) console.error(`⚠ não li: ${u}`);
+    if (data.unread?.length) process.exitCode = 1;
   }
 }
 
@@ -1116,9 +1118,10 @@ async function main() {
     case "board": {
       if (rest.includes("--watch")) {
         const draw = async () => {
-          const data = await loadBoardData();
+          const data = await loadBoardData().catch((err: Error) => ({ records: [], commits: [], epics: undefined, unread: [err.message] }));
           console.clear();
           console.log(renderBoard(data.records, data.commits, data.epics));
+          for (const u of data.unread ?? []) console.log(`⚠ não li: ${u}`);
         };
         await draw();
         setInterval(draw, 3_000);
