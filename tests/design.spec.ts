@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { fractionalBar, gradientText, sparkline } from "../src/theme.js";
+import { describe, expect, it, vi } from "vitest";
+import { fractionalBar, gradientText, setColorEnabled, sparkline } from "../src/theme.js";
 import { diffLines, initialTuiState, renderTui, type TuiData } from "../src/tui.js";
 import type { EpicProgress } from "../src/epics.js";
 import type { RunRecord } from "../src/types.js";
@@ -25,6 +25,21 @@ describe("sparkline", () => {
 describe("gradientText", () => {
   it("sem cor (testes), devolve o texto puro", () => {
     expect(gradientText("GAQNO")).toBe("GAQNO");
+  });
+
+  it("vai do azul da marca ao claro uma vez só, sem ciano, e o brilho passa por uma coluna", () => {
+    vi.stubEnv("COLORTERM", "");
+    setColorEnabled(true);
+    try {
+      const colors = (text: string) => [...text.matchAll(/38;5;(\d+)m/g)].map((m) => Number(m[1]));
+      expect(colors(gradientText("xxxxxx"))).toEqual([27, 27, 33, 33, 75, 75]);
+      expect(colors(gradientText("xxxxxx", 0))[0]).toBe(153);
+      vi.stubEnv("COLORTERM", "truecolor");
+      expect(gradientText("xxx")).toContain("38;2;0;95;255m");
+    } finally {
+      setColorEnabled(false);
+      vi.unstubAllEnvs();
+    }
   });
 });
 

@@ -9,7 +9,8 @@ import { renderBoard, recentCommits } from "./board.js";
 import { applyConfigToEnv } from "./config.js";
 import { assemblePrompt, buildBrief } from "./brief.js";
 import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
-import { LOGO, TAGLINE } from "./ascii.js";
+import { TAGLINE } from "./ascii.js";
+import { logoLines } from "./tui/logo.js";
 import { PROVIDERS, getProvider } from "./providers.js";
 import { processStart } from "./children.js";
 import { capturedCount, stopCaptured } from "./executor.js";
@@ -46,9 +47,9 @@ const PENDING_DIR = join(RUNS_DIR, "..", "pendentes");
 
 function usage(): string {
   return [
-    LOGO.split("\n").map((line) => accent(line)).join("\n"),
+    ...logoLines(),
     ``,
-    `  ${bold(TAGLINE)}`,
+    ` ${muted(TAGLINE)}`,
     ``,
     bold(`Comandos:`),
     `  agents                       lista os agentes declarativos de harness/agents/`,
@@ -61,7 +62,7 @@ function usage(): string {
     `  scrum                        os cards que ficaram atrás do trabalho, pelas PRs e pelos runs (só lê)`,
     `  tracker                      status da integração com o tracker (Jira REST)`,
     `  tracker epic <KEY>           mostra o épico e as issues filhas no Jira`,
-    `  connect                      wizard de conexão: valida e salva OpenRouter e Jira`,
+    `  connect                      conecta os provedores de IA e o quadro: instala, entra na conta e testa`,
     `  improve <agente> "<tarefa>"  loop do Harness² (Google): propõe variantes do prompt, sonda, compõe e adota a vencedora (--k variantes)`,
     `  work <KEY|título>            pipeline v2: contexto → plano → execução → verificação → aprovação → commit (--agent, --verify, --max-attempts, --budget)`,
     `  runs                         runs v2 e seus estados (queued…done|failed)`,
@@ -879,6 +880,13 @@ async function openLogs(): Promise<{ reader: import("./logs.js").LogReader; clos
   return { reader: new LogReader(() => gateway.client(config.servidor), config), close: () => gateway.close() };
 }
 
+/** Sem terminal interativo, o estado das conexões em texto. */
+async function printConnections(): Promise<void> {
+  const { checkAll } = await import("./connections/catalog.js");
+  const { connectionReport } = await import("./connections/report.js");
+  console.log(connectionReport(await checkAll()));
+}
+
 /** O destino de quem abre o harness: o dashboard TUI (ou o board estático sem TTY). */
 async function openDashboard(): Promise<void> {
   if (process.stdout.isTTY) {
@@ -1031,31 +1039,11 @@ async function main() {
       !["--provider", "--model", "--epic", "--k", "--agent", "--verify", "--max-attempts", "--budget", "--message", "--allow", "--harness", "--nivel", "--desde", "--texto", "--limite", "--filtro"].includes(rest[i - 1]),
   );
 
-  // Sem comando: wizard primeiro (só o ESSENCIAL — uma IA + o board),
-  // depois cai no dashboard TUI. Pendência opcional (outra IA) não
-  // segura a entrada: vira uma linha de aviso.
+  // Sem comando: o painel. Sem o essencial (uma IA e o quadro), as conexões vêm antes.
   if (!cmd) {
-    const { connectionStatus, essentialsOk, readyLocally, runConnectWizard } = await import("./connect.js");
-    if (process.stdin.isTTY && (await readyLocally())) return openDashboard();
-    const { withSplash } = await import("./ascii.js");
-    const { loadConfig } = await import("./config.js");
-    const items = await withSplash("verificando conexões…", async () => connectionStatus(await loadConfig()));
-    if (!essentialsOk(items) && !process.stdin.isTTY) {
-      const { renderStatus } = await import("./connect.js");
-      console.log(renderStatus(items));
-      console.log("\nFalta o essencial (uma IA + o board). Num terminal interativo, rode: gaqno-harness connect");
-      return;
-    }
-    if (!essentialsOk(items)) {
-      await runConnectWizard();
-    } else {
-      const optional = items.filter((i) => !i.ok);
-      console.log(
-        optional.length
-          ? `Conexões essenciais ok. Opcionais pendentes: ${optional.map((i) => i.label).join(", ")} — resolva com: gaqno-harness connect`
-          : "Tudo conectado.",
-      );
-    }
+    const { readyLocally } = await import("./connections/catalog.js");
+    if (!process.stdin.isTTY) return printConnections();
+    if (!(await readyLocally())) await (await import("./tui/connect/app.js")).runConnect({ leaveLabel: "abrir o painel" });
     await openDashboard();
     return;
   }
@@ -1475,8 +1463,8 @@ async function main() {
       break;
     }
     case "connect": {
-      const { runConnectWizard } = await import("./connect.js");
-      await runConnectWizard();
+      if (!process.stdin.isTTY) return printConnections();
+      await (await import("./tui/connect/app.js")).runConnect({ leaveLabel: "sair" });
       break;
     }
     case "tracker": {

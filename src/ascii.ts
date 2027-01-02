@@ -1,28 +1,19 @@
-import { accent, bold, dim, gradientText } from "./theme.js";
+import { accent, dim, muted } from "./theme.js";
 import { SPINNER } from "./tui.js";
+import { compactLogoLines, LOGO_WIDTH, logoLines } from "./tui/logo.js";
 
 /**
- * Arte e movimento do terminal: logo ASCII, tela de loading (splash)
- * e spinner de operação. Tudo em stderr ou na TUI — o stdout dos
- * comandos continua limpo pra pipe.
+ * Movimento do terminal: tela de loading (splash) e spinner de operação.
+ * Tudo em stderr ou na TUI: o stdout dos comandos continua limpo pra pipe.
  */
-// Logo em ASCII puro (sem box-drawing): fonte de terminal que não tem
-// os glifos ╗/╔/═ renderiza o logo como blocos sólidos — ilegível.
-// Estas letras usam só caracteres que qualquer fonte monospace tem.
-export const LOGO = [
-  "  ____    _     ___   _   _   ___  ",
-  " / ___|  / \\   / _ \\ | \\ | | / _ \\ ",
-  "| |  _  / _ \\ | | | ||  \\| || | | |",
-  "| |_| |/ ___ \\| |_| || |\\  || |_| |",
-  " \\____/_/   \\_\\\\__\\_\\|_| \\_| \\___/ ",
-].join("\n");
+export const TAGLINE = "o fluxo do office em CLI";
 
-export const TAGLINE = "H A R N E S S · o fluxo do office em CLI";
+/** O brilho atravessa o logo e some por um tempo antes de voltar. */
+const SHINE_CYCLE = 44;
 
-export function splashFrame(frame: number, label: string): string {
-  const spin = SPINNER[frame % SPINNER.length];
-  const logo = LOGO.split("\n").map((line) => gradientText(line, frame)).join("\n");
-  return `\n${logo}\n\n  ${bold(TAGLINE)}\n\n  ${accent(spin)} ${dim(label)}`;
+export function splashFrame(frame: number, label: string, columns = process.stdout.columns || 80): string {
+  const logo = columns > LOGO_WIDTH ? logoLines : compactLogoLines;
+  return `\n${logo(frame % SHINE_CYCLE).join("\n")}\n\n ${muted(TAGLINE)}\n\n ${accent(SPINNER[frame % SPINNER.length])} ${dim(label)}`;
 }
 
 /**

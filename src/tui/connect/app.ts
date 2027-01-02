@@ -1,0 +1,120 @@
+import { emitKeypressEvents } from "node:readline";
+import { CONNECTIONS } from "../../connections/catalog.js";
+import type { Connection, Step, Terminal } from "../../connections/types.js";
+import { normalizeKey } from "../state.js";
+import { applyConnectKey, initialConnectState, isBusy, selectedRow, updateRow, type ConnectRow, type ConnectState, type Intent } from "./state.js";
+import { ProcessTerminal } from "./terminal.js";
+import { renderConnect } from "./view.js";
+
+const ENTER_SCREEN = "\x1b[?1049h\x1b[?25l\x1b[?7l";
+const LEAVE_SCREEN = "\x1b[?7h\x1b[?25h\x1b[?1049l";
+const FRAME_MS = 90;
+
+interface ConnectOptions {
+  /** O que acontece ao sair, na voz da tela: "abrir o painel", "sair". */
+  leaveLabel: string;
+  connections?: Connection[];
+  terminal?: Terminal;
+}
+
+/** O assistente de conexão: liga as teclas aos passos e redesenha. As regras moram em state, o desenho em view. */
+class ConnectApp {
+  private state: ConnectState;
+  private frame = 0;
+  private timer?: NodeJS.Timeout;
+  private finish: () => void = () => {};
+
+  constructor(
+    private readonly leaveLabel: string,
+    connections: Connection[],
+    private readonly terminal: Terminal,
+  ) {
+    this.state = initialConnectState(connections);
+  }
+
+  async run(): Promise<void> {
+    const left = new Promise<void>((resolve) => (this.finish = resolve));
+    emitKeypressEvents(process.stdin);
+    this.open();
+    this.checkAll();
+    await left;
+    this.close();
+  }
+
+  private open(): void {
+    process.stdout.write(ENTER_SCREEN);
+    process.stdin.setRawMode?.(true);
+    process.stdin.resume().on("keypress", this.onKey);
+    process.stdout.on("resize", this.draw);
+    this.timer = setInterval(() => isBusy(this.state) && this.draw(), FRAME_MS);
+    this.draw();
+  }
+
+  private close(): void {
+    clearInterval(this.timer);
+    this.timer = undefined; // verificação que termina depois de sair não redesenha
+    process.stdout.off("resize", this.draw);
+    process.stdin.off("keypress", this.onKey).pause();
+    process.stdin.setRawMode?.(false);
+    process.stdout.write(LEAVE_SCREEN);
+  }
+
+  private readonly draw = (): void => {
+    const size = { width: process.stdout.columns || 100, height: process.stdout.rows || 30 };
+    const screen = renderConnect(this.state, this.frame++, size, this.leaveLabel);
+    process.stdout.write(`\x1b[H${screen.split("\n").join("\x1b[K\n")}\x1b[K\x1b[J`);
+  };
+
+  private update(state: ConnectState): void {
+    this.state = state;
+    if (this.timer) this.draw();
+  }
+
+  private readonly onKey = (sequence: string | undefined, key: { sequence?: string; name?: string; ctrl?: boolean } = {}): void => {
+    const { state, intent } = applyConnectKey(this.state, normalizeKey(key.sequence ?? sequence ?? "", key));
+    this.update(state);
+    if (intent) this.fulfil(intent);
+  };
+
+  private fulfil(intent: Intent): void {
+    const row = selectedRow(this.state);
+    if (intent.type === "step") void this.takeStep(row, intent.step);
+    if (intent.type === "test") void this.test(row);
+    if (intent.type === "refresh") this.checkAll();
+    if (intent.type === "leave") this.finish();
+    if (intent.type === "quit") {
+      this.close();
+      process.kill(process.pid, "SIGINT"); // o harness encerra em ordem, como em qualquer tela
+    }
+  }
+
+  private checkAll(): void {
+    for (const { connection } of this.state.rows) void this.check(connection);
+  }
+
+  private async check(connection: Connection): Promise<void> {
+    this.update(updateRow(this.state, connection.id, { health: undefined, test: undefined }));
+    const health = await connection.check().catch((err: Error) => ({ state: "offline" as const, detail: err.message }));
+    this.update(updateRow(this.state, connection.id, { health }));
+  }
+
+  /** Entrega o terminal ao passo e volta com a conexão verificada de novo. */
+  private async takeStep({ connection }: ConnectRow, step: Step): Promise<void> {
+    this.close();
+    this.terminal.say(`\n${connection.label}: ${step.label}\n`);
+    const error = await step.run(this.terminal).then(() => undefined, (err: Error) => err.message);
+    if (error) await this.terminal.ask(`\n✗ ${error}\nEnter volta para as conexões.`);
+    this.open();
+    this.update({ ...this.state, error });
+    await this.check(connection);
+  }
+
+  private async test({ connection }: ConnectRow): Promise<void> {
+    if (!connection.test) return;
+    this.update(updateRow(this.state, connection.id, { test: { state: "running", detail: "" } }));
+    const test = await connection.test().then((detail) => ({ state: "ok" as const, detail }), (err: Error) => ({ state: "failed" as const, detail: err.message }));
+    this.update(updateRow(this.state, connection.id, { test }));
+  }
+}
+
+export const runConnect = ({ leaveLabel, connections = CONNECTIONS, terminal = new ProcessTerminal() }: ConnectOptions): Promise<void> => new ConnectApp(leaveLabel, connections, terminal).run();

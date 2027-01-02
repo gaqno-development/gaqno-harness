@@ -2,8 +2,9 @@ import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyConfigToEnv, loadConfig, saveConfig } from "../src/config.js";
-import { validateJira, validateOpenRouterKey } from "../src/connect.js";
+import { applyConfigToEnv, loadConfig, rememberConfig, saveConfig } from "../src/config.js";
+import { validateJira } from "../src/connections/board.js";
+import { validateOpenRouterKey } from "../src/connections/models.js";
 
 describe("config", () => {
   it("salva com 0600, relê e o ambiente vence o arquivo", async () => {
@@ -20,6 +21,15 @@ describe("config", () => {
     expect(process.env.OPENROUTER_API_KEY).toBe("sk-file");
     expect(process.env.JIRA_EMAIL).toBe("env@wins.c");
     expect(process.env.JIRA_API_TOKEN).toBe("t");
+  });
+
+  it("o que a pessoa acabou de informar vale na hora, mesmo com outro valor no ambiente", async () => {
+    const path = join(await mkdtemp(join(tmpdir(), "harness-cfg-")), "config.json");
+    vi.stubEnv("HARNESS_OPENCODE_MODEL", "antigo/modelo");
+    await rememberConfig({ opencode: { model: "novo/modelo" } }, path);
+    expect(process.env.HARNESS_OPENCODE_MODEL).toBe("novo/modelo");
+    expect((await loadConfig(path)).opencode?.model).toBe("novo/modelo");
+    vi.unstubAllEnvs();
   });
 
   afterEach(() => {

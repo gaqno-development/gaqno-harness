@@ -70,12 +70,32 @@ export function sparkline(values: number[]): string {
   return values.map((v) => SPARKS[Math.min(7, Math.floor((v / max) * 7.99))]).join("");
 }
 
-const GRADIENT_STOPS = [27, 33, 39, 45, 51, 45, 39, 33];
+type Rgb = [number, number, number];
+/** As pontas do gradiente são o `accent` e o `accentSoft`: o logo usa as cores do resto da tela. */
+const BRAND: Rgb = [0, 95, 255];
+const BRAND_SOFT: Rgb = [95, 175, 255];
+const SHINE: Rgb = [215, 235, 255];
+/** Os mesmos tons para terminal de 256 cores. */
+const BRAND_256 = [27, 33, 75];
+const SHINE_256 = 153;
+const SHINE_RADIUS = 3;
 
-/** Texto com gradiente da marca (azul → ciano), deslocado por `shift` para andar; sem cor, devolve o texto puro. */
-export function gradientText(text: string, shift = 0): string {
+const trueColor = (): boolean => /truecolor|24bit/i.test(process.env.COLORTERM ?? "");
+const mix = (from: Rgb, to: Rgb, amount: number): Rgb => from.map((v, i) => Math.round(v + (to[i] - v) * amount)) as Rgb;
+
+/** A cor de um ponto do gradiente: `at` e `glow` vão de 0 a 1. */
+function gradientCode(at: number, glow: number): string {
+  if (trueColor()) return `38;2;${mix(mix(BRAND, BRAND_SOFT, at), SHINE, glow).join(";")}`;
+  return `38;5;${glow > 0.5 ? SHINE_256 : BRAND_256[Math.min(BRAND_256.length - 1, Math.floor(at * BRAND_256.length))]}`;
+}
+
+/** Texto com o azul da marca clareando uma única vez, da esquerda para a direita. `shine` é a coluna do brilho. */
+export function gradientText(text: string, shine?: number): string {
   if (!enabled) return text;
-  return [...text].map((ch, i) => (ch === " " ? ch : `\x1b[38;5;${GRADIENT_STOPS[(i + shift) % GRADIENT_STOPS.length]}m${ch}`)).join("") + "\x1b[0m";
+  const chars = [...text];
+  const last = Math.max(1, chars.length - 1);
+  const glowAt = (i: number) => (shine === undefined ? 0 : Math.max(0, 1 - Math.abs(i - shine) / SHINE_RADIUS));
+  return chars.map((ch, i) => (ch === " " ? ch : `\x1b[${gradientCode(i / last, glowAt(i))}m${ch}`)).join("") + "\x1b[0m";
 }
 
 /** Barra de uso (RAM): verde < 70%, âmbar < 90%, vermelho acima. */

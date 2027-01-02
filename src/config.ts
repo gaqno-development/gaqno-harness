@@ -11,6 +11,8 @@ import { dirname, join } from "node:path";
 export interface HarnessConfig {
   openrouterApiKey?: string;
   ollama?: { host: string; model: string };
+  /** Modelo do OpenCode (provedor/modelo) para quem não declara um. */
+  opencode?: { model: string };
   jira?: { baseUrl: string; email: string; apiToken: string };
   github?: { token?: string; owner: string; ownerType: "org" | "user"; projectNumber: number };
   /** Board ativo: qual BoardProvider o harness usa (jira | github). */
@@ -38,16 +40,19 @@ export async function saveConfig(partial: HarnessConfig, path: string = CONFIG_P
 
 /** Preenche o ambiente com o que estiver no arquivo e faltar no ambiente (ambiente sempre vence). */
 export async function applyConfigToEnv(path: string = CONFIG_PATH): Promise<void> {
-  const cfg = await loadConfig(path);
+  exportConfig(await loadConfig(path), (name) => !process.env[name]);
+}
+
+/** Salva o que a pessoa acabou de informar e passa a valer já, mesmo que o ambiente tivesse outro valor. */
+export async function rememberConfig(partial: HarnessConfig, path: string = CONFIG_PATH): Promise<void> {
+  await saveConfig(partial, path);
+  exportConfig(partial, () => true);
+}
+
+function exportConfig(cfg: HarnessConfig, wanted: (name: string) => boolean): void {
   learnSecrets(cfg.openrouterApiKey, cfg.jira?.apiToken, cfg.github?.token);
-  if (cfg.openrouterApiKey && !process.env.OPENROUTER_API_KEY) setOwnEnv("OPENROUTER_API_KEY", cfg.openrouterApiKey);
-  if (cfg.ollama) {
-    if (!process.env.OLLAMA_HOST) process.env.OLLAMA_HOST = cfg.ollama.host;
-    if (!process.env.OLLAMA_MODEL) process.env.OLLAMA_MODEL = cfg.ollama.model;
-  }
-  if (cfg.jira) {
-    if (!process.env.JIRA_BASE_URL) setOwnEnv("JIRA_BASE_URL", cfg.jira.baseUrl);
-    if (!process.env.JIRA_EMAIL) setOwnEnv("JIRA_EMAIL", cfg.jira.email);
-    if (!process.env.JIRA_API_TOKEN) setOwnEnv("JIRA_API_TOKEN", cfg.jira.apiToken);
-  }
+  const own = { OPENROUTER_API_KEY: cfg.openrouterApiKey, JIRA_BASE_URL: cfg.jira?.baseUrl, JIRA_EMAIL: cfg.jira?.email, JIRA_API_TOKEN: cfg.jira?.apiToken };
+  const shared = { OLLAMA_HOST: cfg.ollama?.host, OLLAMA_MODEL: cfg.ollama?.model, HARNESS_OPENCODE_MODEL: cfg.opencode?.model };
+  for (const [name, value] of Object.entries(own)) if (value && wanted(name)) setOwnEnv(name, value);
+  for (const [name, value] of Object.entries(shared)) if (value && wanted(name)) process.env[name] = value;
 }

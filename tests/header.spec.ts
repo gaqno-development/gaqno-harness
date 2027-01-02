@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { visibleWidth } from "../src/theme.js";
 import { initialTuiState, measurePanel, renderTui, type TuiData } from "../src/tui.js";
-import { LOGO_ROWS } from "../src/tui/header.js";
+import { LOGO_ROWS } from "../src/tui/logo.js";
 import { TABS } from "../src/tui/tabs.js";
 import type { RunRecord } from "../src/types.js";
 

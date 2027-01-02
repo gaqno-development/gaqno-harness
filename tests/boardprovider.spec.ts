@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseBoardChoice, statusFromJiraCategory, statusFromName } from "../src/boardprovider.js";
+import { statusFromJiraCategory, statusFromName } from "../src/boardprovider.js";
 import { GitHubBoardProvider, validateGitHub } from "../src/github.js";
 
 describe("mapeamento pro status canônico", () => {
@@ -17,13 +17,6 @@ describe("mapeamento pro status canônico", () => {
     expect(statusFromName("Concluído")).toBe("done");
     expect(statusFromName("In Review")).toBe("review");
     expect(statusFromName("Todo")).toBe("todo");
-  });
-  it("a escolha do wizard aceita número, nome ou Enter (manter)", () => {
-    expect(parseBoardChoice("1")).toBe("jira");
-    expect(parseBoardChoice("GitHub Projects")).toBe("github");
-    expect(parseBoardChoice("3")).toBe("linear");
-    expect(parseBoardChoice("", "github")).toBe("github");
-    expect(parseBoardChoice("")).toBeNull();
   });
 });
 
