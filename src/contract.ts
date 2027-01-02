@@ -21,6 +21,7 @@ export interface HarnessRun {
   runId: string;
   itemKey: string;
   title: string;
+  agent?: string;
   state: HarnessState;
   attempt: number;
   maxAttempts: number;

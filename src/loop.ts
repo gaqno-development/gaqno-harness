@@ -63,13 +63,14 @@ function budgetHit(run: HarnessRun): string | null {
 }
 
 export async function runWork(
-  input: { itemKey: string; title: string; maxAttempts?: number; budgetTokens?: number },
+  input: { itemKey: string; title: string; agent?: string; maxAttempts?: number; budgetTokens?: number },
   deps: WorkDeps,
 ): Promise<HarnessRun> {
   let run: HarnessRun = {
     runId: `${new Date().toISOString().replace(/[:.]/g, "-")}-${input.itemKey.replace(/[^\w-]/g, "_")}`,
     itemKey: input.itemKey,
     title: input.title,
+    ...(input.agent ? { agent: input.agent } : {}),
     state: "queued",
     attempt: 0,
     maxAttempts: input.maxAttempts ?? 3,

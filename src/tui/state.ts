@@ -1,4 +1,4 @@
-import { retryRequest, type AttentionItem } from "./attention.js";
+import { approvalTarget, retryRequest, type AttentionItem } from "./attention.js";
 import { slashCommand } from "./complete.js";
 import type { Ideia } from "../ideias.js";
 import type { Question } from "../questions.js";
@@ -119,6 +119,7 @@ export interface KeyContext {
   attentionKeys?: (string | undefined)[];
   attentionApprovals?: (string | undefined)[];
   attentionQuestions?: (Question | undefined)[];
+  approvals?: AttentionItem[];
   attentionFailures?: (AttentionItem | undefined)[];
   attentionScroll?: { id?: string; scroll: ScrollState };
   ideias?: Ideia[];
@@ -596,6 +597,21 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     case "S":
       next.sortDir = next.sortDir === 1 ? -1 : 1;
       break;
+    case "a":
+    case "n": {
+      if (next.view !== "board") break;
+      const item = approvalTarget(ctx.approvals ?? [], epicKeys[next.selected]);
+      if (!item?.run || !item.epicKey) {
+        next.notice = "Nenhum run esperando a sua aprovação.";
+        break;
+      }
+      const action = key === "a" ? "approve" : "reject";
+      next.view = "detail";
+      next.detailKey = item.epicKey;
+      next.detailUi = { key: item.epicKey, tab: 2, runId: item.id, scroll: 0, prompt: { action, run: item.run, stage: action === "approve" ? "confirm" : "reason", reason: "" } };
+      refresh = true;
+      break;
+    }
     case "r":
       refresh = true;
       break;

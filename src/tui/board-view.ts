@@ -7,8 +7,8 @@ import { accent, bold, dim, gradientText, muted, padEndVisible, progressBarColor
 import type { RunRecord } from "../types.js";
 import { latestLimits, providerUsage, renderProviderSparks, renderProviderUsage } from "../usage.js";
 import { timelineLines } from "../deliveries.js";
-import { attentionItems } from "./attention.js";
-import { fmtActivity, PULSE, SPINNER } from "./format.js";
+import { approvalQueue, approvalTarget, attentionItems, type AttentionItem } from "./attention.js";
+import { fmtActivity, fmtAge, PULSE, SPINNER } from "./format.js";
 import { dockLines, workingLine } from "./dock.js";
 import { epicPreview } from "./epic-preview.js";
 import { header, roomyHeader } from "./header.js";
@@ -113,12 +113,26 @@ function fitColumns(width: number): { columns: Column[]; nameWidth: number } {
 
 const cell = (text: string, width: number): string => padEndVisible(clip(text, Math.max(0, width - 1)), width);
 
-const SHORT_HELP = ["Tab: próxima aba", "Enter: abrir", "c: cobrar", "i: conversa com o Maestro", "/: menu", ": comando exato", "g: atenção", "+/-: prioridade", "h: tirar da lista", "s: ordenar", "?: ajuda", "q: sair"];
+const SHORT_HELP = ["Tab: próxima aba", "Enter: abrir", "c: cobrar", "i: conversa com o Maestro", "/: menu", ": comando exato", "g: atenção", "a/n: aprovar/recusar", "+/-: prioridade", "h: tirar da lista", "s: ordenar", "?: ajuda", "q: sair"];
 
 const MIN_TABLE = 3;
 const PREVIEW_ROOM = 13;
 const TIMELINE_MAX = 40;
 const ATTENTION_MAX = 4;
+const APPROVAL_MAX = 5;
+
+function approvalLines(queue: AttentionItem[], target: AttentionItem | undefined, now: number, width: number): string[] {
+  if (!queue.length) return [];
+  const rest = queue.length - APPROVAL_MAX;
+  return [
+    clip(`${accent("ESPERANDO A SUA APROVAÇÃO")} ${muted(`(${queue.length}) · a: aprovar · n: recusar · vale o ❯ (o do épico escolhido, senão o mais antigo)`)}`, width),
+    ...queue.slice(0, APPROVAL_MAX).map((i) => {
+      const row = `${i === target ? "❯" : " "} ${cell(bold(i.epicKey ?? ""), KEY_WIDTH)}${cell(i.card ?? "—", KEY_WIDTH)}${cell(i.agent ?? "—", 14)}${cell(fmtAge(now - Date.parse(i.since)), 10)}${oneLine(i.title)}`;
+      return clip(i === target ? selectedStyle(row) : row, width);
+    }),
+    ...(rest > 0 ? [muted(`  +${rest} na aba Atenção (g)`)] : []),
+  ];
+}
 
 export function renderBoardView(data: TuiData, state: TuiState, now: number, width = 100, height = Infinity): string {
   const { records, commits } = data;
@@ -160,6 +174,8 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   if (summarized) masthead.push(renderProviderSparks(records, now, data.budgets, inner));
   const quadros = boardsLine(data, state);
   if (quadros && height >= 16) masthead.push(clip(quadros, inner));
+  const approvals = approvalQueue(attention);
+  masthead.push(...approvalLines(approvals, approvalTarget(approvals, rows[selected]?.key), now, inner));
 
   const reserved = Math.max(MIN_TABLE, Math.min(rows.length + 1, Math.floor(Math.min(height, 200) / 3)));
   const dock = dockLines(state, spin, inner, wrapItems(data.boards?.length ? [...SHORT_HELP.slice(0, 2), "b: quadro", ...SHORT_HELP.slice(2)] : SHORT_HELP, inner), Math.max(1, height - masthead.length - reserved), Math.max(3, Math.min(10, Math.floor(height / 3))), workingLine(data, now));

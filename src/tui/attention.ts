@@ -26,6 +26,9 @@ export interface AttentionItem {
   text?: string;
   task?: string;
   since: string;
+  card?: string;
+  agent?: string;
+  run?: HarnessRun;
 }
 
 const isRecent = (iso: string, now: number) => now - Date.parse(iso) <= FAILURE_WINDOW_MS;
@@ -33,6 +36,11 @@ const isStuckV2 = (r: HarnessRun, now: number) => ACTIVE_V2.has(r.state) && now 
 const endedAt = (r: RunRecord) => r.updatedAt ?? r.startedAt;
 
 const targetOf = (r: RunRecord) => r.card ?? r.epic;
+
+const REJECTED = "rejeitado no Approval Gate";
+
+const epicOfItem = (itemKey: string, epics: TuiData["epics"]): string =>
+  (epics ?? []).find((e) => e.epic.key === itemKey || [...(e.children ?? []), ...(e.open ?? [])].some((c) => c.key === itemKey))?.epic.key ?? itemKey;
 
 const solved = (failed: RunRecord, records: RunRecord[]): boolean =>
   targetOf(failed) !== undefined && records.some((r) => r.agent === failed.agent && targetOf(r) === targetOf(failed) && r.startedAt > failed.startedAt && runOutcome(r) === "ok");
@@ -44,12 +52,17 @@ export function boardV2Runs(runs: HarnessRun[], now: number, recent = 10): Harne
   return runs.filter((r, i) => i < recent || r.state === "waiting_approval" || ACTIVE_V2.has(r.state) || (r.state === "failed" && isRecent(r.updatedAt, now)));
 }
 
-export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "questions" | "permissions" | "dismissed">, now: number): AttentionItem[] {
+export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "questions" | "permissions" | "dismissed"> & Partial<Pick<TuiData, "epics">>, now: number): AttentionItem[] {
   const v2 = data.v2runs ?? [];
   const fromV2 = (kind: AttentionItem["kind"], r: HarnessRun, detail: string): AttentionItem => ({ kind, id: r.runId, epicKey: r.itemKey, title: r.title, detail, since: r.updatedAt });
   const fromRun = (kind: AttentionItem["kind"], r: RunRecord, detail: string): AttentionItem => ({ kind, id: r.id, epicKey: r.epic, title: runTitle(r, data.records), detail: `${r.agent} via ${r.provider} · ${detail}`, text: kind === "failure" ? lastMessage(r.output, Infinity) : undefined, task: kind === "failure" ? r.task : undefined, since: endedAt(r) });
   const oldestFirst = (a: AttentionItem, b: AttentionItem) => a.since.localeCompare(b.since);
-  const approvals = v2.filter((r) => r.state === "waiting_approval").map((r) => fromV2("approval", r, "pipeline v2 · espera a sua aprovação"));
+  const approvals = v2
+    .filter((r) => r.state === "waiting_approval")
+    .map((r): AttentionItem => {
+      const epicKey = epicOfItem(r.itemKey, data.epics);
+      return { ...fromV2("approval", r, `${r.agent ?? "pipeline v2"} · espera a sua aprovação`), epicKey, card: epicKey === r.itemKey ? undefined : r.itemKey, agent: r.agent, run: r };
+    });
   const stuck = [
     ...data.records.filter((r) => ["stuck", "orphan"].includes(heartbeat(r, now).level)).map((r) => fromRun("stuck", r, heartbeatLabel(r, now))),
     ...v2.filter((r) => isStuckV2(r, now)).map((r) => fromV2("stuck", r, `pipeline v2 · parado em ${r.state}`)),
@@ -58,7 +71,7 @@ export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "quest
   const seen = new Set(data.dismissed);
   const failures = [
     ...data.records.filter((r) => runOutcome(r) === "failed" && !(r.retry && r.retry.at > now) && !resumed.has(r.id) && !solved(r, data.records) && isRecent(endedAt(r), now)).map((r) => fromRun("failure", r, lastMessage(r.output) || `exit ${r.exitCode}`)),
-    ...v2.filter((r) => r.state === "failed" && isRecent(r.updatedAt, now)).map((r) => fromV2("failure", r, `pipeline v2 · tentativa ${r.attempt}/${r.maxAttempts}`)),
+    ...v2.filter((r) => r.state === "failed" && r.error !== REJECTED && isRecent(r.updatedAt, now)).map((r) => fromV2("failure", r, `pipeline v2 · tentativa ${r.attempt}/${r.maxAttempts}`)),
   ].filter((item) => !seen.has(item.id));
   const permissions = (data.permissions ?? []).map((p): AttentionItem => ({ kind: "permission", id: p.key, epicKey: p.epic, title: `${p.agent} pede para usar ${p.toolName}`, detail: p.description || "Enter mostra o pedido inteiro", text: p.description, since: p.since }));
   const questions = (data.questions ?? []).map((q): AttentionItem => ({ kind: "question", id: q.id, epicKey: q.key, title: q.text, text: q.text, detail: "s: sim · n: não · Enter: escrever a resposta", since: q.ts }));
@@ -73,6 +86,11 @@ export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "quest
   );
   return [...permissions, ...questions.sort(oldestFirst), ...approvals.sort(oldestFirst), ...stuck.sort(oldestFirst), ...failures.sort(oldestFirst).reverse(), ...quota];
 }
+
+export const approvalQueue = (items: AttentionItem[]): AttentionItem[] => items.filter((i) => i.kind === "approval");
+
+export const approvalTarget = (queue: AttentionItem[], selectedEpic: string | undefined): AttentionItem | undefined =>
+  queue.find((i) => i.epicKey === selectedEpic) ?? queue[0];
 
 export function cancelTargets(records: RunRecord[], epicKey: string | undefined, now: number): CancelTarget[] {
   return records
