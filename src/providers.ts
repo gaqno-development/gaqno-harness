@@ -1,6 +1,8 @@
 import { agentEnv } from "./secrets.js";
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { constants, readFileSync } from "node:fs";
+import { access } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { LIVE_ARGS, LiveSession } from "./live.js";
 import { isStopping, processStart, supervise } from "./children.js";
 import { parseCpuTicks, parseVmHwmKb } from "./sysinfo.js";
@@ -74,12 +76,9 @@ export function spawnCapture(cmd: string, args: string[], cwd: string, timeoutMs
 }
 
 async function which(cmd: string): Promise<boolean> {
-  try {
-    const { code } = await spawnCapture("which", [cmd], process.cwd(), 5_000);
-    return code === 0;
-  } catch {
-    return false;
-  }
+  const folders = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
+  const found = await Promise.all(folders.map((folder) => access(join(folder, cmd), constants.X_OK).then(() => true, () => false)));
+  return found.includes(true);
 }
 
 /** O mesmo processo com o stdin aberto e ligado à sessão viva; o tempo esperando a pessoa não conta no limite. */
@@ -170,7 +169,8 @@ export const codexProvider: Provider = {
   },
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
     const started = Date.now();
-    const args = ["exec", ...(input.takeover ? await codexSandbox(input.cwd) : []), ...(input.mcp?.gateway ? codexGatewayArgs(input.mcp.gateway) : []), ...(input.model ? ["--model", input.model] : [])];
+    // A pasta de trabalho pode juntar vários repositórios sem ser um: sem a opção, o Codex a recusa. O sandbox continua o mesmo.
+    const args = ["exec", "--skip-git-repo-check", ...(input.takeover ? await codexSandbox(input.cwd) : []), ...(input.mcp?.gateway ? codexGatewayArgs(input.mcp.gateway) : []), ...(input.model ? ["--model", input.model] : [])];
     if (input.resume) args.push("resume", "--json", "--", input.resume, input.prompt);
     else args.push("--json", "--", input.prompt);
     const feed = streamFeed(input, codexParser());

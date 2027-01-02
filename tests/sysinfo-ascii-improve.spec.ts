@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { LOGO, splashFrame } from "../src/ascii.js";
+import { splashFrame } from "../src/ascii.js";
+import { compactLogoLines, logoLines } from "../src/tui/logo.js";
 import { parseChoice, parseVariants, replaceAgentBody } from "../src/improve.js";
 import { cpuRatio, machineLine, machineText, parseCpuTicks, parseVmHwmKb, ramBar, resourcesLabel, sumResources } from "../src/sysinfo.js";
 
@@ -42,12 +43,13 @@ describe("sysinfo", () => {
 });
 
 describe("ascii", () => {
-  it("o logo é ASCII puro (qualquer fonte renderiza) e o splash traz logo + spinner + rótulo", () => {
-    expect(LOGO.split("\n")).toHaveLength(5);
-    expect(/^[\x20-\x7e\n]+$/.test(LOGO)).toBe(true);
-    const frame = splashFrame(0, "carregando…");
-    expect(frame).toContain("H A R N E S S");
-    expect(frame).toContain("carregando…");
+  it("a abertura usa o mesmo logo do painel, com a versão curta em terminal estreito", () => {
+    const wide = splashFrame(0, "carregando…", 120);
+    for (const line of logoLines()) expect(wide).toContain(line);
+    expect(wide).toContain("carregando…");
+    const narrow = splashFrame(0, "carregando…", 40);
+    expect(narrow).toContain(compactLogoLines()[0]);
+    expect(Math.max(...narrow.split("\n").map((line) => line.length))).toBeLessThanOrEqual(40);
   });
 });
 

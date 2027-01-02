@@ -42,7 +42,7 @@ node dist/cli.js tracker         # status da integração com o Jira
 node dist/cli.js tracker epic GAQ-123   # épico e issues filhas, ao vivo no Jira
 node dist/cli.js epics           # épicos em andamento associados a você, ao vivo no Jira
 node dist/cli.js scrum           # cards que ficaram atrás do trabalho, com a prova (só lê)
-node dist/cli.js connect         # wizard: valida e salva OpenRouter e Jira
+node dist/cli.js connect         # conexões: instala, entra na conta, testa e escolhe modelo de cada provedor
 node dist/cli.js improve dev "tarefa" --k 2   # loop de melhoria do prompt (Harness²)
 ```
 
@@ -50,7 +50,7 @@ O board abre com tela de loading (logo ASCII + spinner), mostra CPU/RAM da máqu
 
 ## Tudo dentro da TUI
 
-O dashboard é a casa: você não sai do programa pra rodar comando nenhum. Aperte **`:`** e digite qualquer comando do harness (`roster`, `preset install exemplos`, `agents`, `dispatch dev "tarefa" --epic X`, `work`, `approve <runId>`…) — ele roda ali mesmo e a saída abre no painel console; `Esc` volta pro board. O `connect` é a única exceção de forma: por ser um wizard interativo, ele assume o terminal com a TUI suspensa e devolve ao terminar. A tecla **`i`** continua sendo a conversa com o Maestro.
+O dashboard é a casa: você não sai do programa pra rodar comando nenhum. Aperte **`:`** e digite qualquer comando do harness (`roster`, `preset install exemplos`, `agents`, `dispatch dev "tarefa" --epic X`, `work`, `approve <runId>`…) — ele roda ali mesmo e a saída abre no painel console; `Esc` volta pro board. O `connect` é a única exceção de forma: por ser uma tela própria, ele assume o terminal com a TUI suspensa e devolve ao terminar. A tecla **`i`** continua sendo a conversa com o Maestro.
 
 **Tab** alterna entre o board e as **sessões**: em cima, a transcrição aberta (mensagens, ferramentas, thinking) acompanhando ao vivo; embaixo, o input e a lista com o `main` (Maestro), os agentes e os subagentes deles. **↓** com o input vazio desce para a lista, **Enter** abre, **Esc** volta ao main, **PgUp/PgDn** rolam. Escrever num agente terminado continua a conversa dele (Claude Code); em execução, a tela avisa que ainda não aceita mensagem. A transcrição fica em `.harness/runs/<id>.jsonl`, com permissão 0600.
 

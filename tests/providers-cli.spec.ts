@@ -2,10 +2,10 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { essentialsOk } from "../src/connect.js";
+import { missingEssentials } from "../src/connections/catalog.js";
 import { pickProvider } from "../src/failover.js";
 import { opencodeConfig } from "../src/mcp.js";
-import { antigravityProvider, claudeCodeProvider, opencodeProvider, PROVIDERS } from "../src/providers.js";
+import { antigravityProvider, claudeCodeProvider, codexProvider, opencodeProvider, PROVIDERS } from "../src/providers.js";
 import { saysNoQuota } from "../src/retry.js";
 import { antigravityParser, opencodeParser, type TranscriptEvent } from "../src/transcript.js";
 import type { ProviderRunInput, RunRecord } from "../src/types.js";
@@ -110,5 +110,14 @@ it("os dois assumem quando a cota acaba, na ordem, e contam como IA conectada", 
   const pick = (...without: string[]) => pickProvider(claudeCodeProvider, { providers, records: without.map(out), now }).then((p) => p?.id);
   expect(await pick("claude-code", "codex")).toBe("opencode");
   expect(await pick("claude-code", "codex", "opencode")).toBe("antigravity");
-  for (const id of ["opencode", "antigravity"]) expect(essentialsOk([{ id, label: id, ok: true, detail: "" }, { id: "board", label: "b", ok: true, detail: "" }])).toBe(true);
+  for (const id of ["opencode", "antigravity"]) expect(missingEssentials([{ connection: { id, label: id, group: "agent" }, health: { state: "ok", detail: "" } }])).toEqual(["o quadro"]);
+});
+
+it("Codex aceita uma pasta de trabalho que não é repositório", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "codex-"));
+  writeFileSync(join(dir, "codex"), '#!/bin/sh\necho "$@" > "$0.args"\n');
+  chmodSync(join(dir, "codex"), 0o755);
+  vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
+  await codexProvider.run({ prompt: "oi", cwd: dir });
+  expect(readFileSync(join(dir, "codex.args"), "utf8")).toContain("exec --skip-git-repo-check");
 });

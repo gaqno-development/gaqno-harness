@@ -93,16 +93,6 @@ export class JiraBoardProvider implements BoardProvider {
   }
 }
 
-/** Escolha do wizard: número ou nome → id do provedor (vazio = manter o atual). */
-export function parseBoardChoice(input: string, current?: string): string | null {
-  const v = input.trim().toLowerCase();
-  if (!v) return current ?? null;
-  if (v === "1" || v.startsWith("jira")) return "jira";
-  if (v === "2" || v.startsWith("git")) return "github";
-  if (v === "3" || v.startsWith("linear")) return "linear";
-  return null;
-}
-
 /** Cria o BoardProvider ativo a partir da config salva (+ ambiente, que vence). */
 export function createBoardProvider(cfg: HarnessConfig): BoardProvider | null {
   const active = cfg.board?.provider ?? (cfg.jira ? "jira" : cfg.github ? "github" : null);
