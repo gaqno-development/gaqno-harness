@@ -92,6 +92,7 @@ export async function runTui(
     /** Grava o modelo e o esforço de um agente. */
     onModel?: (request: ChoiceRequest) => Promise<void>;
     onHide?: (key: string, hidden: boolean) => Promise<string[]>;
+    onDismiss?: (ids: string[]) => Promise<string[]>;
     /** Os arquivos em que um agente mexeu, para a árvore do épico. */
     loadFiles?: (run: RunRecord) => Promise<AgentFiles>;
     /** Logs do Grafana com os filtros da aba, e os valores que cada filtro oferece. */
@@ -438,6 +439,7 @@ export async function runTui(
         attentionKeys: queue.map((item) => item.epicKey),
         attentionApprovals: queue.map((item) => (item.kind === "approval" ? item.id : undefined)),
         attentionQuestions: queue.map((item) => (item.kind === "question" ? data.questions?.find((q) => q.id === item.id) : undefined)),
+        attentionFailures: queue.map((item) => (item.kind === "failure" ? item : undefined)),
         attentionScroll: state.view === "attention" ? attentionScroll(data, state, Date.now(), size.cols, size.rows) : undefined,
         ideias: data.ideias,
         logs: data.logs,
@@ -477,6 +479,13 @@ export async function runTui(
         try {
           data = { ...data, priorities: await opts.onPriority(epic, level) };
           state = { ...state, notice: `${epic}: prioridade ${PRIORITY_NAME[level]}. ${level > 0 ? "Entra antes na próxima vaga." : level < 0 ? "Só entra quando não houver outro esperando." : "Entra pela ordem de chegada."}` };
+        } catch (err) {
+          state = { ...state, notice: `não gravei: ${(err as Error).message}` };
+        }
+      }
+      if (result.dismiss && opts?.onDismiss) {
+        try {
+          data = { ...data, dismissed: await opts.onDismiss(result.dismiss) };
         } catch (err) {
           state = { ...state, notice: `não gravei: ${(err as Error).message}` };
         }

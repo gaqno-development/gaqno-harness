@@ -120,8 +120,8 @@ export function buildMaestroContext(data: {
 export const MAX_DISPATCHES = 12;
 
 /** Os nomes que o despacho aceita: sem a lista, o modelo cita agente de plugin que o harness não roda. */
-export function agentsContext(names: string[]): string {
-  return `\n\nAGENTES QUE VOCÊ PODE DESPACHAR (só estes nomes valem; no máximo ${MAX_DISPATCHES} despachos por resposta): ${names.join(", ") || "nenhum, então não emita despacho e diga isso ao usuário"}.`;
+export function agentsContext(names: string[], notes: string[] = []): string {
+  return `\n\nAGENTES QUE VOCÊ PODE DESPACHAR (só estes nomes valem; no máximo ${MAX_DISPATCHES} despachos por resposta): ${names.join(", ") || "nenhum, então não emita despacho e diga isso ao usuário"}.${notes.map((note) => `\n- ${note}.`).join("")}`;
 }
 
 /**
