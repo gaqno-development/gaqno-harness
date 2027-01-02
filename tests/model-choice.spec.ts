@@ -25,6 +25,11 @@ describe("modelo e esforço no arquivo do agente", () => {
     expect(changed).toContain("model: isto é texto");
     expect(withChoice(withChoice(FILE, {}), { model: "opus" })).toBe(FILE);
   });
+  it("troca o provedor mesmo com espaço antes dos dois-pontos, e o modelo entra logo depois", () => {
+    const changed = withChoice("---\nname: dev\nprovider : codex\nskills: time\n---\nVocê é o dev.\n", { model: "opus" }, "claude-code");
+    expect(changed).toBe("---\nname: dev\nprovider: claude-code\nmodel: opus\nskills: time\n---\nVocê é o dev.\n");
+    expect(changed).not.toMatch(/provider\s+:\s*codex/);
+  });
   it("sem frontmatter recusa, e o arquivo fica como estava", async () => {
     const file = join(await mkdtemp(join(tmpdir(), "harness-model-")), "a.md");
     await writeFile(file, "texto solto");

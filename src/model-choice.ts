@@ -50,8 +50,9 @@ export function withChoice(content: string, choice: ModelChoice, provider?: stri
   const match = /^---\n([\s\S]*?)\n---/.exec(content);
   if (!match) throw new Error("frontmatter ausente no arquivo do agente");
   if (provider !== undefined && !/^[\w.-]+$/.test(provider)) throw new Error(`provedor "${provider}" inválido`);
-  const kept = match[1].split("\n").filter((line) => !/^(model|effort)\s*:/.test(line.trim())).map((line) => (provider !== undefined && line.startsWith("provider:") ? `provider: ${provider}` : line));
-  const at = kept.findIndex((line) => line.startsWith("provider:")) + 1 || kept.length;
+  const isProvider = (line: string) => /^provider\s*:/.test(line.trim());
+  const kept = match[1].split("\n").filter((line) => !/^(model|effort)\s*:/.test(line.trim())).map((line) => (provider !== undefined && isProvider(line) ? `provider: ${provider}` : line));
+  const at = kept.findIndex(isProvider) + 1 || kept.length;
   const added = [...(choice.model ? [`model: ${choice.model}`] : []), ...(choice.effort ? [`effort: ${choice.effort}`] : [])];
   return `---\n${[...kept.slice(0, at), ...added, ...kept.slice(at)].join("\n")}\n---${content.slice(match[0].length)}`;
 }

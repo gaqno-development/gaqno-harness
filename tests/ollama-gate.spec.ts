@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -45,9 +45,13 @@ async function deadHost(): Promise<string> {
   return `http://127.0.0.1:${port}`;
 }
 
+/** Pastas criadas por sandbox() nesta execução; o afterEach apaga só elas. */
+const bases: string[] = [];
+
 /** HOME, harness e runs temporários, com um agente "local" no Ollama. */
 function sandbox() {
   const base = mkdtempSync(join(tmpdir(), "ollama-gate-"));
+  bases.push(base);
   const harness = join(base, "harness");
   mkdirSync(join(harness, "agents"), { recursive: true });
   writeFileSync(join(harness, "agents", "local.md"), "---\nname: local\nprovider: ollama\n---\nVocê é o agente local.\n");
@@ -70,6 +74,7 @@ let stop: (() => Promise<void>) | undefined;
 afterEach(async () => {
   await stop?.();
   stop = undefined;
+  for (const base of bases.splice(0)) rmSync(base, { recursive: true, force: true });
 });
 
 describe("despacho para o agente do Ollama", () => {
