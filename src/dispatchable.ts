@@ -23,3 +23,10 @@ export async function dispatchable(agents: AgentDef[], providerOf: (id: string) 
   );
   return { names: checked.filter((c) => c.ok).map((c) => c.name), notes: checked.flatMap((c) => c.note ?? []) };
 }
+
+/** Por que o agente não pode mais receber trabalho (o provider dele saiu do ar); undefined é que pode. */
+export async function unavailable(agent: AgentDef | undefined, providerOf: (id: string) => Provider): Promise<string | undefined> {
+  if (!agent) return undefined;
+  const { names, notes } = await dispatchable([agent], providerOf);
+  return names.length ? undefined : notes[0];
+}

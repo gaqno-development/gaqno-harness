@@ -35,7 +35,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { loadPriorities, priorityContext, setPriority, type Priorities } from "./priority.js";
 import { machineContext, machineInfo, overload } from "./sysinfo.js";
-import { dispatchable } from "./dispatchable.js";
+import { dispatchable, unavailable } from "./dispatchable.js";
 import { dismiss, hiddenContext, loadHidden, setHidden } from "./hidden.js";
 import { loadLessons, memoryBlock } from "./rolememory.js";
 import { dirname } from "node:path";
@@ -466,7 +466,8 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
 
   let priorities: Priorities = await loadPriorities(PRIORITY_PATH);
   // Nada avisa quando a máquina alivia: enquanto houver fila, confere de tempos em tempos.
-  setInterval(() => scheduler.poke(), 10_000).unref();
+  // Na mesma volta, quem espera um agente cujo provider saiu do ar deixa a fila em vez de ficar preso.
+  setInterval(() => void scheduler.sweep().then(() => scheduler.poke()), 10_000).unref();
 
   const scheduler = new Scheduler({
     priority: (epic) => priorities[epic ?? ""] ?? 0,
@@ -479,6 +480,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       return first && withRetries(first, { ...retries, resume: (_, message) => resumeRun(resume ?? first.id, message) });
     },
     onChange: () => savePending(),
+    gone: async ({ action }) => unavailable((await loadAgents(join(HARNESS_DIR, "agents"))).find((a) => a.name === action.agent), getProvider),
     onSettled: ({ job, record, error, dropped, continues }) => {
       if (record && runOutcome(record) === "cancelled") return; // quem cancelou foi a pessoa: ninguém decide por cima
       const { agent, epic, card, task } = job.action;
@@ -487,7 +489,10 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
         ...(job.resume ? ["Ele foi retomado depois de o harness reabrir."] : []),
         ...(dropped.length ? [`Por causa disso não começaram: ${dropped.map((d) => `${d.action.agent} (${d.id})`).join(", ")}.`] : []),
       ].join(" ");
-      const shown: RunRecord = record ?? { id: job.id, agent, epic, card, task, provider: "", mode: "dispatch", startedAt: new Date().toISOString(), durationMs: 0, exitCode: 1, output: `não começou: ${error}` };
+      const startedAt = new Date().toISOString();
+      const shown: RunRecord = record ?? { id: `${startedAt.replace(/[:.]/g, "-")}-${agent}`, agent, epic, card, task, provider: "", mode: "dispatch", startedAt, durationMs: 0, exitCode: 1, output: `não começou: ${error}` };
+      // Sem registro, o motivo só passaria pela conversa: gravado, ele fica na aba Atenção.
+      if (!record) void loadAgents(join(HARNESS_DIR, "agents")).then((all) => saveRun({ ...shown, provider: all.find((a) => a.name === agent)?.provider ?? "" }), () => saveRun(shown));
       if (coordinators.leads(epic)) coordinators.news(epic!, agentDoneMessage(shown, extra), job.state === "failed");
       else if (!continues) opts.report({ record: shown, extra });
     },
