@@ -15,10 +15,13 @@ export interface EpicsRead {
 export interface EpicSource {
   id: string;
   label: string;
+  place: string;
   owns(key: string): boolean;
   read(boardsText: string): Promise<EpicsRead>;
   children(key: string): Promise<TrackerIssue[]>;
 }
+
+const siteName = (url: string): string => url.replace(/^https?:\/\//, "").replace(/(\.atlassian\.net)?\/?$/, "");
 
 function jiraSource(project?: string): EpicSource | undefined {
   const config = jiraConfigFromEnv();
@@ -27,6 +30,7 @@ function jiraSource(project?: string): EpicSource | undefined {
   return {
     id: `jira ${config.baseUrl} ${config.email} ${project ?? ""}`.trim(),
     label: `Jira em ${config.baseUrl}, ${project ? `projeto ${project}` : "épicos em andamento atribuídos a você"}`,
+    place: ["Jira", siteName(config.baseUrl), project].filter(Boolean).join(" "),
     owns: (key) => !project || !JIRA_KEY.test(key) || boardOf(key) === project,
     async read(boardsText) {
       const boards = parseBoards(boardsText);
@@ -42,6 +46,7 @@ function githubSource(github: NonNullable<HarnessConfig["github"]>): EpicSource 
   return {
     id: `github ${github.owner} ${github.projectNumber}`,
     label: `GitHub Projects, projeto ${github.owner}/#${github.projectNumber}`,
+    place: `GitHub Projects ${github.owner}`,
     owns: (key) => !JIRA_KEY.test(key),
     read: async () => ({ epics: await provider().listEpics() }),
     children: async (key) => (await provider().listEpics()).find(({ epic }) => epic.key === key)?.children ?? [],
