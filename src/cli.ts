@@ -98,18 +98,18 @@ function usage(): string {
 }
 
 /** Lê o que há de mais novo sobre a cota de cada provider e quem pode assumir. */
-async function failoverDeps(skip?: string[]): Promise<import("./failover.js").FailoverDeps> {
+async function failoverDeps(skip?: string[], continuing?: boolean): Promise<import("./failover.js").FailoverDeps> {
   await refreshCodexLimits(true);
-  return { providers: Object.values(PROVIDERS), records: await readAllRuns(), now: Date.now(), skip };
+  return { providers: Object.values(PROVIDERS), records: await readAllRuns(), now: Date.now(), skip, continuing };
 }
 
 /** O provider do agente ou, se a cota dele acabou, outro conectado. Com todos sem cota fica o do agente, e a nova tentativa espera. */
 type AgentEngine = Pick<AgentDef, "provider" | "model" | "effort">;
 
-async function providerFor(agent: AgentEngine, skip?: string[]): Promise<{ provider: Provider; takeover: boolean } & Omit<AgentEngine, "provider">> {
+async function providerFor(agent: AgentEngine, skip?: string[], continuing?: boolean): Promise<{ provider: Provider; takeover: boolean } & Omit<AgentEngine, "provider">> {
   const { pickProvider } = await import("./failover.js");
   const own = getProvider(agent.provider);
-  const provider = (await pickProvider(own, await failoverDeps(skip))) ?? own;
+  const provider = (await pickProvider(own, await failoverDeps(skip, continuing))) ?? own;
   const takeover = provider.id !== own.id;
   // Modelo e esforço são do provider que o agente declara: quem assume usa os seus.
   return takeover ? { provider, takeover } : { provider, takeover, model: agent.model, effort: agent.effort };
@@ -123,7 +123,8 @@ async function ownerOf(last: RunRecord): Promise<AgentEngine> {
 
 /** O que a continuação de uma conversa precisa para trocar de provider. */
 const switching = {
-  pick: async (last: RunRecord) => providerFor(await ownerOf(last)),
+  // Conversa que já terminou só troca quando a cota acaba, não aos 80%.
+  pick: async (last: RunRecord) => providerFor(await ownerOf(last), undefined, true),
   brief: async (last: RunRecord, text: string) => {
     const agent = await loadAgent(join(HARNESS_DIR, "agents"), last.agent);
     const skills = await Promise.all(agent.skills.map((s) => loadSkill(join(HARNESS_DIR, "skills"), s)));

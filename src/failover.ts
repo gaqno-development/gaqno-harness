@@ -39,6 +39,8 @@ export interface FailoverDeps {
   now: number;
   /** Providers que acabaram de recusar por cota. */
   skip?: string[];
+  /** Mensagem nova numa conversa que terminou: fica no provider até a cota acabar, sem o limite suave. */
+  continuing?: boolean;
 }
 
 /** Quem pode fazer o trabalho: o provider do agente e, se ele mexe na máquina, os outros conectados que também mexem. */
@@ -50,12 +52,12 @@ async function candidates(own: Provider, deps: FailoverDeps): Promise<Provider[]
 }
 
 /**
- * O provider do agente, se tem cota e está abaixo do limite suave; senão, o primeiro conectado abaixo dele;
- * senão, o primeiro que ainda tem cota. undefined: todos sem cota. Recalculado a cada despacho, sem estado.
+ * O provider do agente, se tem cota e está abaixo do limite suave (ou se a conversa continua); senão, o primeiro
+ * conectado abaixo do limite; senão, o primeiro que ainda tem cota. undefined: todos sem cota. Recalculado a cada despacho, sem estado.
  */
 export async function pickProvider(own: Provider, deps: FailoverDeps): Promise<Provider | undefined> {
   const withQuota = (await candidates(own, deps)).filter((p) => !deps.skip?.includes(p.id) && quotaUntil(p.id, deps.records, deps.now) === undefined);
-  return withQuota.find((p) => !overSoftLimit(p.id, deps.records, deps.now).length) ?? withQuota[0];
+  return withQuota.find((p) => (deps.continuing && p.id === own.id) || !overSoftLimit(p.id, deps.records, deps.now).length) ?? withQuota[0];
 }
 
 /** Quando tentar de novo: já, se alguém tem cota; na primeira que voltar, se não. undefined: longe demais. */

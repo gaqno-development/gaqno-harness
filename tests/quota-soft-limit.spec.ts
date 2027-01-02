@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { pickProvider, QUOTA_SOFT_LIMIT } from "../src/failover.js";
 import { runAndRecord } from "../src/run.js";
+import { continueRun } from "../src/tui/session-data.js";
 import { attentionItems, renderAttention } from "../src/tui/attention.js";
 import { initialTuiState } from "../src/tui/state.js";
 import type { PlanLimits, Provider, RunRecord } from "../src/types.js";
@@ -106,4 +107,54 @@ it("um despacho em andamento não muda de provider quando passa do limite", asyn
   expect(during).toBe("codex");
   expect(done).toMatchObject({ provider: "claude-code", exitCode: 0, status: "done" });
   expect(codexRun).not.toHaveBeenCalled();
+});
+
+it("com a mesma medição de 85%, a conversa que continua fica no provider e o despacho novo troca", async () => {
+  const runsDir = await mkdtemp(join(tmpdir(), "quota-soft-continue-"));
+  dirs.push(runsDir);
+  const used: string[] = [];
+  const at85 = () => limits(0.85, "five_hour", Date.now() + 40 * MIN, Date.now());
+  const make = (id: string) => fake(id, { run: async () => (used.push(id), { text: "ok", exitCode: 0, durationMs: 1, sessionId: `s-${id}`, limits: id === "claude-code" ? at85() : undefined }) });
+  const all: Record<string, Provider> = { "claude-code": make("claude-code"), codex: make("codex") };
+  const providers = Object.values(all);
+  const first = await runAndRecord(runsDir, { agent: "dev", provider: all["claude-code"], mode: "dispatch", task: "t", prompt: "p", cwd: runsDir });
+  expect(first.limits?.windows[0].used).toBe(0.85);
+  const deps = (continuing?: boolean) => ({ providers, records: [first], now: Date.now(), continuing });
+  // Despacho novo: passa de 80%, vai para outro conectado.
+  expect((await pickProvider(all["claude-code"], deps()))?.id).toBe("codex");
+  // Mensagem nova na conversa terminada: fica no provider atual.
+  const next = await new Promise<RunRecord>((resolve, reject) =>
+    void continueRun(runsDir, first.id, "segue", { getProvider: (p) => all[p], pick: async () => ({ provider: (await pickProvider(all["claude-code"], deps(true)))!, takeover: false }), brief: async (_, text) => text, onDone: resolve, onFail: reject }).catch(reject),
+  );
+  expect(next).toMatchObject({ provider: "claude-code", continues: first.id, exitCode: 0 });
+  expect(used).toEqual(["claude-code", "claude-code"]);
+  // Aos 100% a conversa também sai: o caminho de cota esgotada não mudou.
+  const full = rec({ limits: limits(1), exitCode: 1, output: "You've hit your 5-hour limit" });
+  expect((await pickProvider(claude, { providers: [claude, codex], records: [full], now, continuing: true }))?.id).toBe("codex");
+  expect(fetchSpy).not.toHaveBeenCalled();
+});
+
+it("aos 100%, a conversa que continua vai para o substituto abaixo de 80%, igual ao despacho novo", async () => {
+  const runsDir = await mkdtemp(join(tmpdir(), "quota-soft-full-"));
+  dirs.push(runsDir);
+  const used: string[] = [];
+  const make = (id: string, p: Partial<Provider> = {}) => fake(id, { run: async () => (used.push(id), { text: "ok", exitCode: 0, durationMs: 1, sessionId: `s-${id}` }), ...p });
+  const all: Record<string, Provider> = {
+    "claude-code": make("claude-code", { run: async () => (used.push("claude-code"), { text: "You've hit your 5-hour limit", exitCode: 1, durationMs: 1, sessionId: "s-claude-code", limits: limits(1, "five_hour", Date.now() + 40 * MIN, Date.now()) }) }),
+    codex: make("codex"),
+    gemini: make("gemini"),
+  };
+  const providers = Object.values(all);
+  const first = await runAndRecord(runsDir, { agent: "dev", provider: all["claude-code"], mode: "dispatch", task: "t", prompt: "p", cwd: runsDir });
+  expect(first.limits?.windows[0].used).toBe(1);
+  // codex a 90%, gemini a 10%.
+  const records = [first, rec({ id: "c", provider: "codex", limits: limits(0.9, "five_hour", Date.now() + 40 * MIN, Date.now()) }), rec({ id: "g", provider: "gemini", limits: limits(0.1, "five_hour", Date.now() + 40 * MIN, Date.now()) })];
+  const deps = (continuing?: boolean) => ({ providers, records, now: Date.now(), continuing });
+  expect((await pickProvider(all["claude-code"], deps()))?.id).toBe("gemini");
+  const next = await new Promise<RunRecord>((resolve, reject) =>
+    void continueRun(runsDir, first.id, "segue", { getProvider: (p) => all[p], pick: async () => ({ provider: (await pickProvider(all["claude-code"], deps(true)))!, takeover: true }), brief: async (_, text) => text, onDone: resolve, onFail: reject }).catch(reject),
+  );
+  expect(next).toMatchObject({ provider: "gemini", continues: first.id, exitCode: 0 });
+  expect(used).toEqual(["claude-code", "gemini"]);
+  expect(fetchSpy).not.toHaveBeenCalled();
 });
