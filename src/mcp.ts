@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
 import { withoutClaudeSession } from "./mcp-bridge.js";
 import { accessToken } from "./mcp-oauth.js";
 import { CATALOG_SOURCE, MCP_CATALOG } from "./mcp-catalog.js";
@@ -345,6 +346,7 @@ export interface GatewayTool {
 }
 
 const IDLE_MS = 15 * 60_000;
+const READY_MS = 45_000;
 
 export class McpPool {
   private readonly clients = new Map<string, Promise<McpClient>>();
@@ -421,6 +423,12 @@ export class McpGateway {
     return lists.flat();
   }
 
+  async ready(limitMs = READY_MS): Promise<void> {
+    const limit = new AbortController();
+    await Promise.race([this.tools(), sleep(limitMs, undefined, { signal: limit.signal, ref: false })]);
+    limit.abort();
+  }
+
   async call(id: string, args: Record<string, unknown>): Promise<McpResult> {
     const hit = (await this.tools()).find((t) => t.id === id);
     if (!hit) return { isError: true, content: [{ type: "text", text: `A ferramenta ${id} não está liberada para este agente.` }] };
@@ -452,7 +460,7 @@ export interface McpAccess {
 
 export function codexGatewayArgs(gw: GatewayCommand): string[] {
   const set = (key: string, value: unknown) => ["-c", `mcp_servers.harness.${key}=${JSON.stringify(value)}`];
-  return [...set("command", gw.command), ...set("args", gw.args), ...set("env_vars", gw.vars), ...set("startup_timeout_sec", 120), ...set("tool_timeout_sec", 90), ...set("default_tools_approval_mode", "approve")];
+  return [...set("command", gw.command), ...set("args", gw.args), ...set("env_vars", gw.vars), ...set("required", true), ...set("startup_timeout_sec", 120), ...set("tool_timeout_sec", 90), ...set("default_tools_approval_mode", "approve")];
 }
 
 export function opencodeConfig(access?: Pick<McpAccess, "gateway" | "only">): string {

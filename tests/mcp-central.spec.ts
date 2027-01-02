@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { claudeGatewayConfig, McpPool, onlyCentral, probe, type McpServerDef } from "../src/mcp.js";
-import { openHub, relay } from "../src/mcp-hub.js";
+import { claudeGatewayConfig, McpGateway, McpPool, onlyCentral, probe, type McpServerDef } from "../src/mcp.js";
+import { openHub } from "../src/mcp-hub.js";
+import { relay } from "../src/mcp-relay.js";
 import { accessToken, login, logout, tokensPath, hasLogin, signIn } from "../src/mcp-oauth.js";
 
 let dir: string;
@@ -166,4 +167,16 @@ it("soCentral desliga os servidores do próprio CLI, mesmo para quem não declar
   await writeFile(join(dir, "mcp.json"), `{"soCentral":true}`);
   expect(await onlyCentral(dir)).toBe(true);
   expect(claudeGatewayConfig()).toBe(`{"mcpServers":{}}`);
+});
+
+it("o agente só começa com as ferramentas prontas, e um servidor travado não segura a partida", async () => {
+  const { server, opened } = await counted("banco");
+  const stuck = def({ name: "travado", command: process.execPath, args: ["-e", "setInterval(()=>{},1000)"] });
+  const pool = new McpPool([server, stuck]);
+  await new McpGateway(pool, ["banco"]).ready();
+  expect(await opened()).toBe(1);
+  const started = Date.now();
+  await new McpGateway(pool, ["travado"]).ready(50);
+  expect(Date.now() - started).toBeLessThan(2_000);
+  pool.close();
 });
