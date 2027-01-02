@@ -467,6 +467,7 @@ export async function runTui(
             process.stdout.write(LEAVE_SCREEN);
             stdin.setRawMode?.(false);
             output = await res.run().catch((err) => `⚠ ${(err as Error).message}`);
+            data = { ...data, mcp: undefined };
             process.stdout.write(ENTER_SCREEN);
             stdin.setRawMode?.(true);
             forceFull = true;
