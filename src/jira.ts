@@ -6,6 +6,7 @@ import type { Tracker, TrackerIssue } from "./tracker.js";
  *   JIRA_BASE_URL  ex.: https://suaempresa.atlassian.net
  *   JIRA_EMAIL     e-mail da conta Atlassian
  *   JIRA_API_TOKEN token gerado em id.atlassian.com (API tokens)
+ *   HARNESS_BOARD  o quadro em uso; outro que não o Jira desliga este
  */
 export interface JiraConfig {
   baseUrl: string;
@@ -14,6 +15,7 @@ export interface JiraConfig {
 }
 
 export function jiraConfigFromEnv(env: NodeJS.ProcessEnv = process.env): JiraConfig | null {
+  if (env.HARNESS_BOARD && env.HARNESS_BOARD !== "jira") return null; // a pessoa usa outro quadro
   const baseUrl = env.JIRA_BASE_URL?.replace(/\/$/, "");
   const email = env.JIRA_EMAIL;
   const token = env.JIRA_API_TOKEN;

@@ -183,6 +183,19 @@ export const codexProvider: Provider = {
 /** Mensagem começando com "-" seria lida como opção pelo CLI. */
 const asArgument = (prompt: string): string => (prompt.startsWith("-") ? ` ${prompt}` : prompt);
 
+const OPENCODE_MAJOR = 2;
+let opencodeChecked = false;
+
+/** A versão instalada do OpenCode, se for anterior à que o harness sabe usar: a 1 recusa as opções daqui. */
+export async function outdatedOpencode(): Promise<string | undefined> {
+  if (opencodeChecked) return undefined;
+  const { stdout } = await spawnCapture("opencode", ["--version"], process.cwd(), 10_000).catch(() => ({ stdout: "" }));
+  const [version, major] = /(\d+)\.\d+\.\d+/.exec(stdout) ?? [];
+  if (version && Number(major) < OPENCODE_MAJOR) return version;
+  opencodeChecked = Boolean(version);
+  return undefined;
+}
+
 /**
  * OpenCode via `opencode run`. `--standalone`: um servidor só deste run, que
  * recebe a configuração daqui e morre com ele. `--auto`: não há quem aprove no
@@ -194,6 +207,8 @@ export const opencodeProvider: Provider = {
   handsOn: true,
   async available() {
     const ok = await onPath("opencode");
+    const outdated = ok && (await outdatedOpencode());
+    if (outdated) return { ok: false, detail: `OpenCode ${outdated} é antigo para o harness: atualize em connect` };
     const model = process.env.HARNESS_OPENCODE_MODEL;
     return { ok, detail: ok ? `CLI opencode no PATH${model ? ` · padrão: ${model}` : ""}` : "CLI opencode não encontrado no PATH" };
   },

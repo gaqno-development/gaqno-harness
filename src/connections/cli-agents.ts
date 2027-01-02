@@ -1,5 +1,5 @@
 import { rememberConfig } from "../config.js";
-import { spawnCapture, getProvider } from "../providers.js";
+import { getProvider, outdatedOpencode, spawnCapture } from "../providers.js";
 import { chooseFrom } from "./choose.js";
 import { install, npmInstaller, scriptInstaller, type Installer } from "./install.js";
 import { testProvider } from "./provider-test.js";
@@ -20,6 +20,8 @@ export interface CliAgentSpec {
   login: string[];
   account: { command: string[]; read(result: CommandOutput): Health };
   configure?: Step;
+  /** A versão instalada, quando é antiga demais para o harness. */
+  outdated?(): Promise<string | undefined>;
 }
 
 const LOGGED_OUT: Health = { state: "login", detail: "instalado, falta entrar na conta" };
@@ -76,7 +78,9 @@ export const CLI_AGENTS: CliAgentSpec[] = [
   {
     id: "opencode",
     label: "OpenCode",
-    installer: npmInstaller("opencode-ai"),
+    // O pacote opencode-ai do npm parou na versão 1.
+    installer: scriptInstaller("https://opencode.ai/install", "bash", "tar"),
+    outdated: outdatedOpencode,
     login: ["opencode", "auth", "login"],
     // --standalone: sem ele, a primeira chamada sobe um serviço e pode não voltar.
     account: { command: ["opencode", "auth", "list", "--standalone"], read: readOpencodeAccounts },
@@ -101,9 +105,9 @@ async function checkAccount({ command: [cmd, ...args], read }: CliAgentSpec["acc
 }
 
 /** Escolher um agente que falta é vinculá-lo: instala o que for preciso e emenda no login. */
-function installStep(spec: CliAgentSpec): Step {
+function installStep(spec: CliAgentSpec, label = "instalar e entrar na conta"): Step {
   return {
-    label: "instalar e entrar na conta",
+    label,
     command: spec.installer.command,
     async run(terminal) {
       await install(terminal, spec.installer);
@@ -132,11 +136,14 @@ export function cliAgentConnection(spec: CliAgentSpec): Connection {
     group: "agent",
     configure: spec.configure,
     async check() {
+      const outdated = await spec.outdated?.();
+      if (outdated) return { state: "outdated", detail: `versão ${outdated}, antiga para o harness` };
       const { ok } = await getProvider(spec.id).available();
       return ok ? checkAccount(spec.account) : { state: "install", detail: "não instalado" };
     },
     nextStep({ state }) {
       if (state === "install") return installStep(spec);
+      if (state === "outdated") return installStep(spec, "atualizar");
       return state === "ok" ? undefined : loginStep(spec);
     },
     test: () => testProvider(spec.id),

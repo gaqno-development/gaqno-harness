@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
+import { estimateEta, type EpicProgress } from "./epics.js";
+import type { TrackerIssue } from "./tracker.js";
 import type { BoardInfo, BoardItem, BoardProvider, CanonicalStatus } from "./boardprovider.js";
-import { statusFromName } from "./boardprovider.js";
+import { STATUS_LABEL, statusFromName } from "./boardprovider.js";
 
 /**
  * BoardProvider do GitHub Projects v2 (GraphQL). Token: o da config,
@@ -19,6 +21,7 @@ interface GhProject {
   title: string;
   statusField?: { id: string; options: { id: string; name: string }[] };
   items: BoardItem[];
+  epics: EpicProgress[];
 }
 
 export class GitHubBoardProvider implements BoardProvider {
@@ -90,7 +93,7 @@ export class GitHubBoardProvider implements BoardProvider {
             items(first: 100) {
               nodes {
                 id
-                content { ... on Issue { title number url state } ... on PullRequest { title number url state } }
+                content { ... on Issue { title number url state createdAt updatedAt parent { number } subIssues(first: 50) { nodes { title number state createdAt updatedAt } } } ... on PullRequest { title number url state } }
                 fieldValues(first: 10) { nodes { ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2SingleSelectField { id name } } } } }
               }
             }
@@ -115,13 +118,18 @@ export class GitHubBoardProvider implements BoardProvider {
           url: n.content!.url,
         } satisfies BoardItem;
       });
-    const project: GhProject = { id: raw.id, title: raw.title, statusField, items };
+    const project: GhProject = { id: raw.id, title: raw.title, statusField, items, epics: epicsOf(raw.items.nodes, items) };
     this.cached = project;
     return project;
   }
 
   async listItems(): Promise<BoardItem[]> {
     return (await this.loadProject()).items;
+  }
+
+  /** Os itens abertos que não são sub-issue de outro, com as sub-issues como filhas. */
+  async listEpics(): Promise<EpicProgress[]> {
+    return (await this.loadProject()).epics;
   }
 
   async getItem(key: string): Promise<BoardItem | null> {
@@ -147,6 +155,14 @@ export class GitHubBoardProvider implements BoardProvider {
   }
 }
 
+interface RawIssue {
+  title: string;
+  number: number;
+  state: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 interface RawProject {
   id: string;
   title: string;
@@ -154,10 +170,29 @@ interface RawProject {
   items: {
     nodes: {
       id: string;
-      content: { title: string; number: number; url: string; state: string } | null;
+      content: (RawIssue & { url: string; parent?: { number: number } | null; subIssues?: { nodes: RawIssue[] } }) | null;
       fieldValues: { nodes: { name?: string; field?: { id: string; name: string } }[] };
     }[];
   };
+}
+
+const CATEGORY: Record<CanonicalStatus, string> = { backlog: "new", todo: "new", doing: "indeterminate", review: "indeterminate", done: "done" };
+
+const toTrackerIssue = (raw: RawIssue, type: string, status?: CanonicalStatus): TrackerIssue => {
+  const now = raw.state === "OPEN" ? (status ?? "todo") : "done";
+  return { key: `#${raw.number}`, summary: raw.title, status: STATUS_LABEL[now], type, category: CATEGORY[now], created: raw.createdAt, updated: raw.updatedAt };
+};
+
+function epicsOf(nodes: RawProject["items"]["nodes"], items: BoardItem[]): EpicProgress[] {
+  const statusOf = new Map(items.map((item) => [item.key, item.status]));
+  return nodes.flatMap(({ content }) => {
+    if (!content?.title || content.parent) return [];
+    const epic = toTrackerIssue(content, "Issue", statusOf.get(`#${content.number}`));
+    if (epic.category === "done") return [];
+    const children = (content.subIssues?.nodes ?? []).map((raw) => toTrackerIssue(raw, "Sub-issue", statusOf.get(`#${raw.number}`)));
+    const childrenDone = children.filter((c) => c.category === "done").length;
+    return [{ epic, children, childrenTotal: children.length, childrenDone, open: children.filter((c) => c.category !== "done"), eta: estimateEta(epic.created, childrenDone, children.length) }];
+  });
 }
 
 /** Validação do wizard: token + owner + projeto existem de verdade. */

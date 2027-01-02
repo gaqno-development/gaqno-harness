@@ -180,9 +180,9 @@ describe("lista de épicos", () => {
   });
 
   it("diz que está lendo o Jira na primeira abertura e avisa quando ele não responde", () => {
-    expect(draw(data({ tracker: { at: 0, loading: true } }))).toContain("lendo os épicos no Jira");
+    expect(draw(data({ tracker: { at: 0, loading: true } }))).toContain("lendo os épicos do quadro");
     const down = draw(data({ epics: [epic()], tracker: { at: NOW, loading: false, error: "sem resposta" } }));
-    expect(down).toContain("o Jira não respondeu");
+    expect(down).toContain("o quadro não respondeu");
     expect(down).toContain("Entrada do cliente");
   });
 

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { includeLocalBin } from "../src/path.js";
+import { includeUserBins } from "../src/path.js";
 import { windowsNodeInWsl } from "../src/platform.js";
 
 it("reconhece o Node do Windows aberto de dentro do WSL, mesmo com a pasta trocada pelo cmd", () => {
@@ -10,10 +10,10 @@ it("reconhece o Node do Windows aberto de dentro do WSL, mesmo com a pasta troca
   expect(windowsNodeInWsl("linux", { PATH: path }, "/home/pessoa")).toBe(false);
 });
 
-it("a pasta de programas do usuário entra no PATH uma vez só, no fim", () => {
+it("as pastas de programas do usuário entram no PATH uma vez só, com o OpenCode oficial na frente", () => {
   vi.stubEnv("PATH", "/bin");
-  includeLocalBin("/casa");
-  includeLocalBin("/casa");
-  expect(process.env.PATH).toBe("/bin:/casa/.local/bin");
+  includeUserBins("/casa");
+  includeUserBins("/casa");
+  expect(process.env.PATH).toBe("/casa/.opencode/bin:/bin:/casa/.local/bin");
   vi.unstubAllEnvs();
 });

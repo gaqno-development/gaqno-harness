@@ -1,4 +1,4 @@
-import type { HarnessConfig } from "./config.js";
+import { activeBoard, type HarnessConfig } from "./config.js";
 import { GitHubBoardProvider } from "./github.js";
 import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
 
@@ -95,7 +95,7 @@ export class JiraBoardProvider implements BoardProvider {
 
 /** Cria o BoardProvider ativo a partir da config salva (+ ambiente, que vence). */
 export function createBoardProvider(cfg: HarnessConfig): BoardProvider | null {
-  const active = cfg.board?.provider ?? (cfg.jira ? "jira" : cfg.github ? "github" : null);
+  const active = activeBoard(cfg);
   if (active === "jira") {
     const jira = jiraConfigFromEnv();
     return jira ? new JiraBoardProvider(new JiraRestTracker(jira)) : null;

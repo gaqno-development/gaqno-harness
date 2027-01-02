@@ -27,6 +27,7 @@ const STATES: Record<HealthState, { mark: string; word: string; paint: Paint }> 
   login: { mark: "◐", word: "falta entrar", paint: warn },
   setup: { mark: "○", word: "falta configurar", paint: warn },
   install: { mark: "○", word: "não instalado", paint: muted },
+  outdated: { mark: "○", word: "desatualizado", paint: warn },
   offline: { mark: "○", word: "fora do ar", paint: muted },
 };
 const LABEL_WIDTH = 13;

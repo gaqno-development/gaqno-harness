@@ -10,6 +10,8 @@ export function windowsNodeInWsl(platform: NodeJS.Platform = process.platform, e
 
 export const WINDOWS_NODE_IN_WSL = [
   "Este terminal é do WSL, mas o Node que abriu o harness é o do Windows.",
-  "Rode no terminal do WSL (instala o Node se faltar e abre as conexões):",
+  "Se você já rodou o instalador, este terminal é de antes dele. Abra um novo ou rode:",
+  "  source ~/.nvm/nvm.sh && npx gaqno-development/gaqno-harness",
+  "Se ainda não rodou, ele instala o Node e abre as conexões:",
   "  curl -fsSL https://raw.githubusercontent.com/gaqno-development/gaqno-harness/master/install.sh | bash",
 ].join("\n");

@@ -6,12 +6,13 @@ import { loadAgent, loadAgents, loadSkill } from "./agents.js";
 import { asSaved, RunFiles } from "./run-files.js";
 import { SlowValue } from "./slow-value.js";
 import { renderBoard, recentCommits } from "./board.js";
-import { applyConfigToEnv } from "./config.js";
+import { applyConfigToEnv, envWithoutConfig, reloadConfigEnv } from "./config.js";
 import { assemblePrompt, buildBrief } from "./brief.js";
+import { activeEpicSource } from "./epic-source.js";
 import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
 import { TAGLINE } from "./ascii.js";
 import { logoLines } from "./tui/logo.js";
-import { includeLocalBin } from "./path.js";
+import { includeUserBins } from "./path.js";
 import { WINDOWS_NODE_IN_WSL, windowsNodeInWsl } from "./platform.js";
 import { PROVIDERS, getProvider } from "./providers.js";
 import { processStart } from "./children.js";
@@ -220,22 +221,38 @@ async function refreshCodexLimits(now = false): Promise<void> {
 const EPICS_PATH = join(RUNS_DIR, "..", "epicos.json");
 const boardsText = () => readFile(join(HARNESS_DIR, "boards.json"), "utf8").catch(() => "");
 
-/** Os épicos do Jira. A leitura leva segundos, então a última boa fica em disco e a tela abre com ela. */
-const epicsRead = new SlowValue(async () => {
-  const read = await readTracker(new JiraRestTracker(jiraConfigFromEnv()));
-  if (!read.boards?.some((b) => b.error)) {
-    await mkdir(dirname(EPICS_PATH), { recursive: true });
-    await writeRecord(EPICS_PATH, { at: Date.now(), of: await boardsText(), ...read });
-  }
-  return read;
-}, 15_000);
+/** O que a leitura em disco precisa ter em comum com a de agora para servir. */
+const epicsKey = async (): Promise<string> => `${(await activeEpicSource())?.id ?? ""}\n${await boardsText()}`;
+
+/** Os épicos do quadro em uso. A leitura leva segundos, então a última boa fica em disco e a tela abre com ela. */
+const openEpics = () =>
+  new SlowValue(async () => {
+    const source = await activeEpicSource();
+    if (!source) throw new Error("nenhum quadro conectado");
+    const of = await epicsKey();
+    const read = await source.read(await boardsText());
+    if (!read.boards?.some((b) => b.error)) {
+      await mkdir(dirname(EPICS_PATH), { recursive: true });
+      await writeRecord(EPICS_PATH, { at: Date.now(), of, ...read });
+    }
+    return read;
+  }, 15_000);
+let epicsRead = openEpics();
 let epicsSeeded: Promise<void> | undefined;
 
-/** A última leitura boa de outra abertura, se os quadros ainda são os mesmos. */
+/** A última leitura boa de outra abertura, se o quadro e a conta ainda são os mesmos. */
 async function seedEpics(): Promise<void> {
   const saved = await readFile(EPICS_PATH, "utf8").then((t) => JSON.parse(t) as { at: number; of: string; epics: import("./epics.js").EpicProgress[] }).catch(() => undefined);
-  if (epicsRead.value || !Array.isArray(saved?.epics) || saved.of !== (await boardsText())) return;
+  if (epicsRead.value || !Array.isArray(saved?.epics) || saved.of !== (await epicsKey())) return;
   Object.assign(epicsRead, { value: saved, at: saved.at });
+}
+
+/** As conexões podem ter mudado: nada do que foi lido da conta anterior continua na tela. */
+async function forgetBoardReads(): Promise<void> {
+  await reloadConfigEnv();
+  epicsRead = openEpics();
+  epicsSeeded = factsReader = deliveriesRead = undefined;
+  childrenReads.clear();
 }
 
 const commitsRead = new SlowValue(() => recentCommits(process.cwd()), 10_000);
@@ -267,7 +284,7 @@ async function scrumConfig(): Promise<import("./scrum.js").ScrumConfig | undefin
 async function readGaps(cfg: import("./scrum.js").ScrumConfig): Promise<import("./scrum.js").Gap[]> {
   const { findGaps } = await import("./scrum.js");
   const board = await loadBoardData({ jiraWaitMs: JIRA_WAIT_MS });
-  if (!board.epics || board.unread?.length) throw new Error(board.unread?.[0] ?? "o Jira não está conectado");
+  if (!board.epics || board.unread?.length) throw new Error(board.unread?.[0] ?? "nenhum quadro conectado");
   const epics = board.epics.filter((e) => !board.hidden?.includes(e.epic.key));
   const writers = (await loadAgents(join(HARNESS_DIR, "agents"))).filter((a) => !a.readOnly && a.name !== "maestro" && a.name !== COORDINATOR && a.name !== cfg.agente).map((a) => a.name);
   return findGaps(cfg, { epics, facts: await loadCardFacts({ ...board, epics }), records: board.records, writers });
@@ -290,13 +307,6 @@ async function openDeliveries(): Promise<SlowValue<import("./deliveries.js").Del
   }, 60_000);
 }
 
-/** Os quadros de boards.json; sem o arquivo, todos os épicos em andamento da pessoa. */
-async function readTracker(tracker: JiraRestTracker): Promise<{ epics: import("./epics.js").EpicProgress[]; boards?: import("./boards.js").BoardStatus[] }> {
-  const { fetchBoards, fetchEpicsProgress } = await import("./epics.js");
-  const { parseBoards } = await import("./boards.js");
-  const boards = parseBoards(await readFile(join(HARNESS_DIR, "boards.json"), "utf8").catch(() => ""));
-  return boards.length ? fetchBoards(tracker, boards) : { epics: await fetchEpicsProgress(tracker) };
-}
 const childrenReads = new Map<string, SlowValue<import("./tracker.js").TrackerIssue[]>>();
 
 /**
@@ -308,7 +318,8 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
   let epics: import("./epics.js").EpicProgress[] | undefined;
   let boards: import("./boards.js").BoardStatus[] | undefined;
   const unread: string[] = [];
-  const connected = new JiraRestTracker(jiraConfigFromEnv()).configured().ok;
+  const source = await activeEpicSource();
+  const connected = Boolean(source);
   if (connected) {
     if (view?.background) {
       await (epicsSeeded ??= seedEpics());
@@ -316,7 +327,7 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
     } else if (!epicsRead.value || Date.now() - epicsRead.at > 15_000) {
       const { within } = await import("./card-facts.js");
       const reading = epicsRead.refresh();
-      const late = await (view?.jiraWaitMs ? within(reading, view.jiraWaitMs, "o Jira") : reading).then(() => epicsRead.error, (err: Error) => err.message);
+      const late = await (view?.jiraWaitMs ? within(reading, view.jiraWaitMs, "o quadro") : reading).then(() => epicsRead.error, (err: Error) => err.message);
       if (late) unread.push(`${late}${epicsRead.value ? `; os épicos acima são da leitura das ${new Date(epicsRead.at).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : ""}`);
     }
     ({ epics, boards } = { boards: undefined, ...epicsRead.value });
@@ -347,7 +358,7 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
   data.ideias = (await import("./ideias.js")).parseIdeias(await readFile(join(HARNESS_DIR, "IDEIAS.md"), "utf8").catch(() => ""));
   if (view?.detailKey) {
     const { detailKey } = view;
-    const read = childrenReads.get(detailKey) ?? new SlowValue(() => new JiraRestTracker(jiraConfigFromEnv()).listEpicChildren(detailKey), 15_000);
+    const read = childrenReads.get(detailKey) ?? new SlowValue(async () => (await source?.children(detailKey)) ?? [], 15_000);
     childrenReads.set(detailKey, read);
     if (connected) {
       if (view.background) read.peek();
@@ -723,7 +734,8 @@ async function tuiCommand(line: string): Promise<import("./tui.js").CommandResul
       interactive: true,
       run: async () => {
         const { spawnSync } = await import("node:child_process");
-        spawnSync(process.execPath, [process.argv[1], ...argv], { stdio: "inherit", cwd: process.cwd(), env: { ...process.env, [INSIDE_PANEL]: "1" } });
+        spawnSync(process.execPath, [process.argv[1], ...argv], { stdio: "inherit", cwd: process.cwd(), env: { ...envWithoutConfig(), [INSIDE_PANEL]: "1" } });
+        await forgetBoardReads();
         return "comando interativo concluído — de volta ao board";
       },
     };
@@ -1134,10 +1146,10 @@ async function main() {
       break;
     }
     case "epics": {
-      const tracker = new JiraRestTracker(jiraConfigFromEnv());
-      if (!tracker.configured().ok) throw new Error(`Jira não configurado: ${tracker.configured().detail}. Rode: gaqno-harness connect`);
+      const source = await activeEpicSource();
+      if (!source) throw new Error("Nenhum quadro conectado. Rode: gaqno-harness connect");
       const { renderEpics } = await import("./epics.js");
-      const read = await readTracker(tracker);
+      const read = await source.read(await boardsText());
       console.log(renderEpics(read.epics));
       for (const b of read.boards ?? []) if (b.error) console.error(`⚠ não li o quadro ${b.nome}: ${b.error}`);
       break;
@@ -1536,7 +1548,7 @@ if (windowsNodeInWsl()) {
   console.error(WINDOWS_NODE_IN_WSL);
   process.exit(1);
 }
-includeLocalBin();
+includeUserBins();
 stopAgentsOnSignals();
 applyConfigToEnv()
   .then(() => main())

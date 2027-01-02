@@ -12,6 +12,8 @@ export interface EpicProgress {
   epic: TrackerIssue;
   childrenTotal: number;
   childrenDone: number;
+  /** Todas as filhas, quando a leitura do quadro já as traz. */
+  children?: TrackerIssue[];
   /** As filhas que ainda não acabaram: é o que o Maestro tem para despachar. */
   open?: TrackerIssue[];
   /** ETA estimada (ISO) pelo ritmo das filhas desde o início; undefined sem base de cálculo. */

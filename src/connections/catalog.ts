@@ -1,4 +1,4 @@
-import { JiraRestTracker, jiraConfigFromEnv } from "../jira.js";
+import { activeEpicSource } from "../epic-source.js";
 import { getProvider } from "../providers.js";
 import { boardConnection } from "./board.js";
 import { CLI_AGENTS, cliAgentConnection } from "./cli-agents.js";
@@ -26,10 +26,10 @@ export function missingEssentials(checked: CheckedConnection[]): string[] {
 
 /**
  * O essencial está configurado nesta máquina? Só olha o que é local (CLI
- * instalado e Jira preenchido), para a tela abrir sem esperar a rede. Jira que
+ * instalado e quadro preenchido), para a tela abrir sem esperar a rede. Quadro que
  * recusa o acesso aparece na própria aba de épicos.
  */
 export async function readyLocally(): Promise<boolean> {
-  if (!new JiraRestTracker(jiraConfigFromEnv()).configured().ok) return false;
+  if (!(await activeEpicSource())) return false;
   return (await Promise.all(CLI_AGENTS.map(({ id }) => getProvider(id).available()))).some(({ ok }) => ok);
 }

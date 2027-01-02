@@ -1,5 +1,5 @@
 /** O que uma conexão pode estar: pronta, instalada sem conferir a conta, ou o que falta para usar. */
-export type HealthState = "ok" | "unverified" | "install" | "login" | "setup" | "offline";
+export type HealthState = "ok" | "unverified" | "install" | "outdated" | "login" | "setup" | "offline";
 
 export interface Health {
   state: HealthState;
@@ -12,6 +12,8 @@ export interface Health {
 export interface Validation {
   ok: boolean;
   detail: string;
+  /** O serviço não respondeu: nada se sabe da credencial. */
+  unreachable?: boolean;
 }
 
 /** O terminal de verdade, emprestado a um passo que conversa com a pessoa ou roda um programa. */
