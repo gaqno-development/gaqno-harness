@@ -6,8 +6,8 @@ import { connectJira } from "../src/connections/board.js";
 import type { Terminal } from "../src/connections/types.js";
 
 const token = "tok/en+SEGREDO=1";
-const email = "a@b.c";
-const site = "https://empresa.atlassian.net";
+const email = "acme@example.com";
+const site = "https://acme.atlassian.net";
 const auth = Buffer.from(`${email}:${token}`).toString("base64");
 const lowerHex = (s: string) => encodeURIComponent(s).replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase());
 const leaks = [token, auth, encodeURIComponent(token), encodeURIComponent(auth), lowerHex(token), lowerHex(auth)];
@@ -30,11 +30,15 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function fakeJira(project: (url: string) => Response | Promise<Response>) {
+const ALL_PERMISSIONS = ["BROWSE_PROJECTS", "CREATE_ISSUES", "TRANSITION_ISSUES", "ADD_COMMENTS"];
+const grant = (missing: string[] = []) => () => new Response(JSON.stringify({ permissions: Object.fromEntries(ALL_PERMISSIONS.map((key) => [key, { key, havePermission: !missing.includes(key) }])) }));
+
+function fakeJira(project: (url: string) => Response | Promise<Response>, permissions: (url: string) => Response | Promise<Response> = grant()) {
   const seen: { url: string; auth?: string }[] = [];
   const fn = (async (url: string, init?: RequestInit) => {
     seen.push({ url: String(url), auth: (init?.headers as Record<string, string> | undefined)?.Authorization });
     if (String(url).endsWith("/rest/api/3/myself")) return new Response(JSON.stringify({ displayName: "Pessoa" }));
+    if (String(url).includes("/rest/api/3/mypermissions")) return permissions(String(url));
     if (String(url).includes("/rest/api/3/project/search")) return new Response(JSON.stringify({ values: [{ key: "AB C", name: "Com espaço" }] }));
     return project(String(url));
   }) as typeof fetch;
@@ -48,6 +52,45 @@ const terminal = (): Terminal => {
 };
 
 const connect = (fetchFn: typeof fetch) => connectJira(terminal(), undefined, fetchFn, configPath);
+
+describe("gravar a conexão do Jira confere as permissões da conta no projeto", () => {
+  const projectOk = () => new Response(JSON.stringify({ key: "AB C" }));
+
+  it("falta CREATE_ISSUES: não grava e diz qual permissão falta", async () => {
+    const { fn } = fakeJira(projectOk, grant(["CREATE_ISSUES"]));
+    const err = (await connect(fn).catch((e: Error) => e)) as Error;
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toContain("CREATE_ISSUES");
+    expect(err.message).not.toContain("BROWSE_PROJECTS");
+    expect(err.message).toContain("AB C");
+    expect(existsSync(configPath)).toBe(false);
+  });
+
+  it("mypermissions responde 403 com o token no corpo: não grava e a causa não leva token nem auth", async () => {
+    const { fn } = fakeJira(projectOk, () => new Response(`negado ${leaks.join(" ")}`, { status: 403 }));
+    const err = (await connect(fn).catch((e: Error) => e)) as Error;
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toContain("respondeu 403");
+    for (const leak of leaks) expect(err.message).not.toContain(leak);
+    expect(existsSync(configPath)).toBe(false);
+  });
+
+  it("rede falha em mypermissions: não grava e mostra a causa sem a credencial", async () => {
+    const { fn } = fakeJira(projectOk, () => Promise.reject(new TypeError("fetch failed", { cause: new Error(`ECONNRESET ${token}`) })));
+    const err = (await connect(fn).catch((e: Error) => e)) as Error;
+    expect(err.message).toContain("sem resposta");
+    for (const leak of leaks) expect(err.message).not.toContain(leak);
+    expect(existsSync(configPath)).toBe(false);
+  });
+
+  it("as 4 permissões: grava, consultando mypermissions com a chave codificada e a mesma auth", async () => {
+    const { fn, seen } = fakeJira(projectOk);
+    await connect(fn);
+    expect(JSON.parse(readFileSync(configPath, "utf8")).jira).toMatchObject({ project: "AB C" });
+    const check = seen.find((s) => s.url.includes("/rest/api/3/mypermissions"));
+    expect(check).toEqual({ url: `${site}/rest/api/3/mypermissions?projectKey=AB%20C&permissions=${ALL_PERMISSIONS.join(",")}`, auth: `Basic ${auth}` });
+  });
+});
 
 describe("gravar a conexão do Jira confere o projeto no site", () => {
   it("200: grava a conexão com o projeto, conferido no mesmo site, com a mesma auth e a chave codificada", async () => {

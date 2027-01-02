@@ -6,6 +6,7 @@ import { chooseFrom } from "./choose.js";
 import type { Connection, Step, Terminal, Validation } from "./types.js";
 
 const CHECK_TIMEOUT_MS = 8_000;
+const PROJECT_PERMISSIONS = ["BROWSE_PROJECTS", "CREATE_ISSUES", "TRANSITION_ISSUES", "ADD_COMMENTS"];
 
 type JiraConfig = NonNullable<HarnessConfig["jira"]>;
 
@@ -27,11 +28,20 @@ export async function validateJiraProject(cfg: JiraConfig, project: string, fetc
   const fail = (why: string): Validation => ({ ok: false, detail: maskSecrets(why, [cfg.apiToken, auth]) });
   try {
     const res = await fetchFn(`${site}/rest/api/3/project/${encodeURIComponent(project)}`, { headers: { Authorization: `Basic ${auth}`, Accept: "application/json" }, signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
-    if (res.ok) return { ok: true, detail: `projeto ${project}` };
     if (res.status === 404) return fail(`projeto ${project} não existe ou não está visível em ${site}`);
-    return fail(`o Jira em ${site} respondeu ${res.status} ao conferir o projeto ${project}: ${(await res.text()).slice(0, 300)}`);
+    if (!res.ok) return fail(`o Jira em ${site} respondeu ${res.status} ao conferir o projeto ${project}: ${(await res.text()).slice(0, 300)}`);
   } catch (err) {
     return fail(`sem resposta de ${site} ao conferir o projeto ${project} (${(err as Error & { cause?: Error }).cause?.message ?? (err as Error).message})`);
+  }
+  try {
+    const res = await fetchFn(`${site}/rest/api/3/mypermissions?projectKey=${encodeURIComponent(project)}&permissions=${PROJECT_PERMISSIONS.join(",")}`, { headers: { Authorization: `Basic ${auth}`, Accept: "application/json" }, signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
+    if (res.status !== 200) return fail(`o Jira em ${site} respondeu ${res.status} ao conferir as permissões no projeto ${project}: ${(await res.text()).slice(0, 300)}`);
+    const { permissions = {} } = (await res.json()) as { permissions?: Record<string, { havePermission?: boolean }> };
+    const missing = PROJECT_PERMISSIONS.filter((key) => permissions[key]?.havePermission !== true);
+    if (missing.length) return fail(`a conta ${cfg.email} não tem ${missing.join(", ")} no projeto ${project} em ${site}`);
+    return { ok: true, detail: `projeto ${project}` };
+  } catch (err) {
+    return fail(`sem resposta de ${site} ao conferir as permissões no projeto ${project} (${(err as Error & { cause?: Error }).cause?.message ?? (err as Error).message})`);
   }
 }
 
