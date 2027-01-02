@@ -45,6 +45,7 @@ export interface TuiData {
   mcp?: import("../mcp.js").McpStatus[];
   agents?: AgentRow[];
   providersOnPath?: string[];
+  models?: Record<string, string[]>;
   source?: string;
   mcpUsers?: { agent: string; allow: string[] }[];
   ideias?: Ideia[];
@@ -128,6 +129,7 @@ export interface KeyContext {
   mcpCount?: number;
   agents?: AgentRow[];
   providersOnPath?: string[];
+  models?: Record<string, string[]>;
   revisor?: RevisorData;
   boards?: string[];
   cancelTargets?: CancelTarget[];
@@ -230,6 +232,11 @@ export const chargeMessage = (epic: string): string =>
   `Cobrança do ${epic}: em que pé está cada card aberto, o que está parado e por quê? Se der para avançar, despache o próximo passo agora.`;
 
 export const answerMessage = (question: string, answer: string): string => `${answer}\n(resposta à sua pergunta: ${question})`;
+
+function typeInChat(state: TuiState, input: string): TuiState {
+  const chat = openTab(state, "session");
+  return { ...chat, input, session: { ...chat.session, focus: "input" } };
+}
 
 export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ctx: KeyContext = {}): KeyResult {
   const key = SS3_TO_CSI[rawKey] ?? rawKey;
@@ -377,7 +384,9 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
   }
 
   if (next.view === "agentes") {
-    const hit = applyAgentsKey(ctx.agents ?? [], next.agentSelected, key, ctx.providersOnPath);
+    const hit = applyAgentsKey(ctx.agents ?? [], next.agentSelected, key, ctx.providersOnPath, ctx.models);
+    if (hit?.type && !next.session.draft) return { state: typeInChat({ ...next, agentSelected: hit.selected }, hit.type), refresh };
+    if (hit?.type) return { state: { ...next, agentSelected: hit.selected, notice: `Na Conversa, digite ${hit.type}e escolha o modelo` }, refresh };
     if (hit) return { state: { ...next, agentSelected: hit.selected, notice: hit.notice ?? next.notice }, refresh, modelChoice: hit.request };
   }
 

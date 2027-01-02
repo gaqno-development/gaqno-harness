@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { outOfQuota } from "./retry.js";
 import { runOutcome, type RunRecord } from "./types.js";
 import { WindowLock } from "./window-lock.js";
 
@@ -28,15 +29,24 @@ export interface PullStatus {
   head: string;
   checks: "ok" | "falhou" | "rodando" | "sem";
 }
+interface Attempt {
+  vezes: number;
+  em: number;
+  cancelada?: boolean;
+}
 interface Attempts {
   pausado?: boolean;
-  feitas: Record<string, { vezes: number; em: number }>;
+  feitas: Record<string, Attempt>;
 }
 
-const MAX_TRIES = 2;
+const TRIES_BEFORE_ASKING = 2;
 const RETRY_MS = 30 * 60_000;
+const MAX_RETRY_MS = 6 * 60 * 60_000;
 const KEEP_MS = 30 * 86_400_000;
 export const pullName = (p: Pick<PendingReview, "repo" | "number">): string => `${p.repo.split("/")[1] ?? p.repo}#${p.number}`;
+
+const retryAt = ({ vezes, em }: Attempt): number => em + Math.min(MAX_RETRY_MS, RETRY_MS * 2 ** (vezes - 1));
+const wait = (ms: number): string => (ms > 90 * 60_000 ? `${Math.round(ms / 3_600_000)} h` : `${Math.ceil(ms / 60_000)} min`);
 
 export function withinHours(cfg: Pick<AutoReviewConfig, "horario" | "fuso">, now: number): boolean {
   const m = /^(\d{2}:\d{2})-(\d{2}:\d{2})$/.exec(cfg.horario ?? "");
@@ -68,7 +78,8 @@ export interface AutoReviewDeps {
   discover: () => Promise<PendingReview[]>;
   status: (p: PendingReview) => Promise<PullStatus>;
   run: (p: PendingReview) => Promise<RunRecord | undefined>;
-  giveUp: (p: PendingReview) => Promise<void>;
+  quotaAt?: () => Promise<number | undefined>;
+  askPerson: (p: PendingReview) => Promise<void>;
   closing: () => boolean;
   statePath: string;
   onUpdate: (text: string) => void;
@@ -141,27 +152,35 @@ export class AutoReviewer {
       const key = `${p.event_key}|${pull.checks}`;
       const state = await this.load();
       const done = state.feitas[key];
-      if (done && done.vezes >= MAX_TRIES) {
-        waiting.push(`${pullName(p)} precisa de você`);
+      if (done?.cancelada) {
+        waiting.push(`${pullName(p)} cancelada por você`);
         continue;
       }
-      if (done && this.now() - done.em < RETRY_MS) {
-        waiting.push(`${pullName(p)} tenta de novo em ${Math.ceil((RETRY_MS - (this.now() - done.em)) / 60_000)} min`);
+      if (done && this.now() < retryAt(done)) {
+        waiting.push(`${pullName(p)} tenta de novo em ${wait(retryAt(done) - this.now())}`);
         continue;
       }
       if (state.pausado || this.stopped) return this.say("pausada");
+      const quotaAt = this.deps.quotaAt ? await this.deps.quotaAt() : this.now();
+      if (quotaAt === undefined || quotaAt > this.now()) return this.say(`sem limite de uso em nenhum provedor${quotaAt ? `: volta às ${this.clock(quotaAt)}` : ": confiro de novo a cada rodada"}`);
       this.say(`revisando ${pullName(p)}`);
       const record = await this.deps.run(p);
       const outcome = record ? runOutcome(record) : "failed";
       if (outcome === "cancelled" && this.deps.closing()) return false;
+      if (record && outOfQuota(record)) return this.say(`o limite de uso acabou em ${pullName(p)}: volta sozinho na próxima rodada`);
       const fresh = await this.load();
-      const vezes = outcome === "cancelled" ? MAX_TRIES : (fresh.feitas[key]?.vezes ?? 0) + 1;
-      fresh.feitas[key] = { vezes, em: this.now() };
+      const cancelada = outcome === "cancelled" || undefined;
+      const vezes = (fresh.feitas[key]?.vezes ?? 0) + 1;
+      fresh.feitas[key] = { vezes, em: this.now(), cancelada };
       await this.save(fresh);
-      if (outcome !== "cancelled" && vezes >= MAX_TRIES && (await this.deps.discover()).some((x) => x.event_key === p.event_key)) await this.deps.giveUp(p);
+      if (!cancelada && vezes === TRIES_BEFORE_ASKING && (await this.deps.discover()).some((x) => x.event_key === p.event_key)) await this.deps.askPerson(p);
       return true;
     }
-    return this.say(waiting.length ? waiting.join(" · ") : `fila vazia às ${new Date(this.now()).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: cfg.fuso })}`);
+    return this.say(waiting.length ? waiting.join(" · ") : `fila vazia às ${this.clock(this.now())}`);
+  }
+
+  private clock(at: number): string {
+    return new Date(at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: this.deps.cfg.fuso });
   }
 
   private say(text: string): false {

@@ -22,7 +22,7 @@ function world(p: Partial<AutoReviewDeps> & { queue: PendingReview[]; pull?: Par
     discover: async () => [...w.queue],
     status: async () => ({ author: "caio", open: true, head: SHA, checks: "ok", ...p.pull }),
     run: async (x) => { w.ran.push(x.number); if (p.publishes !== false) w.queue = w.queue.filter((q) => q !== x); return record(); },
-    giveUp: async (x) => void w.gaveUp.push(x.number),
+    askPerson: async (x) => void w.gaveUp.push(x.number),
     closing: () => false,
     statePath,
     onUpdate: (t) => w.said.push(t),
@@ -56,20 +56,29 @@ describe("revisão automática", () => {
     const sat = Date.parse("2027-01-02T15:00:00Z");
     expect([withinHours({ horario: "09:00-19:30", fuso: "America/Sao_Paulo" }, sat), withinHours({}, sat), withinHours({ horario: "cedo" }, NOON)]).toEqual([false, true, false]);
   });
-  it("sem parecer publicado: tenta de novo depois de 30 min, e na segunda chama a pessoa", async () => {
-    const w = world({ queue: [pr(1)], publishes: false });
+  it("sem parecer publicado: tenta para sempre, cada vez mais espaçado, e chama a pessoa uma vez", async () => {
+    const w = world({ queue: [pr(1)], publishes: false, pull: { author: "ana" } });
     await w.reviewer.tick();
     expect([w.ran, w.said.at(-1)]).toEqual([[1], "api#1 tenta de novo em 30 min"]);
-    w.at += 31 * 60_000;
-    await w.reviewer.tick();
-    w.at += 31 * 60_000;
-    await w.reviewer.tick();
-    expect([w.ran, w.gaveUp, w.said.at(-1)]).toEqual([[1, 1], [1], "api#1 precisa de você"]);
+    for (const minutes of [31, 61, 121, 241]) {
+      w.at += minutes * 60_000;
+      await w.reviewer.tick();
+    }
+    expect([w.ran, w.gaveUp, w.said.at(-1)]).toEqual([[1, 1, 1, 1, 1], [1], "api#1 tenta de novo em 6 h"]);
+  });
+  it("limite de uso não conta como tentativa, e sem nenhum provedor livre ele nem começa", async () => {
+    const quota = world({ queue: [pr(1)], run: async () => record({ exitCode: 1, output: "You've hit your 5-hour limit" }) });
+    await quota.reviewer.tick();
+    expect(quota.said.at(-1)).toContain("volta sozinho na próxima rodada");
+    await expect(readFile(statePath, "utf8")).rejects.toThrow();
+    const full = world({ queue: [pr(1)], quotaAt: async () => NOON + 3_600_000 });
+    await full.reviewer.tick();
+    expect([full.ran, full.said.at(-1)]).toEqual([[], "sem limite de uso em nenhum provedor: volta às 13:00"]);
   });
   it("cancelada pela pessoa não volta; cancelada porque o harness fechou, volta", async () => {
     const w = world({ queue: [pr(1)], run: async () => record({ status: "cancelled" }) });
     await w.reviewer.tick();
-    expect(w.said.at(-1)).toBe("api#1 precisa de você");
+    expect(w.said.at(-1)).toBe("api#1 cancelada por você");
     expect(w.gaveUp).toEqual([]);
     await writeFile(statePath, '{"feitas":{}}');
     await world({ queue: [pr(1)], run: async () => record({ status: "cancelled" }), closing: () => true }).reviewer.tick();

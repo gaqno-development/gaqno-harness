@@ -382,6 +382,7 @@ export async function runTui(
         mcpCount: data.mcp?.length,
         agents: data.agents,
         providersOnPath: data.providersOnPath,
+        models: data.models,
         revisor: data.revisor,
         boards: data.boards?.filter((b) => b.projeto).map((b) => b.projeto),
         cancelTargets: cancelTargets(data.records, state.detailKey, Date.now()),

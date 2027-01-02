@@ -130,7 +130,13 @@ export function parseCodexStream(stdout: string): StreamSnapshot {
   return parsed.sawJson ? parsed : { ...parsed, text: stdout.trim() };
 }
 
-const codexSandbox = async (cwd: string): Promise<string[]> => ["--sandbox", "workspace-write", ...(await gitDirArgs(cwd))];
+const codexSandbox = async ({ cwd, reach }: ProviderRunInput): Promise<string[]> => [
+  "--sandbox",
+  "workspace-write",
+  ...(await gitDirArgs(cwd)),
+  ...(reach?.folders ?? []).flatMap((folder) => ["--add-dir", folder]),
+  ...(reach?.network ? ["-c", "sandbox_workspace_write.network_access=true"] : []),
+];
 
 async function gitDirArgs(cwd: string): Promise<string[]> {
   const git = await spawnCapture("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd, 5_000).catch(() => undefined);
@@ -147,7 +153,7 @@ export const codexProvider: Provider = {
   },
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
     const started = Date.now();
-    const args = ["exec", "--skip-git-repo-check", ...(input.takeover && !input.toolless ? await codexSandbox(input.cwd) : []), ...(input.mcp?.gateway ? codexGatewayArgs(input.mcp.gateway) : []), ...(input.model ? ["--model", input.model] : []), ...(input.effort ? ["--effort", input.effort] : [])];
+    const args = ["exec", "--skip-git-repo-check", ...(input.takeover && !input.toolless ? await codexSandbox(input) : []), ...(input.mcp?.gateway ? codexGatewayArgs(input.mcp.gateway) : []), ...(input.model ? ["--model", input.model] : []), ...(input.effort ? ["--effort", input.effort] : [])];
     if (input.resume) args.push("resume", "--json", "--", input.resume, input.prompt);
     else args.push("--json", "--", input.prompt);
     const feed = streamFeed(input, codexParser());
@@ -276,7 +282,7 @@ export const fakeProvider: Provider = {
 
 const ollamaHost = (): string => process.env.OLLAMA_HOST ?? "http://localhost:11434";
 
-async function pulledModels(host: string): Promise<string[]> {
+export async function pulledModels(host = ollamaHost()): Promise<string[]> {
   const res = await fetch(`${host}/api/tags`, { signal: AbortSignal.timeout(3_000) });
   if (!res.ok) throw new Error(`Ollama respondeu ${res.status} em ${host}`);
   return ((await res.json()) as { models?: { name: string }[] }).models?.map((m) => m.name) ?? [];

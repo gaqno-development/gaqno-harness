@@ -130,4 +130,10 @@ it("nenhum argumento do Codex se repete, nem ao assumir no lugar de outro proved
     expect(flags).toContain("--sandbox");
     expect(flags).toEqual([...new Set(flags)]);
   }
+  const argsWith = async (reach?: { network: boolean; folders: string[] }) => {
+    await codexProvider.run({ prompt: "oi", cwd: dir, takeover: true, reach });
+    return readFileSync(join(dir, "codex.args"), "utf8").split("\n").join(" ");
+  };
+  expect(await argsWith()).not.toMatch(/network_access|add-dir/);
+  expect(await argsWith({ network: true, folders: ["/dados"] })).toContain("--add-dir /dados -c sandbox_workspace_write.network_access=true");
 });

@@ -120,12 +120,19 @@ async function ownerOf(last: RunRecord): Promise<AgentEngine> {
   return agent && (last.takeover || last.provider === agent.provider) ? agent : last;
 }
 
+async function pluginRulesOf({ plugins: wanted }: AgentDef): Promise<string> {
+  if (!wanted?.length) return "";
+  const [{ discoverPlugins, resolvePluginDirs }, { pluginRules }] = await Promise.all([import("./plugins.js"), import("./plugin-rules.js")]);
+  return pluginRules(resolvePluginDirs(await discoverPlugins(), wanted).dirs);
+}
+
 const switching = {
   pick: async (last: RunRecord) => providerFor(await ownerOf(last), undefined, true),
   brief: async (last: RunRecord, text: string) => {
     const agent = await loadAgent(join(HARNESS_DIR, "agents"), last.agent);
     const skills = await Promise.all(agent.skills.map((s) => loadSkill(join(HARNESS_DIR, "skills"), s)));
-    return assemblePrompt(agent.prompt, skills, `${text}\n\n${memoryBlock(await loadLessons(RUNS_DIR, agent.name))}`);
+    const rules = await pluginRulesOf(agent);
+    return assemblePrompt(agent.prompt, skills, `${text}\n\n${rules ? `${rules}\n\n` : ""}${memoryBlock(await loadLessons(RUNS_DIR, agent.name))}`);
   },
 };
 
@@ -134,9 +141,11 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
   const skillTexts: string[] = [];
   for (const skill of agent.skills) skillTexts.push(await loadSkill(join(HARNESS_DIR, "skills"), skill));
   const body = mode === "dispatch" ? buildBrief(task) : task;
-  const prompt = assemblePrompt(agent.prompt, skillTexts, `${opts.prompt ?? (opts.context ? `${body}\n\n${opts.context}` : body)}\n\n${memoryBlock(await loadLessons(RUNS_DIR, agent.name))}`);
   const chosen = opts.provider || opts.model || opts.dryRun;
   const { provider, model, effort, takeover } = chosen ? { provider: getProvider(opts.provider ?? agent.provider), model: opts.model ?? agent.model, effort: opts.provider && opts.provider !== agent.provider ? undefined : agent.effort, takeover: false } : await providerFor(agent);
+  const rules = provider.id === "claude-code" ? "" : await pluginRulesOf(agent);
+  const request = opts.prompt ?? [body, opts.context].filter(Boolean).join("\n\n");
+  const prompt = assemblePrompt(agent.prompt, skillTexts, [request, rules, memoryBlock(await loadLessons(RUNS_DIR, agent.name))].filter(Boolean).join("\n\n"));
   let pluginDirs: string[] | undefined;
   if (agent.plugins?.length && provider.id === "claude-code") {
     const { discoverPlugins, resolvePluginDirs } = await import("./plugins.js");
@@ -173,6 +182,7 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     mcp,
     takeover,
     toolless: agent.toolless,
+    reach: agent.reach,
     live: opts.live,
     onStart: opts.onStart,
     clean: opts.clean,
@@ -341,6 +351,7 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
   data.waiting = liveTeam?.waiting();
   data.agents = (await import("./agent-rows.js")).agentRows(await loadAgents(join(HARNESS_DIR, "agents")).catch(() => []), data.records);
   data.providersOnPath = await (await import("./connections/catalog.js")).providersOnPath().catch(() => []);
+  if (view?.background) data.models = (await modelCatalog()).peek([...data.providersOnPath, ...data.agents.map((a) => a.provider)]);
   const guardian = await guardianConfig().catch(() => undefined);
   data.guard = { agent: guardian?.ligado ? guardian.agente : undefined, entries: await (await import("./guard/log.js")).readGuardLog(30) };
   data.hidden = await loadHidden(HIDDEN_PATH);
@@ -410,6 +421,7 @@ interface Team {
   reopen(): Promise<string[]>;
   prioritize(next: Priorities): void;
   close(): void;
+  finish(first: RunRecord): Promise<RunRecord>;
   idle(): Promise<void>;
 }
 
@@ -439,7 +451,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
   const saveRun = (record: RunRecord) => writeRecord(join(RUNS_DIR, `${record.id}.json`), record).catch(() => {});
   const resumeRun = (root: string, message: string, onStart = () => {}) =>
     new Promise<RunRecord>((resolve, reject) => {
-      continueRun(RUNS_DIR, root, message, { getProvider, ...switching, pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, onDone: resolve, onFail: reject }).then(onStart, reject);
+      continueRun(RUNS_DIR, root, message, { getProvider, ...switching, pluginDirs: agentPluginDirs, mcp: agentMcp, reach: agentReach, live: opts.live, onDone: resolve, onFail: reject }).then(onStart, reject);
     });
 
   const retries = {
@@ -504,7 +516,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       const talk = (id: string, text: string, onStart = () => {}) =>
         new Promise<RunRecord>((resolve, reject) => {
           const brief = async (last: RunRecord, work: string) => switching.brief(last, coordinatorBrief(epic, work, await portrait()));
-          continueRun(RUNS_DIR, id, text, { getProvider, ...switching, brief, restart: (last) => isStale(last, Date.now()), pluginDirs: agentPluginDirs, mcp: agentMcp, live: opts.live, clean, onRaw, onDone: resolve, onFail: reject }).then(onStart, reject);
+          continueRun(RUNS_DIR, id, text, { getProvider, ...switching, brief, restart: (last) => isStale(last, Date.now()), pluginDirs: agentPluginDirs, mcp: agentMcp, reach: agentReach, live: opts.live, clean, onRaw, onDone: resolve, onFail: reject }).then(onStart, reject);
         });
       const settle = (first: RunRecord, id: string) => withRetries(first, { ...retries, quotaOnly: true, resume: (_, text) => ((raw = ""), talk(id, `${text}\n\n${ASK_PROTOCOL}`)) });
       const portrait = async () => {
@@ -599,6 +611,7 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       scheduler.close();
     },
     waiting: () => scheduler.waiting(),
+    finish: (first) => withRetries(first, { ...retries, resume: (_, message) => resumeRun(first.id, message) }),
     async idle() {
       do {
         await coordinators.idle();
@@ -749,13 +762,17 @@ function stopAgentsOnSignals(): void {
   }
 }
 
+let catalog: import("./provider-models.js").ModelCatalog | undefined;
+const modelCatalog = async () => (catalog ??= new (await import("./provider-models.js")).ModelCatalog());
+
 async function loadCompletion(): Promise<import("./tui/complete.js").CompletionSource> {
   const { execFile } = await import("node:child_process");
   const files = await new Promise<string[]>((done) =>
     execFile("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { maxBuffer: 32_000_000, timeout: 5_000 }, (err, out) => done(err ? [] : out.split("\0").filter((f) => f && !f.startsWith(".harness/")))),
   );
-  const agents = await loadAgents(join(HARNESS_DIR, "agents")).then((list) => list.map((a) => a.name), () => []);
-  return { files, agents };
+  const agents = await loadAgents(join(HARNESS_DIR, "agents")).catch((): AgentDef[] => []);
+  const models = (await modelCatalog()).peek(agents.map((a) => a.provider));
+  return { files, agents: agents.map((a) => a.name), models: Object.fromEntries(agents.map((a) => [a.name, models[a.provider]])) };
 }
 
 async function loadFiles(run: RunRecord): Promise<import("./filetree.js").AgentFiles> {
@@ -839,6 +856,8 @@ async function mcpAccess(allow: string[] = []): Promise<import("./mcp.js").McpAc
 async function agentMcp(record: RunRecord): Promise<import("./mcp.js").McpAccess | undefined> {
   return mcpAccess((await loadAgent(join(HARNESS_DIR, "agents"), record.agent).catch(() => undefined))?.mcp);
 }
+
+const agentReach = async (record: RunRecord): Promise<import("./types.js").Reach | undefined> => (await loadAgent(join(HARNESS_DIR, "agents"), record.agent).catch(() => undefined))?.reach;
 
 const harnessJson = async <T>(file: string): Promise<T> => {
   const text = await readFile(join(HARNESS_DIR, file), "utf8").catch(() => "{}");
@@ -948,8 +967,15 @@ async function openDashboard(): Promise<void> {
           cfg,
           discover: async () => parsePending(await runJson(cfg.descobrir.map(home))).filter((p) => !scope.org || inScope(p.repo, scope)),
           status: pullStatus,
-          run: (p) => execute("dispatch", cfg.agente, autoReviewTask(p), { dryRun: false, card: pullName(p), cwd: cfg.pasta && home(cfg.pasta), quiet: true, live }),
-          giveUp: async (p) => void (await (await import("./questions.js")).updateQuestions(QUESTIONS_PATH, { asked: [{ text: `O revisor tentou duas vezes e não publicou o review de ${pullName(p)}. Você olha essa PR?` }] })),
+          run: async (p) => {
+            const first = await execute("dispatch", cfg.agente, autoReviewTask(p), { dryRun: false, card: pullName(p), cwd: cfg.pasta && home(cfg.pasta), quiet: true, live });
+            return first && team.finish(first);
+          },
+          quotaAt: async () => {
+            const { nextTry } = await import("./failover.js");
+            return nextTry(getProvider((await loadAgent(join(HARNESS_DIR, "agents"), cfg.agente)).provider), await failoverDeps());
+          },
+          askPerson: async (p) => void (await (await import("./questions.js")).updateQuestions(QUESTIONS_PATH, { asked: [{ text: `O revisor tentou duas vezes e não publicou o review de ${pullName(p)}. Ele segue tentando, cada vez mais espaçado. Você olha essa PR?` }] })),
           closing: () => live.closed,
           statePath: join(RUNS_DIR, "..", "revisor-auto.json"),
           onUpdate,
@@ -1037,7 +1063,7 @@ async function openDashboard(): Promise<void> {
       onSessionMessage: async (id, message) => {
         const first = (await readAllRuns()).find((r) => r.id === id);
         if (first?.agent === COORDINATOR && first.epic) return team.order(first.epic, message, id);
-        return continueRun(RUNS_DIR, id, message, { getProvider, ...switching, pluginDirs: agentPluginDirs, mcp: agentMcp, live });
+        return continueRun(RUNS_DIR, id, message, { getProvider, ...switching, pluginDirs: agentPluginDirs, mcp: agentMcp, reach: agentReach, live });
       },
     });
     logs.close();
@@ -1086,6 +1112,8 @@ async function main() {
       const rows = (await import("./agent-rows.js")).agentRows(agents, []);
       if (!wanted.length) {
         for (const a of rows) console.log(`${bold(padEndVisible(a.name, 14))} ${padEndVisible(choiceLabel(a.choice), 34)} ${muted(a.provider)}`);
+        const suggested = name ? await (await modelCatalog()).of(rows[0].provider) : [];
+        if (suggested.length) console.log(`modelos do ${rows[0].provider}: ${suggested.join(", ")}`);
         console.log(muted(`Trocar: harness model <agente> <modelo|${DEFAULT_WORD}> [esforço|${DEFAULT_WORD}]`));
         break;
       }

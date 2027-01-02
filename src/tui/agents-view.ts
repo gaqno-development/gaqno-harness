@@ -21,8 +21,10 @@ export interface AgentsKeyResult {
   selected: number;
   request?: ChoiceRequest;
   notice?: string;
+  type?: string;
 }
 
+const MAX_CYCLED_MODELS = 10;
 const clampIndex = (index: number, length: number): number => Math.max(0, Math.min(index, length - 1));
 const STEPS: Record<string, number> = { j: 1, "\u001b[B": 1, k: -1, "\u001b[A": -1 };
 
@@ -33,16 +35,21 @@ function nextProvider(agent: AgentRow, onPath: string[]): Pick<AgentsKeyResult, 
   return { request: { agent, provider, choice: { effort: takesEffort(provider) ? agent.choice.effort : undefined } } };
 }
 
-export function applyAgentsKey(rows: AgentRow[], selected: number, key: string, onPath: string[] = []): AgentsKeyResult | undefined {
+function chooseModel(agent: AgentRow, models: string[]): Pick<AgentsKeyResult, "request" | "type"> {
+  if (!models.length || models.length > MAX_CYCLED_MODELS) return { type: `/model ${agent.name} ` };
+  return { request: { agent, choice: nextModel(models, agent.choice) } };
+}
+
+export function applyAgentsKey(rows: AgentRow[], selected: number, key: string, onPath: string[] = [], models: Record<string, string[]> = {}): AgentsKeyResult | undefined {
   const at = clampIndex(selected, rows.length);
   if (key in STEPS) return { selected: clampIndex(at + STEPS[key], rows.length) };
   if (key !== "m" && key !== "e" && key !== "p") return undefined;
   const agent = rows[at];
   if (!agent) return { selected: at };
   if (key === "p") return { selected: at, ...nextProvider(agent, onPath) };
-  const choice = (key === "m" ? nextModel : nextEffort)(agent.provider, agent.choice);
-  if (choice) return { selected: at, request: { agent, choice } };
-  return { selected: at, notice: key === "m" ? `Para o ${agent.provider}, digite /model ${agent.name} <modelo>` : `O ${agent.provider} não aceita esforço por aqui` };
+  if (key === "m") return { selected: at, ...chooseModel(agent, models[agent.provider] ?? []) };
+  const choice = nextEffort(agent.provider, agent.choice);
+  return choice ? { selected: at, request: { agent, choice } } : { selected: at, notice: `O ${agent.provider} não aceita esforço por aqui` };
 }
 
 const placeOf = (run: RunRecord): string => oneLine(run.card ?? run.epic ?? "trabalho sem épico");

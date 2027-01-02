@@ -25,7 +25,7 @@ const delivery = (record: RunRecord): Pick<RunRecord, "verdict" | "summary"> => 
 
 export async function runAndRecord(
   runsDir: string,
-  input: { agent: string; provider: Provider; model?: string; effort?: string; mode: RunRecord["mode"]; epic?: string; card?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[]; mcp?: import("./mcp.js").McpAccess; takeover?: boolean; toolless?: boolean; live?: LiveHub; resume?: string; continues?: string; onStart?: () => void; clean?: (text: string) => string; onRaw?: (text: string) => void },
+  input: { agent: string; provider: Provider; model?: string; effort?: string; mode: RunRecord["mode"]; epic?: string; card?: string; task: string; prompt: string; cwd: string; pluginDirs?: string[]; mcp?: import("./mcp.js").McpAccess; takeover?: boolean; toolless?: boolean; reach?: import("./types.js").Reach; live?: LiveHub; resume?: string; continues?: string; onStart?: () => void; clean?: (text: string) => string; onRaw?: (text: string) => void },
 ): Promise<RunRecord> {
   if (input.live?.closed) throw new Error("a TUI foi encerrada: nenhum agente novo é iniciado");
   lastStart = Math.max(Date.now(), lastStart + 1);
@@ -95,6 +95,7 @@ export async function runAndRecord(
       prompt: input.prompt,
       takeover: input.takeover,
       toolless: input.toolless,
+      reach: input.reach,
       model: input.model,
       effort: input.effort,
       cwd: input.cwd,

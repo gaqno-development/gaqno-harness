@@ -35,9 +35,10 @@ export interface FailoverDeps {
 
 async function candidates(own: Provider, deps: FailoverDeps): Promise<Provider[]> {
   if (!own.handsOn || process.env.HARNESS_FALLBACK === "0") return [own];
-  const others = deps.providers.filter((p) => p.id !== own.id && p.handsOn);
-  const ready = await Promise.all(others.map((p) => p.available().then((a) => a.ok, () => false)));
-  return [own, ...others.filter((_, i) => ready[i])];
+  const all = [own, ...deps.providers.filter((p) => p.id !== own.id && p.handsOn)];
+  const ready = await Promise.all(all.map((p) => p.available().then((a) => a.ok, () => false)));
+  const usable = all.filter((_, i) => ready[i]);
+  return usable.length ? usable : [own];
 }
 
 export async function pickProvider(own: Provider, deps: FailoverDeps): Promise<Provider | undefined> {

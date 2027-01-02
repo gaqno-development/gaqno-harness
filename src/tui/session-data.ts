@@ -41,7 +41,7 @@ export async function continueRun(
   runsDir: string,
   id: string,
   message: string,
-  deps: { getProvider: (id: string) => Provider; pick?: (last: RunRecord) => Promise<{ provider: Provider; takeover: boolean } & Pick<AgentDef, "model" | "effort">>; brief?: (last: RunRecord, text: string) => Promise<string>; restart?: (last: RunRecord) => boolean; pluginDirs?: (record: RunRecord) => Promise<string[] | undefined>; mcp?: (record: RunRecord) => Promise<import("../mcp.js").McpAccess | undefined>; live?: LiveHub; clean?: (text: string) => string; onRaw?: (text: string) => void; onDone?: (record: RunRecord) => void; onFail?: (err: Error) => void },
+  deps: { getProvider: (id: string) => Provider; pick?: (last: RunRecord) => Promise<{ provider: Provider; takeover: boolean } & Pick<AgentDef, "model" | "effort">>; brief?: (last: RunRecord, text: string) => Promise<string>; restart?: (last: RunRecord) => boolean; pluginDirs?: (record: RunRecord) => Promise<string[] | undefined>; mcp?: (record: RunRecord) => Promise<import("../mcp.js").McpAccess | undefined>; reach?: (record: RunRecord) => Promise<import("../types.js").Reach | undefined>; live?: LiveHub; clean?: (text: string) => string; onRaw?: (text: string) => void; onDone?: (record: RunRecord) => void; onFail?: (err: Error) => void },
 ): Promise<void> {
   const runs = buildChains(new SessionStore(runsDir).load(id).records).find((c) => c.id === id)?.runs ?? [];
   const last = runs.at(-1);
@@ -60,6 +60,7 @@ export async function continueRun(
   if (!availability.ok) throw new Error(`provider ${provider.id} indisponível: ${availability.detail}`);
   const pluginDirs = await deps.pluginDirs?.(last);
   const mcp = await deps.mcp?.(last);
+  const reach = await deps.reach?.(last);
   const news = memoryNews(await loadLessons(runsDir, last.agent), Date.parse(last.startedAt), [last.card ?? last.epic ?? ""]);
   await new Promise<void>((resolve, reject) => {
     runAndRecord(runsDir, {
@@ -76,6 +77,7 @@ export async function continueRun(
       cwd: last.cwd ?? process.cwd(),
       pluginDirs,
       mcp,
+      reach,
       live: deps.live,
       resume: own?.sessionId,
       continues: last.id,
