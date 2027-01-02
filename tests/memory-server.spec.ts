@@ -1,4 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,6 +38,13 @@ describe("o servidor da memória", () => {
     expect((await readMemoryServer(dataDir(1)))?.external).toBeUndefined();
     expect((await readMemoryServer(dataDir(1, 'server_url = "http://outro"\n')))?.external).toBe("http://outro");
     expect(await readMemoryServer("/nao/existe")).toBeUndefined();
+  });
+
+  it("porta ocupada pela própria memória não é trocada", async () => {
+    const memory = createHttpServer((_, res) => res.setHeader("content-type", "application/json").end("{}"));
+    await new Promise<void>((resolve) => memory.listen(0, "127.0.0.1", resolve));
+    servers.push(memory);
+    expect(await moveToFreePort(dataDir((memory.address() as { port: number }).port))).toBeUndefined();
   });
 
   it("segue as variáveis do próprio ai-memory", () => {

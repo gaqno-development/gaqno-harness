@@ -24,6 +24,7 @@ export const SLASH_COMMANDS: { name: string; hint: string; args?: "agent" | "tex
   { name: "tracker", hint: "estado da integração com o tracker" },
   { name: "improve", hint: '<agente> "<tarefa>" evolui o prompt', args: "agent" },
   { name: "connect", hint: "wizard de conexão" },
+  { name: "doctor", hint: "verifica o harness e conserta o que for seguro (--dry-run só mostra)" },
 ];
 
 export interface CompletionSource {
