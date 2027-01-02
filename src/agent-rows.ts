@@ -1,5 +1,6 @@
 import { COORDINATOR } from "./coordinator.js";
 import { isEffort, type ModelChoice } from "./model-choice.js";
+import { outOfQuota } from "./retry.js";
 import { runOutcome, type AgentDef, type RunRecord } from "./types.js";
 
 export interface AgentRow {
@@ -28,6 +29,7 @@ function awaitedEpics(own: RunRecord[], live: RunRecord[]): string[] {
 
 export function agentRows(agents: AgentDef[], records: RunRecord[]): AgentRow[] {
   const live = records.filter((r) => r.status === "running" && !r.orphan);
+  const handedOff = new Set(records.map((r) => r.continues));
   return agents.map(({ name, provider, model, effort, skills, mcp = [], readOnly, prompt, file }) => {
     const own = records.filter((r) => r.agent === name);
     const count = (outcome: string) => own.filter((r) => runOutcome(r) === outcome).length;
@@ -37,7 +39,7 @@ export function agentRows(agents: AgentDef[], records: RunRecord[]): AgentRow[] 
       working: live.filter((r) => r.agent === name).sort((a, b) => a.startedAt.localeCompare(b.startedAt)),
       awaiting: name === COORDINATOR ? awaitedEpics(own, live) : [],
       done: count("ok"),
-      failed: count("failed"),
+      failed: own.filter((r) => runOutcome(r) === "failed" && !(outOfQuota(r) && handedOff.has(r.id))).length,
       costUsd: own.reduce((sum, r) => sum + (r.costUsd ?? 0), 0),
     };
   });
