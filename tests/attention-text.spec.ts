@@ -39,7 +39,6 @@ describe("a questão escolhida na Atenção aparece inteira", () => {
       const out = shown(data, s, 80, 24);
       expect(out.split("\n")).toHaveLength(24);
       expect(out).toContain("PgUp/PgDn");
-      // O começo repetido na linha do item não conta como leitura.
       for (const w of out.split("\n").filter((l) => l.startsWith("     ")).join(" ").match(/\bp\d+\b/g) ?? []) seen.add(w);
       s = press(s, "\u001b[6~");
     }

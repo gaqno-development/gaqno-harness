@@ -50,7 +50,6 @@ describe("cancelamento de runs", () => {
         }),
     };
     const promise = runAndRecord(dir, { agent: "dev", provider: hanging, mode: "run", task: "tarefa longa" });
-    // Espera o record nascer e o provider entregar o cancelamento: prazo fixo falha com a máquina ocupada.
     const listed = await vi.waitFor(async () => {
       const files = await readdir(dir);
       if (!files.length || !kill) throw new Error("ainda não começou");

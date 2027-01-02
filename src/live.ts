@@ -1,18 +1,5 @@
 import type { ChildProcess } from "node:child_process";
 
-/**
- * Sessão viva do Claude Code: o processo fica com o stdin aberto e
- * conversa em stream-json. É por aqui que a TUI responde pedidos de
- * permissão e fala com o agente enquanto ele trabalha.
- *
- * Regras: pedido sem resposta espera; mensagem de controle desconhecida
- * recebe erro, nunca allow; encerrar nega o que estiver pendente. O modo
- * de permissão é o que o usuário configurou: nada aqui o altera.
- *
- * Provado com o CLI 2.1.358: can_use_tool (allow e deny) e mensagem user
- * no meio do trabalho. NÃO verificado com o CLI real: a retirada de
- * pedido (control_cancel_request) e a resposta de controle com erro.
- */
 export const LIVE_ARGS = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio"];
 
 type Input = Record<string, unknown>;
@@ -27,7 +14,6 @@ export type LiveEvent =
 
 const isObject = (v: unknown): v is Input => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Uma linha do stdout do CLI vira um evento; o que não interessa à sessão vira "other". */
 export function decodeLine(line: string): LiveEvent {
   let msg: unknown;
   try {
@@ -62,23 +48,19 @@ export function encodeDecision(id: string, input: Input, decision: Decision): st
 
 export const encodeControlError = (id: string, error: string) => line({ type: "control_response", response: { subtype: "error", request_id: id, error } });
 
-/** Ferramentas em que "permitir neste run" vale para qualquer arquivo. Nas demais, só para o pedido idêntico. */
 const FILE_TOOLS = new Set(["Read", "Glob", "Grep", "Edit", "MultiEdit", "Write", "NotebookEdit"]);
 
 const stable = (v: unknown): unknown =>
   Array.isArray(v) ? v.map(stable) : isObject(v) ? Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, stable(x)]) : v;
 
-/** A regra do "permitir neste run": `id` compara, `label` é o que a pessoa lê antes de aceitar. */
 export function ruleFor(toolName: string, input: Input): { id: string; label: string } {
   if (FILE_TOOLS.has(toolName)) return { id: toolName, label: `${toolName} em qualquer arquivo` };
-  const { description: _, ...rest } = input; // a descrição é prosa do agente, não muda o que roda
+  const { description: _, ...rest } = input;
   return { id: JSON.stringify([toolName, stable(toolName === "Bash" ? rest : input)]), label: toolName === "Bash" ? "só este mesmo comando exato" : "só este mesmo pedido, idêntico" };
 }
 
 export interface PendingPermission {
-  /** Ordem de chegada entre todos os agentes. */
   seq: number;
-  /** Única entre agentes: o request_id sozinho pode se repetir em dois processos. */
   key: string;
   requestId: string;
   runId: string;
@@ -96,7 +78,6 @@ export interface LiveContext {
   agent: string;
   epic?: string;
   task?: string;
-  /** A pessoa falou com o agente no meio do trabalho: o CLI não ecoa isso no stream. */
   onMessage?: (text: string) => void;
 }
 
@@ -105,7 +86,6 @@ interface Pipe {
   end(): void;
 }
 
-/** Uma execução viva: decide o que escrever no stdin do agente e quando fechá-lo. */
 export class LiveSession {
   readonly requests = new Map<string, PendingPermission>();
   private pipe?: Pipe;
@@ -113,7 +93,6 @@ export class LiveSession {
   private rules = new Set<string>();
   private results: string[] = [];
   private turnOpen = false;
-  /** Houve mensagem além do prompt neste turno: ela pode virar um turno a mais depois do result. */
   private extraMessage = false;
   private ended = false;
   private closing = false;
@@ -121,7 +100,6 @@ export class LiveSession {
 
   constructor(
     readonly ctx: LiveContext,
-    // 4s é o silêncio observado no probe depois do result sem nenhum turno novo.
     private readonly opts: { graceMs?: number } = {},
   ) {
     this.closing = ctx.hub.closed;
@@ -134,10 +112,9 @@ export class LiveSession {
     pipe.write(encodeUser(prompt));
   }
 
-  /** Liga a sessão a um processo recém-criado com stdin em pipe. */
   attach(child: ChildProcess, prompt: string): void {
     const stdin = child.stdin!;
-    stdin.on("error", () => {}); // o processo morreu antes de ler: o close do filho é quem reporta
+    stdin.on("error", () => {});
     this.connect({ write: (t) => void stdin.write(t), end: () => void stdin.end() }, prompt);
   }
 
@@ -165,7 +142,6 @@ export class LiveSession {
       this.write(encodeControlError(event.id, event.reason));
       return;
     }
-    // Atividade ou pedido depois do result: começou outro turno.
     clearTimeout(this.drain);
     this.turnOpen = true;
     if (event.kind !== "permission" || this.requests.has(event.id)) return;
@@ -194,7 +170,6 @@ export class LiveSession {
     return true;
   }
 
-  /** Mensagem do usuário durante o trabalho. `false` = a sessão já fechou e nada foi enviado. */
   send(text: string): boolean {
     if (this.closing || !this.write(encodeUser(text))) return false;
     clearTimeout(this.drain);
@@ -204,11 +179,6 @@ export class LiveSession {
     return true;
   }
 
-  /**
-   * Fecha o stdin quando não há mais nada a esperar. Se a pessoa mandou
-   * mensagem neste turno, o CLI pode tê-la lido depois do result: espera um
-   * período de silêncio antes de fechar, e qualquer atividade reabre o turno.
-   */
   private settle(): void {
     clearTimeout(this.drain);
     if (this.turnOpen || this.requests.size || this.ended || !this.pipe) return;
@@ -225,13 +195,11 @@ export class LiveSession {
     return true;
   }
 
-  /** Nega o que está pendente e o que ainda chegar. Não mata: quem cancela o run faz isso. */
   close(reason = "o usuário encerrou a sessão"): void {
     this.closing = true;
     for (const id of [...this.requests.keys()]) this.respond(id, { behavior: "deny", message: reason });
   }
 
-  /** Embrulha o kill do provider: nega o pendente antes de sinalizar. Forçar quem não sai é do children.ts. */
   wrapKill<A extends unknown[]>(kill: (...args: A) => void): (...args: A) => void {
     return (...args) => {
       this.close();
@@ -239,7 +207,6 @@ export class LiveSession {
     };
   }
 
-  /** Limite de trabalho que não conta o tempo em que o agente espera a pessoa. */
   limit(ms: number, onExpire: () => void): () => void {
     let worked = 0;
     const timer = setInterval(() => {
@@ -249,7 +216,6 @@ export class LiveSession {
     return () => clearInterval(timer);
   }
 
-  /** O processo saiu (ou nem nasceu): some da tela e solta os timers. */
   dispose(): void {
     clearTimeout(this.drain);
     this.ended = true;
@@ -257,13 +223,11 @@ export class LiveSession {
     this.ctx.hub.remove(this);
   }
 
-  /** O texto de todos os turnos, na ordem. */
   resultText(): string {
     return this.results.join("\n\n");
   }
 }
 
-/** As sessões vivas deste processo. A TUI lê a fila daqui e responde por aqui. */
 export class LiveHub {
   closed = false;
   private seq = 0;
@@ -297,12 +261,10 @@ export class LiveHub {
     return req ? this.live.get(req.runId)!.respond(req.requestId, decision) : false;
   }
 
-  /** Fala com o agente deste run enquanto ele trabalha. `false` = não entregue. */
   send(runId: string, text: string): boolean {
     return this.live.get(runId)?.send(text) ?? false;
   }
 
-  /** Fim da TUI: nega tudo e não aceita mais nada. */
   close(): void {
     this.closed = true;
     for (const s of this.live.values()) s.close();

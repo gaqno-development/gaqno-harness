@@ -20,15 +20,11 @@ const ACTIVE_V2 = new Set(["queued", "planning", "running", "verifying"]);
 export interface AttentionItem {
   kind: "permission" | "question" | "approval" | "stuck" | "failure" | "quota";
   id: string;
-  /** O épico (ou card) que o Enter abre; ausente quando o run não tem épico. */
   epicKey?: string;
   title: string;
   detail: string;
-  /** O texto inteiro, que abre embaixo do item escolhido quando a linha dele não mostra tudo. */
   text?: string;
-  /** O que tinha sido pedido ao agente que falhou, inteiro. */
   task?: string;
-  /** Desde quando espera (ISO). */
   since: string;
 }
 
@@ -38,25 +34,16 @@ const endedAt = (r: RunRecord) => r.updatedAt ?? r.startedAt;
 
 const targetOf = (r: RunRecord) => r.card ?? r.epic;
 
-/** O mesmo agente já concluiu depois no mesmo card: a falha virou histórico. */
 const solved = (failed: RunRecord, records: RunRecord[]): boolean =>
   targetOf(failed) !== undefined && records.some((r) => r.agent === failed.agent && targetOf(r) === targetOf(failed) && r.startedAt > failed.startedAt && runOutcome(r) === "ok");
 
-/** O pedido ao Maestro para refazer um trabalho que falhou. */
 export const retryRequest = ({ epicKey, detail, title, task }: AttentionItem): string =>
   `Refaça este trabalho que falhou${epicKey ? ` no ${epicKey}` : ""}. Se o motivo for do agente ou do provedor dele, escolha outro agente que dê conta. Confira antes se alguém já refez.\nFalhou: ${detail}\nTarefa: ${task ?? title}`;
 
-/** Os runs v2 que o board carrega: os mais novos e, além do corte, todo run que ainda pede atenção. */
 export function boardV2Runs(runs: HarnessRun[], now: number, recent = 10): HarnessRun[] {
   return runs.filter((r, i) => i < recent || r.state === "waiting_approval" || ACTIVE_V2.has(r.state) || (r.state === "failed" && isRecent(r.updatedAt, now)));
 }
 
-/**
- * O que precisa do usuário, na ordem em que ele deve olhar: aprovações
- * (a mais antiga primeiro, é quem espera há mais tempo), runs empacados
- * ou órfãos, e as falhas das últimas 24h (a mais nova primeiro). O
- * tamanho da lista é o número do badge; filtre por \`kind\` pra separar.
- */
 export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "questions" | "permissions" | "dismissed">, now: number): AttentionItem[] {
   const v2 = data.v2runs ?? [];
   const fromV2 = (kind: AttentionItem["kind"], r: HarnessRun, detail: string): AttentionItem => ({ kind, id: r.runId, epicKey: r.itemKey, title: r.title, detail, since: r.updatedAt });
@@ -67,7 +54,6 @@ export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "quest
     ...data.records.filter((r) => ["stuck", "orphan"].includes(heartbeat(r, now).level)).map((r) => fromRun("stuck", r, heartbeatLabel(r, now))),
     ...v2.filter((r) => isStuckV2(r, now)).map((r) => fromV2("stuck", r, `pipeline v2 · parado em ${r.state}`)),
   ];
-  // Quem vai ser retomado sozinho, ou já foi, ainda não precisa da pessoa.
   const resumed = new Set(data.records.map((r) => r.continues));
   const seen = new Set(data.dismissed);
   const failures = [
@@ -88,7 +74,6 @@ export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "quest
   return [...permissions, ...questions.sort(oldestFirst), ...approvals.sort(oldestFirst), ...stuck.sort(oldestFirst), ...failures.sort(oldestFirst).reverse(), ...quota];
 }
 
-/** Os runs do épico, rodando ou à espera de nova tentativa, que a tecla x pode cancelar, o mais recente primeiro. */
 export function cancelTargets(records: RunRecord[], epicKey: string | undefined, now: number): CancelTarget[] {
   return records
     .filter((r) => (r.status === "running" || retryLabel(r, now)) && r.epic !== undefined && r.epic === epicKey)
@@ -96,7 +81,6 @@ export function cancelTargets(records: RunRecord[], epicKey: string | undefined,
     .map((r) => ({ id: r.id, label: `${r.agent} via ${r.provider}, ${retryLabel(r, now) ?? `rodando há ${fmtDuration(now - Date.parse(r.startedAt))}`}: ${r.task.split("\n")[0].slice(0, 40)}` }));
 }
 
-/** A pergunta ou o aviso aberto, pra última linha da tela. */
 export function promptLine(state: TuiState): string | undefined {
   const { confirm, notice } = state;
   if (confirm?.kind === "quit") return warn(`Sair interrompe ${confirm.count} agente(s); quem trabalha num épico volta quando você abrir de novo. s ou Ctrl+C: sair mesmo assim · outra tecla: ficar`);
@@ -116,11 +100,9 @@ const GROUPS: { kind: AttentionItem["kind"]; title: string }[] = [
   { kind: "failure", title: "FALHAS DAS ÚLTIMAS 24H" },
   { kind: "quota", title: "PROVEDOR PERTO DO LIMITE DO PLANO" },
 ];
-/** Linhas que o pé nunca perde: a situação, o campo entre réguas e os atalhos. */
 const MIN_DOCK = 6;
 const MAX_TEXT = 110;
 
-/** O que a linha do item cortou, inteiro: o título e, se disser algo a mais, o texto. */
 function fullText(item: AttentionItem, titleWidth: number, width: number): string[] {
   const title = oneLine(item.title);
   const text = item.text?.trim() ?? "";
@@ -143,13 +125,11 @@ function layout(data: TuiData, state: TuiState, now: number, fullWidth: number, 
   const titleWidth = Math.max(20, width - 32);
   const chosen = items[at];
   const text = chosen ? fullText(chosen, titleWidth, width) : [];
-  // O texto escolhido tem a vez: a conversa do pé só ocupa o que sobrar.
   const wanted = Math.min(items.length * 2 + GROUPS.length * 2 + text.length, height - head.length - MIN_DOCK);
   const keys = chosen?.kind === "failure" ? ["r: refazer", "d: dispensar", "D: dispensar todas"] : chosen?.kind === "quota" ? [] : ["s/n: responder sim ou não"];
   const hints = (reading: boolean) => wrapItems([...(reading ? ["PgUp/PgDn: ler o resto"] : []), "↑/↓: escolher", "Enter: abrir", ...keys, "Tab: próxima aba", "Esc: voltar", ": approve <id>, stop <id>", "q: sair"], width);
   const dockFor = (reading: boolean) => dockLines(state, SPINNER[state.frame % SPINNER.length], width, hints(reading), Math.max(2, height - head.length - Math.max(1, wanted)), 4, workingLine(data, now));
   let dock = dockFor(false);
-  // Título do grupo, linha do item, detalhe e a posição da leitura ficam sempre à vista.
   const pageFor = () => Math.max(1, height - head.length - dock.length - 5);
   const reading = text.length > pageFor();
   if (reading) dock = dockFor(true);
@@ -186,10 +166,8 @@ function layout(data: TuiData, state: TuiState, now: number, fullWidth: number, 
   return { lines: [...lines, ...dock], scroll: { ...page.scroll, top } };
 }
 
-/** A fila de atenção (tecla g): o que precisa do usuário, de qualquer épico. */
 export const renderAttention = (data: TuiData, state: TuiState, now: number, width = 100, height = Infinity): string => layout(data, state, now, width, height).lines.join("\n");
 
-/** Quanto do texto escolhido cabe na tela e até onde ele rola, para PgUp e PgDn. */
 export function attentionScroll(data: TuiData, state: TuiState, now: number, width: number, height: number): { id?: string; scroll: ScrollState } {
   const items = attentionItems(data, now);
   const id = items[Math.min(state.attentionSelected, items.length - 1)]?.id;

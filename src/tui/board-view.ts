@@ -15,23 +15,19 @@ import { header, roomyHeader } from "./header.js";
 import { clip, oneLine, spread } from "./text.js";
 import { anchorSelection, type TuiData, type TuiState } from "./state.js";
 
-/** A lista navegável: épicos do tracker primeiro, depois os grupos locais que o tracker não tem. */
 export function allEpicKeys(records: RunRecord[], epics?: EpicProgress[]): string[] {
   const fromTracker = (epics ?? []).map((e) => e.epic.key);
   const local = [...groupRunsByEpic(records).keys()].filter((k) => !fromTracker.includes(k));
   return [...fromTracker, ...local];
 }
 
-/** As linhas do quadro escolhido, na ordem da tela. */
 function shownRows(data: TuiData, state: TuiState): BoardRow[] {
   const hidden = data.hidden ?? [];
   const rows = boardRows(data.records, data.epics).filter((row) => hidden.includes(row.key) === Boolean(state.showHidden));
   const rank = (row: BoardRow) => data.priorities?.[row.key] ?? 0;
-  // A prioridade manda; a coluna escolhida ordena dentro de cada nível.
   return sortRows(state.board ? rows.filter((row) => boardOf(row.key) === state.board) : rows, state.sortKey, state.sortDir).sort((a, b) => rank(b) - rank(a));
 }
 
-/** De quando são os épicos, só quando isso importa: relendo depois de um tempo parado, ou sem resposta. */
 function trackerNote({ tracker }: TuiData): string {
   if (!tracker) return "";
   const from = tracker.at ? `dados das ${new Date(tracker.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : "";
@@ -39,7 +35,6 @@ function trackerNote({ tracker }: TuiData): string {
   return tracker.loading && Date.now() - tracker.at > 60_000 ? ` · ${accent(SPINNER[0])} ${muted(`lendo o quadro…${from ? ` ${from}` : ""}`)}` : "";
 }
 
-/** Os quadros com a contagem de abertos, e o motivo de quem não pôde ser lido. */
 function boardsLine(data: TuiData, state: TuiState): string | undefined {
   const hidden = data.hidden ?? [];
   const away = hidden.length ? (state.showHidden ? accent(bold(`[Ocultos ${hidden.length}]`)) + muted(" h devolve à lista · H volta") : muted(` · Ocultos ${hidden.length} (H mostra)`)) : "";
@@ -57,7 +52,6 @@ function boardsLine(data: TuiData, state: TuiState): string | undefined {
   );
 }
 
-/** As chaves na ordem em que o board mostra: é a lista que o teclado navega. */
 export function boardKeys(data: TuiData, state: TuiState): string[] {
   return shownRows(data, state).map((row) => row.key);
 }
@@ -73,17 +67,15 @@ interface Column {
 
 const KEY_WIDTH = 13;
 const NAME_MIN = 22;
-/** A coluna lateral cresce com a tela, até onde o nome dos épicos ainda cabe inteiro. */
 const sideWidthFor = (width: number): number => Math.max(38, Math.min(56, Math.floor(width * 0.24)));
 
-/** As colunas à direita do NOME, na ordem da tela. */
 const COLUMNS: Column[] = [
   {
     id: "progress",
     label: "PROGRESSO",
     width: 17,
     cell: (row) => {
-      if (!row.total && row.status) return muted(row.status); // card sem filhas: o andamento é o próprio status
+      if (!row.total && row.status) return muted(row.status);
       const count = `${row.done}/${row.total}`;
       return `${progressBarColored(row.done, row.total, Math.max(4, Math.min(10, 15 - count.length)))} ${count}`;
     },
@@ -95,7 +87,6 @@ const COLUMNS: Column[] = [
     cell: (row, { pulse }) => {
       const rest = row.agentsUsed.filter((a) => !row.agentsRunning.includes(a));
       if (!row.agentsRunning.length) return muted(rest.join(", ") || "—");
-      // Quem trabalha aparece pelo nome; quem já terminou vira um número.
       return `${row.agentsRunning.map((a) => `${accent(pulse)} ${a}`).join(" ")}${rest.length ? muted(` +${rest.length}`) : ""}`;
     },
   },
@@ -108,10 +99,8 @@ const COLUMNS: Column[] = [
   { id: "activity", label: "ATIV", width: 5, cell: (row, { now }) => muted(fmtActivity(row.lastActivity, now)) },
 ];
 
-/** Quem sai primeiro quando falta largura: some a coluna inteira, nunca um pedaço dela. */
 const HIDE_ORDER: SortKey[] = ["cost", "activity", "agents", "progress"];
 
-/** As colunas que cabem na largura; a sobra é do NOME. */
 function fitColumns(width: number): { columns: Column[]; nameWidth: number } {
   let columns = COLUMNS;
   const nameWidth = () => width - 2 - KEY_WIDTH - columns.reduce((sum, c) => sum + c.width, 0);
@@ -122,36 +111,23 @@ function fitColumns(width: number): { columns: Column[]; nameWidth: number } {
   return { columns, nameWidth: Math.max(0, nameWidth()) };
 }
 
-/** Uma célula: corta com um espaço de folga e completa até a largura da coluna. */
 const cell = (text: string, width: number): string => padEndVisible(clip(text, Math.max(0, width - 1)), width);
-
 
 const SHORT_HELP = ["Tab: próxima aba", "Enter: abrir", "c: cobrar", "i: conversa com o Maestro", "/: menu", ": comando exato", "g: atenção", "+/-: prioridade", "h: tirar da lista", "s: ordenar", "?: ajuda", "q: sair"];
 
-/** Cabeçalho da tabela + 1 épico + indicador de rolagem: o mínimo que ainda é um board. */
 const MIN_TABLE = 3;
-/** O que a prévia do épico ocupa embaixo da tabela, com o respiro. */
 const PREVIEW_ROOM = 13;
-/** Sem limite de altura (saída fora da tela), a linha do tempo para aqui. */
 const TIMELINE_MAX = 40;
-/** Quantos itens da fila de atenção o board mostra; o resto fica na aba Atenção (g). */
 const ATTENTION_MAX = 4;
 
-/**
- * O board: masthead, conversa, tabela de épicos (com os painéis de provider e
- * commits) e rodapé. Com `height`, o quadro ocupa exatamente a tela: masthead e
- * rodapé ficam fixos, os painéis cedem lugar e a tabela rola atrás da seleção.
- */
 export function renderBoardView(data: TuiData, state: TuiState, now: number, width = 100, height = Infinity): string {
   const { records, commits } = data;
   const spin = SPINNER[state.frame % SPINNER.length];
   const pulse = PULSE[state.frame % PULSE.length];
-  // A última coluna do terminal fica livre: o ESC[K do redraw apagaria o que estivesse nela.
   const inner = Math.max(1, width - 1);
   const rows = shownRows(data, state);
   const selected = anchorSelection(state, rows.map((row) => row.key)).selected;
 
-  // Diagramação em duas colunas: tabela à esquerda, painéis à direita.
   const usage = providerUsage(records, now);
   const limits = latestLimits(records, now);
   const attention = attentionItems(data, now);
@@ -159,7 +135,6 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
   const panelWidth = twoColumns ? sideWidthFor(width) : inner;
   const tableWidth = twoColumns ? inner - panelWidth - 2 : inner;
   const { columns, nameWidth } = fitColumns(tableWidth);
-  // O consumo aparece uma vez só: no painel, ou numa linha do topo quando a tela não tem lugar para ele.
   const summarized = !twoColumns && height < 32;
   let providerLines: string[] = !summarized && usage.size + limits.size
     ? [muted(`PROVIDERS · JANELA DE 5H`), ...renderProviderUsage(usage, data.budgets, panelWidth, limits, now).split("\n")]
@@ -181,12 +156,11 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
     `${hiddenSort ? muted(` · por ${hiddenSort.label}${arrow}`) : ""}` +
     `${state.paused ? ` ${muted("· ⏸ pausado (p retoma)")}` : ""}`;
   const top = header("board", data, inner, height, attention.length, notes);
-  const masthead = roomyHeader(inner, height) ? top : top.slice(0, 1); // na tela pequena, o respiro é o `gap`
+  const masthead = roomyHeader(inner, height) ? top : top.slice(0, 1);
   if (summarized) masthead.push(renderProviderSparks(records, now, data.budgets, inner));
   const quadros = boardsLine(data, state);
   if (quadros && height >= 16) masthead.push(clip(quadros, inner));
 
-  // A tabela tem um mínimo garantido; o pé (conversa, campo e atalhos) usa o que passar disso.
   const reserved = Math.max(MIN_TABLE, Math.min(rows.length + 1, Math.floor(Math.min(height, 200) / 3)));
   const dock = dockLines(state, spin, inner, wrapItems(data.boards?.length ? [...SHORT_HELP.slice(0, 2), "b: quadro", ...SHORT_HELP.slice(2)] : SHORT_HELP, inner), Math.max(1, height - masthead.length - reserved), Math.max(3, Math.min(10, Math.floor(height / 3))), workingLine(data, now));
   const room = height - masthead.length - dock.length;
@@ -195,7 +169,6 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
 
   const block = (lines: string[]) => lines.length && lines.length + 1;
   if (!twoColumns) {
-    // Faltou altura: saem os commits, depois o painel de providers e, por último, a fila de atenção.
     const table = rows.length + 1;
     const providers = block(providerLines);
     const waiting = block(attentionLines);
@@ -204,7 +177,6 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
     if (table + waiting > budget) attentionLines = [];
   }
   const others = block(attentionLines) + block(providerLines) + block(commitLines);
-  // A linha do tempo fica com a sobra da coluna; empilhada, só entra depois da tabela e da prévia do épico.
   const spare = twoColumns ? budget - others : budget - others - rows.length - 1 - PREVIEW_ROOM - 1;
   const timeline = timelineLines(data.deliveries?.value, now, panelWidth, Number.isFinite(spare) ? spare : TIMELINE_MAX, data.deliveries?.error);
   const panelsHeight = twoColumns ? 0 : others + block(timeline);
@@ -233,7 +205,6 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
       tableLines.push(isSelected ? selectedStyle(text) : text);
     });
     if (showIndicator) tableLines.push(muted(`  ↑ ${first} acima · ↓ ${rows.length - first - visible} abaixo`));
-    // Sobrou tela embaixo da lista: o épico escolhido se explica sem precisar abrir.
     if (!scrolls && Number.isFinite(tableHeight)) {
       const preview = epicPreview(data, rows[selected].key, now, tableWidth, Math.min(12, tableHeight - tableLines.length - 1));
       if (preview.length) tableLines.push(``, ...preview);

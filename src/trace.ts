@@ -3,13 +3,6 @@ import { appendFile, mkdir, readFile, readdir, writeFile } from "node:fs/promise
 import { join } from "node:path";
 import type { HarnessRun, TraceEvent } from "./contract.js";
 
-/**
- * Trace Store do v2: um JSONL por run (eventos de cada transição,
- * append-only) + um JSON de snapshot do HarnessRun regravado a cada
- * transição. Snapshot permite resume; o JSONL permite replay/auditoria.
- * Idempotência: mutação externa só executa se o idempotencyKey ainda
- * não estiver no trace do run.
- */
 export class TraceStore {
   constructor(private runsDir: string, private tracesDir: string) {}
 
@@ -60,7 +53,6 @@ export class TraceStore {
     }
   }
 
-  /** true se a mutação com esta chave já foi registrada (não repetir). */
   async alreadyDone(runId: string, idempotencyKey: string): Promise<boolean> {
     const events = await this.events(runId);
     return events.some((e) => e.idempotencyKey === idempotencyKey && e.type === "commit");

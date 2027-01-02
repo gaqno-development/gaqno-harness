@@ -16,13 +16,13 @@ function stubRunner(handler: (args: string[]) => { code: number; stdout: string 
 describe("AiMemoryClient (o BRAIN via CLI do ai-memory)", () => {
   it("search devolve o texto do servidor; write-page monta os args certos", async () => {
     const { runner, calls } = stubRunner((args) =>
-      args[0] === "search" ? { code: 0, stdout: "gaqno/contexto.md — contexto operacional" } : { code: 0, stdout: "ok" },
+      args[0] === "search" ? { code: 0, stdout: "acme/contexto.md — contexto operacional" } : { code: 0, stdout: "ok" },
     );
     const client = new AiMemoryClient(runner);
-    expect(await client.search("MTPLK-1")).toContain("contexto operacional");
-    expect(await client.writePage("harness/epicos/MTPLK-1.md", "# MTPLK-1")).toBe(true);
-    expect(calls[0]).toEqual(["search", "--global", "MTPLK-1"]);
-    expect(calls[1]).toEqual(["write-page", "--path", "harness/epicos/MTPLK-1.md", "--body", "# MTPLK-1"]);
+    expect(await client.search("PROJX-1")).toContain("contexto operacional");
+    expect(await client.writePage("harness/epicos/PROJX-1.md", "# PROJX-1")).toBe(true);
+    expect(calls[0]).toEqual(["search", "--global", "PROJX-1"]);
+    expect(calls[1]).toEqual(["write-page", "--path", "harness/epicos/PROJX-1.md", "--body", "# PROJX-1"]);
   });
 
   it("servidor fora do ar vira no-op silencioso em tudo", async () => {
@@ -39,15 +39,15 @@ describe("AiMemoryClient (o BRAIN via CLI do ai-memory)", () => {
 
   it("a página do épico se reconstrói dos run records (idempotente)", () => {
     const records = [
-      { id: "r1", agent: "dev", provider: "claude-code", mode: "dispatch", epic: "MTPLK-1", task: "Comparar filhas", startedAt: "2026-12-30T10:00:00.000Z", durationMs: 60000, exitCode: 0, output: "comparação pronta" },
-      { id: "r2", agent: "dev", provider: "codex", mode: "dispatch", epic: "MTPLK-1", task: "Outra", startedAt: "2026-12-30T11:00:00.000Z", durationMs: 30000, exitCode: 1, output: "falhou" },
+      { id: "r1", agent: "dev", provider: "claude-code", mode: "dispatch", epic: "PROJX-1", task: "Comparar filhas", startedAt: "2026-12-30T10:00:00.000Z", durationMs: 60000, exitCode: 0, output: "comparação pronta" },
+      { id: "r2", agent: "dev", provider: "codex", mode: "dispatch", epic: "PROJX-1", task: "Outra", startedAt: "2026-12-30T11:00:00.000Z", durationMs: 30000, exitCode: 1, output: "falhou" },
       { id: "r3", agent: "dev", provider: "codex", mode: "dispatch", epic: "OUTRO", task: "Fora", startedAt: "2026-12-30T12:00:00.000Z", durationMs: 1, exitCode: 0, output: "x" },
     ] as RunRecord[];
-    const body = epicPageBody("MTPLK-1", records);
-    expect(body).toContain("# Épico MTPLK-1");
+    const body = epicPageBody("PROJX-1", records);
+    expect(body).toContain("# Épico PROJX-1");
     expect(body).toContain("Comparar filhas");
     expect(body).toContain("comparação pronta");
     expect(body).not.toContain("Fora");
-    expect(epicPageBody("MTPLK-1", records)).toBe(body);
+    expect(epicPageBody("PROJX-1", records)).toBe(body);
   });
 });

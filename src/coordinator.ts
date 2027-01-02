@@ -1,22 +1,15 @@
 import { runOutcome, type RunRecord } from "./types.js";
 
-/** O agente que responde por um épico: recebe a ordem do Maestro, monta o time e presta contas. */
 export const COORDINATOR = "coordenador";
 
-/** Quantas vezes o coordenador decide por ordem recebida, antes de devolver a palavra. */
 export const DEFAULT_COORDINATOR_TURNS = 8;
 
 export interface CoordinatorDeps {
   maxTurns: number;
-  /** Uma rodada do coordenador. `root` retoma a conversa dele; sem ela, começa outra com o retrato do épico e devolve a raiz dela. */
   turn: (epic: string, message: string, root: string | undefined, onStart: () => void) => Promise<{ record: RunRecord; raw: string; root?: string }>;
-  /** Executa os despachos da resposta; devolve só os recusados, com o motivo. */
   plan: (epic: string, raw: string) => Promise<string[]>;
-  /** Ainda há gente do épico trabalhando ou esperando vez. */
   active: (epic: string) => boolean;
-  /** O relatório que sobe para o Maestro. */
   report: (record: RunRecord) => void;
-  /** Chegou notícia, ou alguém a leu. */
   onChange?: () => void;
 }
 
@@ -26,23 +19,16 @@ interface Desk {
   left: number;
   root?: string;
   last?: RunRecord;
-  /** Quem deu a ordem ainda não teve resposta. */
   owes: boolean;
   starts: { ok: () => void; no: (err: Error) => void }[];
 }
 
-/**
- * Um coordenador por épico, cada um com a própria conversa. O time
- * responde a ele; ao Maestro só chega o relatório, quando não há mais
- * ninguém trabalhando no épico ou quando o limite de rodadas acaba.
- */
 export class Coordinators {
   private readonly desks = new Map<string, Desk>();
   private readonly work = new Set<Promise<void>>();
 
   constructor(private readonly deps: CoordinatorDeps) {}
 
-  /** Uma ordem (do Maestro ou do usuário): renova o limite. Resolve quando ele começa, ou já, se estiver ocupado (ela é a próxima). */
   order(epic: string, message: string, root?: string): Promise<void> {
     const desk = this.desk(epic);
     desk.left = this.deps.maxTurns;
@@ -56,14 +42,12 @@ export class Coordinators {
     return started;
   }
 
-  /** Assume um épico cujo time voltou depois de o harness reabrir: a próxima notícia cai na conversa que já existia. */
   adopt(epic: string, root: string): void {
     const desk = this.desk(epic);
     desk.root ??= root;
     desk.owes = true;
   }
 
-  /** Notícia do time. Entrega comum espera o resto do time acabar, para decidir uma vez só; problema acorda na hora. */
   news(epic: string, message: string, urgent: boolean): void {
     const desk = this.desk(epic);
     desk.inbox.push(message);
@@ -71,7 +55,6 @@ export class Coordinators {
     if (!desk.busy && (urgent || !this.deps.active(epic))) this.wake(epic, desk);
   }
 
-  /** Recado que não acorda ninguém: só entra se ele, ou o time dele, está trabalhando e vai ler. */
   nudge(epic: string, message: string): boolean {
     const desk = this.desks.get(epic);
     if (!desk || (!desk.busy && !this.deps.active(epic))) return false;
@@ -79,12 +62,10 @@ export class Coordinators {
     return true;
   }
 
-  /** As notícias que cada coordenador ainda não leu. */
   unread(): { epic: string; news: string[] }[] {
     return [...this.desks].filter(([, d]) => d.inbox.length).map(([epic, d]) => ({ epic, news: [...d.inbox] }));
   }
 
-  /** Este épico tem coordenador nesta sessão. */
   leads(epic: string | undefined): boolean {
     return epic !== undefined && this.desks.has(epic);
   }
@@ -109,7 +90,6 @@ export class Coordinators {
       desk.busy = false;
       for (const { ok } of desk.starts.splice(0)) ok();
       this.work.delete(work);
-      // Chegou notícia no instante em que ele fechava a rodada.
       if (desk.inbox.length) this.wake(epic, desk);
     });
     this.work.add(work);
@@ -126,7 +106,7 @@ export class Coordinators {
       const message = desk.inbox.splice(0).join("\n\n");
       try {
         const { record, raw, root } = await this.deps.turn(epic, message, desk.root, () => {
-          this.deps.onChange?.(); // só agora a mensagem está gravada na conversa dele
+          this.deps.onChange?.();
           desk.starts.splice(0).forEach(({ ok }) => ok());
         });
         desk.root ??= root ?? record.id;
@@ -142,7 +122,7 @@ export class Coordinators {
       } catch (err) {
         const waiting = desk.starts.splice(0);
         desk.inbox = [];
-        if (waiting.length) desk.owes = false; // quem deu a ordem recebe o erro direto
+        if (waiting.length) desk.owes = false;
         waiting.forEach(({ no }) => no(err as Error));
         this.answer(desk, `O coordenador do ${epic} não respondeu: ${(err as Error).message}`);
         return;

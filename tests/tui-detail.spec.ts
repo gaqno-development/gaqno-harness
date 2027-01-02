@@ -11,11 +11,11 @@ import { applyDetailKey, detailUi } from "../src/tui/detail-state.js";
 import { detailScroll } from "../src/tui/detail-view.js";
 import { applyKey, initialTuiState, renderTui, type TuiData, type TuiState } from "../src/tui.js";
 
-vi.setConfig({ testTimeout: 30_000 }); // git de verdade: com a máquina carregada, 5s não bastam
+vi.setConfig({ testTimeout: 30_000 });
 
 const v2 = (partial: Partial<HarnessRun>): HarnessRun => ({
   runId: "r1",
-  itemKey: "MTPLK-1",
+  itemKey: "PROJX-1",
   title: "Grade de preços",
   state: "waiting_approval",
   attempt: 1,
@@ -44,9 +44,8 @@ const dataWith = (v2runs: HarnessRun[], extra: Partial<NonNullable<TuiData["deta
   },
 });
 
-const open = (): TuiState => ({ ...initialTuiState(), view: "detail", detailKey: "MTPLK-1" });
+const open = (): TuiState => ({ ...initialTuiState(), view: "detail", detailKey: "PROJX-1" });
 
-/** Aperta as teclas como o loop faz: o detalhe primeiro; o que ele não trata cai no applyKey. */
 function press(state: TuiState, data: TuiData, keys: string[], height = 40) {
   let s = state;
   let decide: ReturnType<typeof applyDetailKey> extends infer R ? (R extends { decide?: infer D } ? D : never) : never;
@@ -58,7 +57,7 @@ function press(state: TuiState, data: TuiData, keys: string[], height = 40) {
       decide = handled.decide;
       refresh = false;
     } else {
-      const r = applyKey(s, key, ["MTPLK-1"]);
+      const r = applyKey(s, key, ["PROJX-1"]);
       s = r.state;
       refresh = r.refresh;
     }
@@ -108,7 +107,7 @@ describe("abas do detalhe", () => {
 
   it("abrir outro épico começa na árvore", () => {
     const { state } = press(open(), dataWith([]), ["2"]);
-    expect(detailUi({ ...state, detailKey: "MTPLK-2" }).tab).toBe(1);
+    expect(detailUi({ ...state, detailKey: "PROJX-2" }).tab).toBe(1);
   });
 });
 
@@ -116,7 +115,7 @@ describe("aba [2]: o que se aprova", () => {
   it("mostra passos, verificações com exit code, tokens, custo, mensagem do commit, diretório, stat e diff", () => {
     const data = dataWith([v2({})]);
     const out = render(data, press(open(), data, ["2"]).state);
-    for (const text of ["t1", "Montar a grade", "npm test → exit 0", "1200/5000", "US$ 0.0123", "harness(MTPLK-1): Grade de preços", "/repo", "a.ts | 2 +-", "+novo"]) {
+    for (const text of ["t1", "Montar a grade", "npm test → exit 0", "1200/5000", "US$ 0.0123", "harness(PROJX-1): Grade de preços", "/repo", "a.ts | 2 +-", "+novo"]) {
       expect(out).toContain(text);
     }
   });
@@ -150,7 +149,7 @@ describe("aprovar e rejeitar com segunda confirmação", () => {
     const prompt = render(data, asked.state);
     expect(prompt).toContain("Aprovar");
     expect(prompt).toContain("/repo");
-    expect(prompt).toContain("MTPLK-1");
+    expect(prompt).toContain("PROJX-1");
     expect(press(asked.state, data, ["s"]).decide).toEqual({ runId: "r1", decision: "approve" });
     const gaveUp = press(asked.state, data, ["a"]);
     expect(gaveUp.decide).toBeUndefined();
@@ -201,7 +200,7 @@ describe("seleção de run e rolagem", () => {
   it("↑/↓ trocam o run quando há mais de um, sem passar das pontas", () => {
     const data = dataWith([v2({}), v2({ runId: "r2", title: "Segundo" })]);
     const second = press(open(), data, ["2", down, down]);
-    expect(render(data, second.state)).toContain("❯ MTPLK-1 · Segundo");
+    expect(render(data, second.state)).toContain("❯ PROJX-1 · Segundo");
     expect(press(second.state, data, ["a", "s"]).decide?.runId).toBe("r2");
     expect(press(second.state, data, ["\u001b[A", "a", "s"]).decide?.runId).toBe("r1");
   });
@@ -239,15 +238,15 @@ describe("dados do detalhe", () => {
     const message = await decideRun({ runId: "r1", decision: "reject", reason: "faltou o teste" }, { store, commit: async () => [] });
     expect(message).toContain("failed");
     expect((await store.events("r1")).some((e) => e.type === "approval" && e.detail.includes("faltou o teste"))).toBe(true);
-    expect(await lastRejection(store, "MTPLK-1")).toBe("faltou o teste");
+    expect(await lastRejection(store, "PROJX-1")).toBe("faltou o teste");
     const later = async (run: HarnessRun) => {
       await new Promise((r) => setTimeout(r, 5));
       await store.save(run);
     };
-    await later(v2({ runId: "r2", state: "failed" })); // caiu por outro motivo: a rejeição segue valendo
-    expect(await lastRejection(store, "MTPLK-1")).toBe("faltou o teste");
+    await later(v2({ runId: "r2", state: "failed" }));
+    expect(await lastRejection(store, "PROJX-1")).toBe("faltou o teste");
     await later(v2({ runId: "r0", state: "done" }));
-    expect(await lastRejection(store, "MTPLK-1")).toBeUndefined();
+    expect(await lastRejection(store, "PROJX-1")).toBeUndefined();
   });
 
   it("a mesma decisão duas vezes ao mesmo tempo commita uma vez só", async () => {
@@ -329,8 +328,8 @@ describe("nada aprova por acidente", () => {
 describe("junção com a fila de atenção", () => {
   it("Enter numa aprovação abre o épico na aba [2], no run certo", () => {
     let s = applyKey(initialTuiState(), "g", []).state;
-    s = applyKey(s, "\r", [], { attentionKeys: ["MTPLK-1"], attentionApprovals: ["r2"] }).state;
-    expect(s.detailKey).toBe("MTPLK-1");
+    s = applyKey(s, "\r", [], { attentionKeys: ["PROJX-1"], attentionApprovals: ["r2"] }).state;
+    expect(s.detailKey).toBe("PROJX-1");
     expect(detailUi(s)).toMatchObject({ tab: 2, runId: "r2" });
   });
   it("com a pergunta de cancelar aberta, as teclas das abas não passam na frente", () => {

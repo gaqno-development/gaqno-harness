@@ -2,15 +2,10 @@ import { learnSecrets } from "./secrets.js";
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { homedir } from "node:os";
+import { configDir } from "./org.js";
 import { dirname, join } from "node:path";
 import { replaceFile } from "./record-file.js";
 
-/**
- * Login de servidor MCP remoto (OAuth 2.1 com PKCE e registro automático
- * de cliente). O token fica só no arquivo do usuário, nunca em tela, log
- * ou comando de agente.
- */
 interface Saved {
   clientId: string;
   clientSecret?: string;
@@ -20,7 +15,7 @@ interface Saved {
   expiresAt?: number;
 }
 
-export const tokensPath = (): string => process.env.HARNESS_MCP_TOKENS ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "gaqno-harness", "mcp-tokens.json");
+export const tokensPath = (): string => process.env.HARNESS_MCP_TOKENS ?? join(configDir(), "mcp-tokens.json");
 const HTTP_TIMEOUT_MS = 20_000;
 
 const load = async (): Promise<Record<string, Saved>> => {
@@ -43,7 +38,6 @@ async function store(url: string, value: Saved | undefined): Promise<void> {
   await chmod(tokensPath(), 0o600);
 }
 
-/** Credencial só viaja cifrada, ou dentro desta máquina. */
 function safeUrl(text: string, what: string): string {
   const url = new URL(text);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))) throw new Error(`${what} não usa https`);
@@ -63,7 +57,6 @@ interface AuthServer {
   scope?: string;
 }
 
-/** Descobre onde se faz o login, a partir da recusa do próprio servidor. */
 export async function discoverAuth(serverUrl: string): Promise<AuthServer> {
   const url = new URL(safeUrl(serverUrl, "o servidor"));
   const refused = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }), signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
@@ -94,7 +87,6 @@ async function exchange(endpoint: string, client: Pick<Saved, "clientId" | "clie
   const form = new URLSearchParams({ ...body, client_id: client.clientId, ...(client.clientSecret ? { client_secret: client.clientSecret } : {}) });
   const res = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" }, body: form, signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
   const reply = (await res.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string };
-  // Só o código do erro: a resposta inteira pode citar a credencial.
   if (!res.ok || !reply.access_token) throw new LoginRefused(`o login foi recusado (${/^[\w-]{1,60}$/.test(reply.error ?? "") ? reply.error : res.status})`);
   return { ...client, tokenEndpoint: endpoint, accessToken: reply.access_token, refreshToken: reply.refresh_token ?? body.refresh_token, expiresAt: reply.expires_in ? Date.now() + reply.expires_in * 1000 : undefined };
 }
@@ -102,21 +94,19 @@ class LoginRefused extends Error {}
 
 const refreshing = new Map<string, Promise<string | undefined>>();
 
-/** O token de um servidor, renovado quando falta um minuto; `refused` é o que o servidor acabou de rejeitar. */
 export async function accessToken(url: string, refused?: string): Promise<string | undefined> {
   const saved = (await load())[url];
   if (!saved) return undefined;
   const fresh = saved.accessToken !== refused && (!saved.expiresAt || saved.expiresAt - Date.now() > 60_000);
   if (fresh) return saved.accessToken;
   if (!saved.refreshToken) return undefined;
-  // O token de renovação costuma valer uma vez: pedidos juntos dividem a mesma troca.
   const running =
     refreshing.get(url) ??
     exchange(saved.tokenEndpoint, { clientId: saved.clientId, clientSecret: saved.clientSecret }, { grant_type: "refresh_token", refresh_token: saved.refreshToken })
       .then(async (next) => (await store(url, next), next.accessToken))
       .catch(async (err) => {
         if (!(err instanceof LoginRefused)) throw new Error("não consegui renovar o login: sem conexão");
-        const now = (await load())[url]; // outra janela pode ter renovado antes
+        const now = (await load())[url];
         return now && now.accessToken !== saved.accessToken ? now.accessToken : undefined;
       })
       .finally(() => refreshing.delete(url));
@@ -126,7 +116,6 @@ export async function accessToken(url: string, refused?: string): Promise<string
 
 export const logout = (url: string): Promise<void> => store(url, undefined);
 
-/** Abre a página de login e espera a volta do navegador nesta máquina. `open` recebe o endereço. */
 export async function login(serverUrl: string, open: (url: string) => void, timeoutMs = 5 * 60_000): Promise<void> {
   const auth = await discoverAuth(serverUrl);
   if (!auth.register) throw new Error("este servidor exige um cliente cadastrado à mão; o login automático não vale para ele");
@@ -138,7 +127,6 @@ export async function login(serverUrl: string, open: (url: string) => void, time
   answer.catch(() => {});
   const server = createServer((req, res) => {
     const back = new URL(req.url ?? "/", "http://127.0.0.1");
-    // Outra página aberta no navegador pode bater nesta porta: sem o segredo desta tentativa, é ignorada.
     if (back.pathname !== "/callback" || back.searchParams.get("state") !== state) return void res.writeHead(404).end();
     const code = back.searchParams.get("code");
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(`<!doctype html><meta charset="utf-8"><title>Harness</title><p style="font:18px sans-serif;margin:3em">${code ? "Login feito. Pode voltar ao terminal." : "O login não foi concluído. Volte ao terminal."}</p>`);

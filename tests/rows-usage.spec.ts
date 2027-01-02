@@ -21,7 +21,7 @@ const record = (partial: Partial<RunRecord>): RunRecord => ({
 
 const epic = (partial: Partial<EpicProgress["epic"]> & Partial<EpicProgress>): EpicProgress => ({
   epic: {
-    key: "MTPLK-1",
+    key: "PROJX-1",
     summary: "Nova tela de Campanhas",
     status: "Em desenvolvimento",
     type: "Epic",
@@ -39,8 +39,8 @@ describe("boardRows (a linha de cada épico: nome, agentes, custo)", () => {
   it("épico do tracker ganha nome, progresso das filhas e os agentes/custos dos runs", () => {
     const rows = boardRows(
       [
-        record({ epic: "MTPLK-1", agent: "clara", costUsd: 0.5, tokensUsed: 1000 }),
-        record({ epic: "MTPLK-1", agent: "rafa", status: "running", costUsd: 0.25, tokensUsed: 500, startedAt: "2026-12-30T11:00:00.000Z" }),
+        record({ epic: "PROJX-1", agent: "clara", costUsd: 0.5, tokensUsed: 1000 }),
+        record({ epic: "PROJX-1", agent: "rafa", status: "running", costUsd: 0.25, tokensUsed: 500, startedAt: "2026-12-30T11:00:00.000Z" }),
       ],
       [epic({})],
     );
@@ -87,7 +87,7 @@ describe("providerUsage (consumo por provider na janela de 5h)", () => {
       [
         record({ provider: "claude-code", costUsd: 1.5, tokensUsed: 2000, startedAt: "2026-12-30T13:00:00.000Z" }),
         record({ provider: "claude-code", costUsd: 0.5, tokensUsed: 1000, startedAt: "2026-12-30T14:00:00.000Z" }),
-        record({ provider: "codex", costUsd: 9, tokensUsed: 9000, startedAt: "2026-12-30T08:00:00.000Z" }), // 7h atrás: fora
+        record({ provider: "codex", costUsd: 9, tokensUsed: 9000, startedAt: "2026-12-30T08:00:00.000Z" }),
       ],
       now,
     );

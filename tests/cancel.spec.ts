@@ -40,7 +40,6 @@ describe.runIf(process.platform === "linux")("cancelamento em 2 estágios (claud
   let dir: string;
   const pids: number[] = [];
 
-  /** Instala um `claude` falso no começo do PATH: um neto no mesmo grupo e outro em sessão própria. */
   const fakeClaude = async (body: string) => {
     await writeFile(
       join(dir, "claude"),
@@ -79,7 +78,6 @@ describe.runIf(process.platform === "linux")("cancelamento em 2 estágios (claud
     expect(await cancelRunById(join(dir, "runs"), await runId())).toBe("killed");
     const closed = await promise;
     expect(closed.output).toContain("recebi-int");
-    // Saiu com 0 no SIGINT e mesmo assim não é entrega.
     expect(closed.exitCode).toBe(0);
     expect(closed.status).toBe("cancelled");
     expect(runOutcome(closed)).toBe("cancelled");
@@ -155,7 +153,7 @@ describe("cancelamento de run de outro processo", () => {
     await writeFile(join(dir, `${id}.cancel`), "");
     expect(await waitClosed(dir, id, 3_000)).toBe(true);
     expect((await promise).status).toBe("cancelled");
-    expect((await readdir(dir)).sort()).toEqual([`${id}.json`, `${id}.jsonl`]); // record e transcrição ficam; o pedido some
+    expect((await readdir(dir)).sort()).toEqual([`${id}.json`, `${id}.jsonl`]);
   });
 });
 

@@ -10,17 +10,14 @@ const ENTER_SCREEN = "\x1b[?1049h\x1b[?25l\x1b[?7l";
 const LEAVE_SCREEN = "\x1b[?7h\x1b[?25h\x1b[?1049l";
 const FRAME_MS = 90;
 
-/** Para onde a pessoa quis ir. */
 export type Destination = "panel" | "exit";
 
 interface ConnectOptions {
-  /** Aberta de dentro do painel: sair já é voltar para ele. */
   insidePanel?: boolean;
   connections?: Connection[];
   terminal?: Terminal;
 }
 
-/** O assistente de conexão: liga as teclas aos passos e redesenha. As regras moram em state, o desenho em view. */
 class ConnectApp {
   private state: ConnectState;
   private frame = 0;
@@ -56,7 +53,7 @@ class ConnectApp {
 
   private close(): void {
     clearInterval(this.timer);
-    this.timer = undefined; // verificação que termina depois de sair não redesenha
+    this.timer = undefined;
     process.stdout.off("resize", this.draw);
     process.stdin.off("keypress", this.onKey).pause();
     process.stdin.setRawMode?.(false);
@@ -89,7 +86,7 @@ class ConnectApp {
     if (intent.type === "leave") this.finish("exit");
     if (intent.type === "quit") {
       this.close();
-      process.kill(process.pid, "SIGINT"); // o harness encerra em ordem, como em qualquer tela
+      process.kill(process.pid, "SIGINT");
     }
   }
 
@@ -103,7 +100,6 @@ class ConnectApp {
     this.update(updateRow(this.state, connection.id, { health }));
   }
 
-  /** Entrega o terminal ao passo e volta com a conexão verificada de novo. */
   private async takeStep({ connection }: ConnectRow, step: Step): Promise<void> {
     this.close();
     this.terminal.say(`\n${connection.label}: ${step.label}\n`);

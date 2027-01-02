@@ -1,7 +1,3 @@
-/**
- * Contrato do Harness v2 (blueprint do Gabriel, docs/HARNESS-V2.md):
- * os tipos canônicos do Control Plane. Não mudar sem mudar o blueprint.
- */
 export type HarnessState =
   | "queued"
   | "planning"
@@ -17,7 +13,6 @@ export interface HarnessStep {
   input: unknown;
   status: "pending" | "ok" | "error";
   output?: unknown;
-  /** Thinking do executor neste passo, quando o provider expõe. */
   thinking?: string;
   durationMs?: number;
 }
@@ -37,7 +32,6 @@ export interface HarnessRun {
   verifyResults?: { command: string; code: number; outputTail: string }[];
   diff?: string;
   commitMessage?: string;
-  /** Motivo terminal quando o run fecha em failed (TRIP ou rejeição no gate). */
   error?: string;
   createdAt: string;
   updatedAt: string;
@@ -45,7 +39,6 @@ export interface HarnessRun {
 
 export type ApprovalDecision = "approve" | "reject";
 
-/** Eventos da máquina de estados (machine.ts): o run só muda de estado por eles. */
 export type HarnessEvent =
   | { type: "START" }
   | { type: "PLAN_READY"; steps: HarnessStep[] }

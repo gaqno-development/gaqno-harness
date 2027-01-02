@@ -75,7 +75,6 @@ describe("arquivos do agente", () => {
     const byPath = async (open: boolean) => Object.fromEntries((await loadAgentFiles(run({ cwd: dir }), [], open)).files.map((f) => [f.path, `${f.kind} +${f.added} -${f.removed}`]));
     expect(before.files.map((f) => f.path)).toEqual(["src/commit"]);
     expect(await byPath(true)).toEqual({ "src/commit": "changed +1 -0", "src/solto": "changed +1 -1", "src/some": "deleted +0 -1", novo: "new +undefined -undefined" });
-    // Outro agente trabalhou na pasta depois: o que está solto não é deste run.
     expect(await byPath(false)).toEqual({ "src/commit": "changed +1 -0" });
   });
   it("agente que nasceu fora do repositório: vale o repositório que ele mais usou", async () => {

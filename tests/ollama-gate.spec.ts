@@ -12,7 +12,6 @@ const ROOT = join(import.meta.dirname, "..");
 const TSX = join(ROOT, "node_modules", ".bin", "tsx");
 const CLI = join(ROOT, "src", "cli.ts");
 
-/** Um Ollama de mentira numa porta livre: responde /api/tags com `models` e conta quem chamou /api/chat. */
 async function fakeOllama(models: string[]): Promise<{ host: string; chats: number; close: () => Promise<void> }> {
   const state = { chats: 0 };
   const server: Server = createServer((req, res) => {
@@ -36,7 +35,6 @@ async function fakeOllama(models: string[]): Promise<{ host: string; chats: numb
   };
 }
 
-/** Uma porta que acabou de ser liberada: ninguém responde nela. */
 async function deadHost(): Promise<string> {
   const server = createServer();
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
@@ -45,10 +43,8 @@ async function deadHost(): Promise<string> {
   return `http://127.0.0.1:${port}`;
 }
 
-/** Pastas criadas por sandbox() nesta execução; o afterEach apaga só elas. */
 const bases: string[] = [];
 
-/** HOME, harness e runs temporários, com um agente "local" no Ollama. */
 function sandbox() {
   const base = mkdtempSync(join(tmpdir(), "ollama-gate-"));
   bases.push(base);
@@ -60,7 +56,6 @@ function sandbox() {
   return { base, harness, runs };
 }
 
-/** Roda `gaqno-harness dispatch local <tarefa>` de verdade, como o [[dispatch]] chama o execute. */
 function dispatch(box: ReturnType<typeof sandbox>, host: string): Promise<{ code: number; stderr: string }> {
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: box.base, XDG_CONFIG_HOME: join(box.base, ".config"), HARNESS_DIR: box.harness, HARNESS_RUNS_DIR: box.runs, OLLAMA_HOST: host, HARNESS_FALLBACK: "0" };
   return new Promise((ok) => {
@@ -118,7 +113,6 @@ describe("despacho para o agente do Ollama", () => {
     const scheduler = new Scheduler({
       max: 1,
       cwd: box.base,
-      // Como no createTeam: o trabalho roda pelo mesmo execute do comando dispatch.
       run: async () => {
         const { code, stderr } = await dispatch(box, ollama.host);
         if (code !== 0) throw new Error(stderr.replace(/^\[harness\] erro: /m, "").trim());

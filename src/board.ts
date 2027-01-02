@@ -4,13 +4,6 @@ import { machineLine, resourcesLabel } from "./sysinfo.js";
 import { accent, bold, dim, muted } from "./theme.js";
 import { runOutcome, type RunRecord } from "./types.js";
 
-/**
- * A segunda visão do CLI: o quadro de épicos. Sem daemon e sem banco:
- * o quadro é uma projeção dos run records (.harness/runs/) agrupados
- * por épico, mais os commits recentes do repo atual. `--watch` só
- * redesenha a projeção a cada poucos segundos.
- */
-/** A linha do board: um épico (do tracker ou só local) com nome, agentes e custo. */
 export interface BoardRow {
   key: string;
   name: string;
@@ -113,8 +106,6 @@ export function renderBoard(records: RunRecord[], commits: string[], epics?: Epi
 
 export function recentCommits(cwd: string, n = 5): Promise<string[]> {
   return new Promise((resolve) => {
-    // Os commits são decorativos: qualquer falha do git (inclusive o
-    // spawn LANÇANDO EIO síncrono no Windows sob carga) vira lista vazia.
     try {
       const child = spawn("git", ["log", `--oneline`, `-${n}`], { cwd, stdio: ["ignore", "pipe", "ignore"] });
       let out = "";

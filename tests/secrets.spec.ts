@@ -29,7 +29,7 @@ it("credencial do arquivo serve ao harness e não chega ao agente; a exportada p
   expect(NAMES.map((n) => seen[n])).toEqual([undefined, undefined, undefined, undefined, "exportado-pela-pessoa"]);
   expect(agentEnv().PATH).toBe(process.env.PATH);
   expect(maskSecrets("a valor-do-jira b chave-do-openrouter exportado-pela-pessoa")).toBe("a *** b *** ***");
-  expect((await runCaptured(process.execPath, ["-p", "process.env.JIRA_EMAIL"])).output).toBe("a@b.c"); // outro harness ainda recebe
+  expect((await runCaptured(process.execPath, ["-p", "process.env.JIRA_EMAIL"])).output).toBe("a@b.c");
 });
 
 it("nada gravado leva credencial, e o arquivo continua legível", async () => {

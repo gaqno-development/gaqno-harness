@@ -2,14 +2,6 @@ import { maskSecrets } from "./secrets.js";
 import { appendFileSync, chmodSync, closeSync, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
 import { dirname } from "node:path";
 
-/**
- * A transcrição de um run: eventos próprios do harness (iguais para
- * qualquer provider), extraídos do stream linha a linha e gravados em
- * JSONL append-only ao lado do record. O record continua sendo o
- * resumo; a transcrição é o que a view de sessão desenha.
- *
- * `scope` é o id do subagente dono do evento; ausente = o run principal.
- */
 export type TranscriptEvent = { scope?: string; ts?: string } & (
   | { t: "user" | "text" | "thinking" | "note"; text: string }
   | { t: "tool"; id: string; name: string; summary: string }
@@ -21,12 +13,10 @@ export type TranscriptEvent = { scope?: string; ts?: string } & (
 export type TaskStatus = "pending" | "in_progress" | "completed" | "deleted";
 export type SubagentStatus = "running" | "done" | "failed";
 
-/** Tetos do que vai pro disco: saída de ferramenta é livre e pode ter megabytes. */
 export const MAX_RESULT_CHARS = 2_000;
 const MAX_TEXT_CHARS = 20_000;
 const MAX_FILE_BYTES = 8_000_000;
 
-/** O que o provider precisa do stream ao terminar (e a cada linha, para o progresso ao vivo). */
 export interface StreamSnapshot {
   text: string;
   thinking?: string;
@@ -35,11 +25,9 @@ export interface StreamSnapshot {
   tokensUsed?: number;
   sessionId?: string;
   limits?: import("./types.js").PlanLimits;
-  /** Alguma linha era do protocolo; sem isso o stdout cru é a resposta. */
   sawJson: boolean;
 }
 
-/** O uso do plano que o Claude Code informa no `rate_limit_event`; janela sem percentual ou sem hora de zerar fica de fora. */
 function planLimits(event: Json): StreamSnapshot["limits"] {
   const all = isObject(event.rate_limit_info) && isObject(event.rate_limit_info.unifiedWindows) ? event.rate_limit_info.unifiedWindows : {};
   const windows = (["five_hour", "seven_day"] as const).flatMap((id) => {
@@ -51,7 +39,6 @@ function planLimits(event: Json): StreamSnapshot["limits"] {
   return windows.length ? { at: Date.now(), windows } : undefined;
 }
 
-/** Parser incremental: cada linha entra uma vez e o acumulado mora aqui dentro. */
 export interface StreamParser {
   push(line: string): TranscriptEvent[];
   snapshot(): StreamSnapshot;
@@ -68,11 +55,10 @@ function parseLine(line: string): Json | undefined {
     const value: unknown = JSON.parse(line);
     return isObject(value) ? value : undefined;
   } catch {
-    return undefined; // linha não-JSON no stream: ignora
+    return undefined;
   }
 }
 
-/** Descreve a ferramenta em uso numa frase curta: "Bash: git status", "Read: src/app.ts". */
 export function describeTool(name: string, input?: Json, max = 60): string {
   const detail = ["command", "file_path", "pattern", "path", "description", "query", "url", "skill"].map((k) => str(input?.[k])).find(Boolean);
   return detail ? `${name}: ${detail.slice(0, max)}` : name;
@@ -83,26 +69,22 @@ function resultEvent(id: string, raw: string, error: boolean, scope?: string): T
   return { ...(scope ? { scope } : {}), t: "result", id, text: text.slice(0, MAX_RESULT_CHARS), lines: text ? text.split("\n").length : 0, ...(error ? { error: true } : {}) };
 }
 
-/** O texto de um tool_result: string direta ou lista de blocos (imagem vira um marcador). */
 function contentText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   return content.filter(isObject).map((b) => str(b.text) ?? (b.type === "text" ? "" : `[${String(b.type)}]`)).join("\n");
 }
 
-/** A lista de tarefas do agente: vira a lista da tela, não linha de ferramenta na conversa. */
 export const TASK_TOOLS = ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet"];
 const TASK_STATUS = new Set<unknown>(["pending", "in_progress", "completed", "deleted"]);
 
 const AGENT_TOOLS = new Set(["Agent", "Task"]);
 
-/** stream-json do Claude Code. Evento com parent_tool_use_id é do subagente criado por aquele tool_use. */
 export function claudeParser(): StreamParser {
   const snap: StreamSnapshot = { text: "", sawJson: false };
   const agents = new Map<string, { background: boolean; closed: boolean }>();
   const taskCalls = new Map<string, { name: string; input: Json }>();
 
-  /** O número da tarefa só existe na resposta do CLI; por isso o evento nasce no resultado, e só quando deu certo. */
   const taskEvent = (call: { name: string; input: Json }, event: Json, block: Json): TranscriptEvent[] => {
     if (block.is_error === true) return [];
     const reply = isObject(event.tool_use_result) ? event.tool_use_result : {};
@@ -121,7 +103,6 @@ export function claudeParser(): StreamParser {
     const out: TranscriptEvent[] = [];
     const own = scope ? { scope } : {};
     if (scope && !agents.has(scope)) {
-      // Subagente cuja criação não apareceu no stream: nasce aqui.
       agents.set(scope, { background: false, closed: false });
       out.push({ t: "subagent", id: scope, name: str(event.subagent_type), task: str(event.task_description), status: "running" });
     }
@@ -174,7 +155,6 @@ export function claudeParser(): StreamParser {
   const pushTask = (event: Json): TranscriptEvent[] => {
     const id = str(event.tool_use_id);
     if (!id) return [];
-    // task_* também existe para comando em segundo plano: só interessa agente.
     if (!agents.has(id)) {
       if (event.subtype !== "task_started" || event.task_type !== "local_agent") return [];
       agents.set(id, { background: false, closed: false });
@@ -203,7 +183,6 @@ export function claudeParser(): StreamParser {
       if (event.type === "system") return pushTask(event);
       if (event.type === "rate_limit_event") snap.limits = planLimits(event) ?? snap.limits;
       if (event.type === "result") {
-        // Erro sem texto: o motivo vira a saída, para o run nunca fechar mudo.
         const errors = Array.isArray(event.errors) ? event.errors.filter((e) => typeof e === "string").join("\n") : "";
         snap.text = str(event.result) ?? (event.is_error === true && !snap.text ? errors || (str(event.subtype) ?? "") : snap.text);
         snap.costUsd = num(event.total_cost_usd) ?? snap.costUsd;
@@ -215,7 +194,6 @@ export function claudeParser(): StreamParser {
   };
 }
 
-/** --json do Codex: reasoning vira thinking, agent_message vira texto e command_execution vira Bash. */
 export function codexParser(): StreamParser {
   const snap: StreamSnapshot = { text: "", sawJson: false };
   const seen = new Set<string>();
@@ -251,10 +229,8 @@ export function codexParser(): StreamParser {
   };
 }
 
-/** Os nomes de ferramenta do OpenCode, como a tela já mostra os dos outros. */
 const OPENCODE_TOOLS: Record<string, string> = { shell: "Bash", bash: "Bash", read: "Read", write: "Write", edit: "Edit", patch: "Edit", glob: "Glob", grep: "Grep", webfetch: "WebFetch", websearch: "WebSearch" };
 
-/** --format json do OpenCode: uma linha por parte pronta; custo e tokens vêm somados passo a passo. */
 export function opencodeParser(): StreamParser {
   const snap: StreamSnapshot = { text: "", sawJson: false };
   let message: string | undefined;
@@ -276,7 +252,6 @@ export function opencodeParser(): StreamParser {
         return [{ t: "thinking", text: text.slice(0, MAX_TEXT_CHARS) }];
       }
       if (event.type === "text" && text) {
-        // A resposta é a última mensagem; as de antes são narração entre ferramentas.
         const same = message !== undefined && message === str(part.messageID);
         message = str(part.messageID);
         snap.text = same ? snap.text + text : text;
@@ -293,7 +268,6 @@ export function opencodeParser(): StreamParser {
       const state = isObject(part.state) ? part.state : {};
       const input = isObject(state.input) ? state.input : {};
       const meta = isObject(state.metadata) && isObject(state.metadata.metadata) ? state.metadata.metadata : {};
-      // As ferramentas de MCP chegam dentro de um script (`execute`): vale o nome do que ele chamou.
       const called = Array.isArray(meta.toolCalls) ? meta.toolCalls.filter(isObject).map((c) => str(c.tool)).filter(Boolean).join(", ") : "";
       const name = OPENCODE_TOOLS[tool] ?? tool;
       const shown = called ? { description: called } : input;
@@ -307,7 +281,6 @@ export function opencodeParser(): StreamParser {
 
 const ANTIGRAVITY_TOOLS: Record<string, string> = { run_command: "Bash", write_to_file: "Write" };
 
-/** --output-format stream-json do Antigravity: passos numerados, com o texto em pedaços, e um resultado no fim. */
 export function antigravityParser(): StreamParser {
   const snap: StreamSnapshot = { text: "", sawJson: false };
   const seen = new Set<string>();
@@ -351,17 +324,11 @@ export function antigravityParser(): StreamParser {
   };
 }
 
-/** Passa um stdout inteiro pelo parser (o fim do run e os testes). */
 export function parseAll(parser: StreamParser, stdout: string): StreamSnapshot {
   for (const line of stdout.split("\n")) parser.push(line);
   return parser.snapshot();
 }
 
-/**
- * Liga os pedaços do stdout ao parser: cada linha completa é lida uma
- * única vez, vira eventos e progresso. `end` fecha a última linha, que
- * pode chegar sem quebra.
- */
 export function streamFeed(
   input: { onProgress?: (partial: StreamSnapshot) => void | Promise<void>; onEvents?: (events: TranscriptEvent[]) => void },
   parser: StreamParser,
@@ -391,11 +358,6 @@ export interface TranscriptLog {
   write(events: TranscriptEvent[]): void;
 }
 
-/**
- * Abre a transcrição para gravação. 0600: a saída de ferramenta pode
- * trazer segredo do projeto e o arquivo não precisa ser lido por mais
- * ninguém. Falha de disco nunca derruba o run.
- */
 export function openTranscript(path: string, maxBytes = MAX_FILE_BYTES): TranscriptLog {
   let bytes = 0;
   let ready = false;
@@ -412,13 +374,11 @@ export function openTranscript(path: string, maxBytes = MAX_FILE_BYTES): Transcr
         if (!ready) chmodSync(path, 0o600);
         ready = true;
       } catch {
-        // sem transcrição, o record continua valendo
       }
     },
   };
 }
 
-/** Leitor incremental: cada `read` lê só o que cresceu e devolve a mesma lista, com os eventos novos no fim. */
 export class TranscriptReader {
   private offset = 0;
   private readonly events: TranscriptEvent[] = [];
@@ -429,14 +389,13 @@ export class TranscriptReader {
     try {
       fd = openSync(this.path, "r");
     } catch {
-      return this.events; // ainda não existe (ou run anterior à transcrição)
+      return this.events;
     }
     try {
       const size = fstatSync(fd).size;
       if (size <= this.offset) return this.events;
       const chunk = Buffer.alloc(size - this.offset);
       const got = readSync(fd, chunk, 0, chunk.length, this.offset);
-      // Só até a última quebra: o resto é linha (ou caractere) pela metade.
       const end = chunk.subarray(0, got).lastIndexOf(0x0a) + 1;
       this.offset += end;
       for (const line of chunk.toString("utf8", 0, end).split("\n")) {
@@ -444,7 +403,6 @@ export class TranscriptReader {
         if (event && typeof event.t === "string") this.events.push(event as unknown as TranscriptEvent);
       }
     } catch {
-      // leitura falhou agora: tenta de novo no próximo tick
     } finally {
       closeSync(fd);
     }

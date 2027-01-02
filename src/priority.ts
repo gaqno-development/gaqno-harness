@@ -2,7 +2,6 @@ import { mkdir, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { writeRecord } from "./record-file.js";
 
-/** Importância de cada épico, dada pela pessoa: 0 é o normal e não fica gravado. */
 export type Priorities = Record<string, number>;
 export const MAX_PRIORITY = 2;
 

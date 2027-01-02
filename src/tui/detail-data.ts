@@ -4,7 +4,6 @@ import { resumeApproval, type WorkDeps } from "../loop.js";
 import type { TraceStore } from "../trace.js";
 import type { RunDecision } from "./detail-state.js";
 
-/** O que o commit da aprovação levaria: o diretório de trabalho contra o HEAD, com os arquivos novos. */
 export interface WorkDiff {
   cwd: string;
   stat: string[];
@@ -22,7 +21,6 @@ export async function readWorkDiff(cwd: string): Promise<WorkDiff> {
   if (top.code !== 0) return { cwd, stat: [], lines: [], error: "este diretório não é um repositório git: aprovar não faz commit" };
   const root = top.stdout.replace(/\n$/, "");
   const run = (args: string[]) => git(["-c", "core.quotepath=false", ...args], root);
-  // Repo sem nenhum commit ainda: compara com a árvore vazia.
   const base = (await run(["rev-parse", "--verify", "-q", "HEAD"])).code === 0 ? "HEAD" : EMPTY_TREE;
   const diffArgs = ["diff", "--no-color", "--no-ext-diff", base];
   const [stat, diff, others] = await Promise.all([
@@ -37,7 +35,6 @@ export async function readWorkDiff(cwd: string): Promise<WorkDiff> {
   const lines = toLines(diff.stdout);
   for (const file of created.slice(0, MAX_NEW_FILES)) {
     if (lines.length > MAX_DIFF_LINES) break;
-    // --no-index sai com 1 quando há diferença, que aqui é sempre o caso.
     lines.push(...toLines((await run(["diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null", file])).stdout));
   }
   const hidden = lines.length - MAX_DIFF_LINES;
@@ -46,7 +43,6 @@ export async function readWorkDiff(cwd: string): Promise<WorkDiff> {
   return { cwd: root, stat: [...toLines(stat.stdout), ...created.map((file) => ` ${file} | arquivo novo`)], lines: shown };
 }
 
-/** Os eventos do Trace Store dos runs, do mais antigo pro mais recente. */
 export async function epicEvents(store: TraceStore, runs: HarnessRun[]): Promise<TraceEvent[]> {
   const events = (await Promise.all(runs.map((r) => store.events(r.runId)))).flat();
   return events.sort((a, b) => a.ts.localeCompare(b.ts));
@@ -55,7 +51,6 @@ export async function epicEvents(store: TraceStore, runs: HarnessRun[]): Promise
 const REASON = "motivo da rejeição: ";
 const deciding = new Set<string>();
 
-/** Aprova ou rejeita um run parado no gate. Lança quando não dá; devolve a linha de resultado. */
 export async function decideRun(
   request: RunDecision & { commitMessage?: string },
   deps: Pick<WorkDeps, "store" | "commit">,
@@ -73,7 +68,6 @@ export async function decideRun(
   }
 }
 
-/** O motivo da última rejeição do item que nenhuma entrega aprovada depois dela resolveu. */
 export async function lastRejection(store: TraceStore, itemKey: string): Promise<string | undefined> {
   const runs = (await store.list()).filter((r) => r.itemKey === itemKey).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   for (const run of runs) {

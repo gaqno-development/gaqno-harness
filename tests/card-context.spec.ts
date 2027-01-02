@@ -5,7 +5,7 @@ import { buildMaestroContext } from "../src/maestro.js";
 import type { TrackerIssue } from "../src/tracker.js";
 import type { RunRecord } from "../src/types.js";
 
-const NOW = Date.parse("2026-12-31T04:30:00.000Z"); // 01:30 em Brasília
+const NOW = Date.parse("2026-12-31T04:30:00.000Z");
 const issue = (key: string, partial: Partial<TrackerIssue> = {}): TrackerIssue => ({ key, summary: `Resumo ${key}`, status: "Em desenvolvimento", type: "Task", category: "indeterminate", updated: "2026-12-08T19:51:07.000-0300", ...partial });
 const epicOf = (...open: TrackerIssue[]): EpicProgress => ({ epic: issue("DEMO-1", { type: "Epic" }), childrenTotal: open.length, childrenDone: 0, open });
 const run = (partial: Partial<RunRecord>): RunRecord => ({ id: "r", agent: "dev", provider: "fake", mode: "dispatch", epic: "DEMO-1", card: "DEMO-2", task: "t", startedAt: "2026-12-31T03:00:00.000Z", updatedAt: "2026-12-31T03:10:00.000Z", durationMs: 1, exitCode: 0, status: "done", output: "Pronto.", ...partial });
@@ -14,7 +14,6 @@ const facts = (list: CardPull[] = [], partial: Partial<CardFacts> = {}): CardFac
   const all = <T>(value: T) => new Map(["DEMO-1", "DEMO-2"].map((key) => [key, { at: NOW, value }]));
   return { pulls: all({ list, cited: 0, partial: false }), flagged: all(false), questions: [], ...partial };
 };
-/** A linha que vem logo abaixo do card. */
 const line = (records: RunRecord[], cards: CardFacts, card = issue("DEMO-2")) => {
   const lines = buildMaestroContext({ epics: [epicOf(card)], records, cards, now: NOW }).split("\n");
   return lines[lines.findIndex((l) => l.startsWith("    - DEMO-2")) + 1].trim();

@@ -1,16 +1,9 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { currentOrg } from "./org.js";
 import type { RunRecord } from "./types.js";
 
-/**
- * O BRAIN do harness: integração com o ai-memory (AkitaOnRails), a
- * memória compartilhada da operação. A conversa é pela CLI dele
- * (`ai-memory search/read-page/write-page`) — o harness nunca toca no
- * token nem no servidor direto. Tudo é opcional: sem o binário ou com
- * o servidor fora do ar, cada método vira um no-op silencioso e o
- * harness segue trabalhando com a memória local (.harness/).
- */
 export type AiMemoryRunner = (args: string[], input?: string) => Promise<{ code: number; stdout: string }>;
 
 function defaultRunner(binary: string): AiMemoryRunner {
@@ -30,13 +23,12 @@ function defaultRunner(binary: string): AiMemoryRunner {
     });
 }
 
-/** Onde o binário pode estar: a env, o PATH e a casa dele (~/.local/bin, que nem todo shell carrega). */
 export function aiMemoryCandidates(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string[] {
   return [env.AI_MEMORY_BIN, "ai-memory", join(home, ".local", "bin", "ai-memory")].filter((x): x is string => Boolean(x));
 }
 
-/** O primeiro ai-memory que roda nesta máquina. */
 export async function aiMemoryBinary(): Promise<string | undefined> {
+  if (currentOrg()) return undefined;
   for (const binary of aiMemoryCandidates()) if ((await defaultRunner(binary)(["--version"])).code === 0) return binary;
   return undefined;
 }
@@ -49,7 +41,6 @@ export class AiMemoryClient {
       this.run = runner;
       return;
     }
-    // Sem runner injetado, procura o programa uma vez e guarda.
     let resolved: AiMemoryRunner | undefined;
     this.run = async (args, input) => {
       if (resolved) return resolved(args, input);
@@ -69,12 +60,6 @@ export class AiMemoryClient {
     }
   }
 
-  /**
-   * Busca full-text na memória; "" quando não há BRAIN. Vai com
-   * --global: sem ele, a CLI escopa pro projeto derivado do cwd — e de
-   * dentro de um repo qualquer isso vira 404 (o projeto não existe).
-   * O BRAIN do harness é a memória da operação inteira.
-   */
   async search(query: string, maxChars = 1200): Promise<string> {
     try {
       const { code, stdout } = await this.run(["search", "--global", query]);
@@ -104,7 +89,6 @@ export class AiMemoryClient {
   }
 }
 
-/** A página de um épico no BRAIN, reconstruída dos run records — regravá-la é idempotente. */
 export function epicPageBody(epicKey: string, records: RunRecord[]): string {
   const mine = records.filter((r) => r.epic === epicKey).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const lines = [`# Épico ${epicKey} — entregas do harness`, ""];
@@ -121,7 +105,6 @@ export function epicPageBody(epicKey: string, records: RunRecord[]): string {
   return lines.join("\n");
 }
 
-/** O bloco de memória que o Maestro recebe: uma busca por épico ativo (no máx. 3). */
 export async function memoryContext(client: AiMemoryClient, epicKeys: string[]): Promise<string> {
   const blocks: string[] = [];
   for (const key of [...new Set(epicKeys)].slice(0, 3)) {

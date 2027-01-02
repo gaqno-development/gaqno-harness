@@ -1,6 +1,6 @@
 # Plano — Presets do Office no gaqno-harness
 
-> Pedido do Gabriel (2026-12-30 20:25): "Coloque os mesmos presets do office,
+> Pedido do usuário (2026-12-30 20:25): "Coloque os mesmos presets do office,
 > mudar os agentes, times, etc. Faça todo um planejamento primeiro."
 > Este documento é o planejamento. **Nada aqui está construído** — a construção
 > começa fase a fase, com TDD, depois da aprovação deste plano.
@@ -53,7 +53,7 @@ e **Testers** (PO Alice · Breno · Cíntia).
 **Stark Bank** (Marcos · Zeca · Aline · Bruno).
 
 **Fora do preset: o time Muse Dash** (Davi, Fábio, Gabi, Heitor) — o Dash foi
-apagado por ordem do Gabriel em 2026-12-23; o time não entra até ele mandar.
+apagado por ordem do usuário em 2026-12-23; o time não entra até ele mandar.
 
 ## 4. Como as peças se encaixam (técnico)
 
@@ -97,7 +97,7 @@ apagado por ordem do Gabriel em 2026-12-23; o time não entra até ele mandar.
   por entrega com exit 0, a regra do office), exibido no `agents` e no
   detalhe do agente. *Aceite:* runs fake sobem o placar certo.
 
-## 6. Decisões do Gabriel (resolvidas em 2026-12-30 20:27–20:28)
+## 6. Decisões do usuário (resolvidas em 2026-12-30 20:27–20:28)
 
 1. **"Aplique"** — plano aprovado, construção liberada.
 2. **Stark Bank NÃO entra.** E o preset não é o elenco da operação Gaqno:

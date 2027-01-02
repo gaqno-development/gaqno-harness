@@ -4,12 +4,10 @@ import type { TranscriptEvent } from "./transcript.js";
 import type { RunRecord } from "./types.js";
 
 export interface AgentFile {
-  /** Relativo à raiz, ou absoluto quando está fora dela. */
   path: string;
   kind: "new" | "changed" | "deleted" | "read";
   added?: number;
   removed?: number;
-  /** O agente está neste arquivo agora. */
   active?: boolean;
 }
 
@@ -22,7 +20,6 @@ export interface AgentFiles {
 const EDIT_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 const MAX_READ = 20;
 
-/** Os arquivos citados numa ferramenta. No Bash só conta o que existe no repositório: o resto do comando é texto livre. */
 function pathsOf(event: Extract<TranscriptEvent, { t: "tool" }>, cwd: string, root: string, known: Set<string>): string[] {
   const detail = event.summary.slice(event.name.length + 2);
   const local = (path: string) => {
@@ -34,7 +31,6 @@ function pathsOf(event: Extract<TranscriptEvent, { t: "tool" }>, cwd: string, ro
   return [...new Set((detail.match(/[^\s'"`;|&<>=:,]+/g) ?? []).map(local))].filter((p) => known.has(p));
 }
 
-/** Junta o que a transcrição mostra (lido, editado, onde está agora) com o que o git confirma que mudou. */
 export function agentFiles(run: RunRecord, events: TranscriptEvent[], root: string, changed: AgentFile[], known: Set<string>): AgentFiles {
   const files = new Map<string, AgentFile>();
   let current: string[] = [];
@@ -44,7 +40,7 @@ export function agentFiles(run: RunRecord, events: TranscriptEvent[], root: stri
     if (paths.length) current = paths;
     for (const path of paths) {
       const kind = EDIT_TOOLS.has(event.name) || files.get(path)?.kind === "changed" ? "changed" : "read";
-      files.delete(path); // volta para o fim: a ordem é a do último uso
+      files.delete(path);
       files.set(path, { path, kind });
     }
   }
@@ -56,7 +52,6 @@ export function agentFiles(run: RunRecord, events: TranscriptEvent[], root: stri
   return { runId: run.id, root, files: all.filter((f) => !old.has(f)) };
 }
 
-/** O repositório em que o agente trabalha quando ele nasceu fora de um: o mais citado nos caminhos absolutos que usou. */
 async function workRoot(events: TranscriptEvent[], topOf: (dir: string) => Promise<string>): Promise<string> {
   const dirs = new Map<string, number>();
   for (const event of events) {
@@ -73,13 +68,8 @@ async function workRoot(events: TranscriptEvent[], topOf: (dir: string) => Promi
 
 const knownFiles = new Map<string, { at: number; files: Set<string> }>();
 
-/**
- * Os arquivos do run, com o git do diretório em que ele trabalha. `open`
- * = ninguém trabalhou ali depois dele: o que está sem commit entra.
- */
 export async function loadAgentFiles(run: RunRecord, events: TranscriptEvent[], open: boolean): Promise<AgentFiles> {
   const cwd = run.cwd ?? process.cwd();
-  // Só leitura, sem disputar a trava do índice com o agente que está trabalhando.
   const read = async (args: string[], at: string) => {
     const r = await git(["--no-optional-locks", "-c", "core.quotepath=false", ...args], at).catch(() => undefined);
     return r?.code === 0 ? r.stdout : "";

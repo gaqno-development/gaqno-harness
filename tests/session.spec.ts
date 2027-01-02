@@ -211,7 +211,6 @@ describe("a tela da sessão", () => {
       { t: "end", ok: false, error: evil },
     ];
     const out = draw(data([rec("dev", { agent: evil, task: evil, activity: evil, status: "running" })], { dev: events }), { ...session(), session: { ...session().session, open: "dev" } });
-    // eslint-disable-next-line no-control-regex
     expect(out.replace(/\n/g, "")).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u202e]/);
   });
 

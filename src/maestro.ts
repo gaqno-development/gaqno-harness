@@ -11,39 +11,24 @@ import type { HarnessRun } from "./contract.js";
 import type { TranscriptEvent } from "./transcript.js";
 import { runOutcome, type Provider, type RunRecord, TIMED_OUT_EXIT } from "./types.js";
 
-/**
- * O Maestro: a camada de conversa ACIMA do board. Gere e acompanha
- * todos os épicos — recebe, a cada mensagem, o retrato vivo do board
- * (épicos, progresso, início, ETA, agentes trabalhando, runs v2) e
- * responde no contexto. Pode AGIR: quando decide despachar, emite
- * [[dispatch: agente=<nome>, epico=<KEY>, tarefa=<texto>]] e o
- * harness executa pelo caminho normal de dispatch (registrado).
- */
 export interface MaestroAction {
   agent: string;
   epic?: string;
-  /** A filha do épico em que o agente vai trabalhar. */
   card?: string;
-  /** A pasta em que o agente nasce; sem ela vale o workdirs.json. */
   dir?: string;
-  /** O nome desta parte no plano, para outra parte esperar por ela. */
   id?: string;
-  /** Os ids que precisam entregar antes. */
   after?: string[];
   task: string;
 }
 
-/** Começo e fim de uma resposta longa: o veredito costuma vir na abertura, e o próximo passo no fecho. */
 export function excerpt(text: string, max: number): string {
   const clean = text.trim() || "(sem texto)";
   const head = Math.floor(max * 0.6);
   return clean.length <= max ? clean : `${clean.slice(0, head)}\n[… ${clean.length - max} caracteres cortados …]\n${clean.slice(head - max)}`;
 }
 
-/** Quantos passos o Maestro dá sozinho depois de cada mensagem do usuário. */
 export const DEFAULT_AUTO_STEPS = 5;
 
-/** O aviso que devolve a palavra a quem despachou quando o agente termina. */
 export function agentDoneMessage(r: RunRecord, extra?: string): string {
   const how = runOutcome(r) === "ok" ? "terminou" : r.exitCode === TIMED_OUT_EXIT ? "foi cortado pelo prazo, sem concluir," : `falhou (exit ${r.exitCode})`;
   return [
@@ -55,14 +40,12 @@ export function agentDoneMessage(r: RunRecord, extra?: string): string {
   ].join("\n");
 }
 
-/** O despacho no lugar certo: chave de filha no campo do épico vira card do épico dela. */
 export function resolveTarget(action: MaestroAction, epics: EpicProgress[] = []): MaestroAction {
   const parent = (key?: string) => epics.find((e) => e.open?.some((c) => c.key === key))?.epic.key;
   if (!action.card && parent(action.epic)) return { ...action, epic: parent(action.epic), card: action.epic };
   return { ...action, epic: action.epic ?? parent(action.card) };
 }
 
-/** Onde cada épico ou card é trabalhado (`workdirs.json` no diretório do harness). */
 export function workdirFor(action: MaestroAction, dirs: Record<string, string>): string | undefined {
   return action.dir ?? dirs[action.card ?? ""] ?? dirs[action.epic ?? ""];
 }
@@ -72,13 +55,9 @@ export function buildMaestroContext(data: {
   records: RunRecord[];
   v2runs?: HarnessRun[];
   now?: number;
-  /** Movimentação, PR e impedimento de cada card; sem isto, a linha não aparece. */
   cards?: CardFacts;
-  /** O quadro conectado: sem isto o Maestro adivinha de onde vêm os épicos. */
   board?: string;
-  /** A única organização do GitHub em uso. */
   org?: string;
-  /** Leituras do quadro que falharam, com o motivo. */
   unread?: string[];
 }): string {
   const now = data.now ?? Date.now();
@@ -106,7 +85,6 @@ export function buildMaestroContext(data: {
   if (recent.length) {
     lines.push(``, `RUNS RECENTES:`);
     for (const r of recent) lines.push(`- ${r.agent} via ${r.provider} · ${{ ok: "ok", cancelled: "cancelado pelo usuário", failed: `exit ${r.exitCode}`, running: "rodando" }[runOutcome(r)]} · épico ${r.epic ?? "—"}${r.card ? ` · card ${r.card}` : ""} · ${r.task.slice(0, 80)}`, `    veredito: ${r.verdict ?? "não registrado"} · worktree: ${r.cwd ?? "não registrada"} · resumo: ${r.summary === undefined ? "não registrado" : r.summary || "sem texto"}`);
-    // Sem o que o agente respondeu, o Maestro pede de novo um trabalho já feito.
     lines.push(``, `O QUE OS ÚLTIMOS AGENTES RESPONDERAM:`);
     for (const r of recent.slice(0, 3)) lines.push(`--- ${r.agent} · ${r.card ?? r.epic ?? "—"} · ${r.startedAt}`, excerpt(r.output, 1_500));
   }
@@ -118,24 +96,16 @@ export function buildMaestroContext(data: {
   return lines.join("\n");
 }
 
-/** Quantos despachos cabem numa resposta do Maestro: teto contra plano descontrolado; quantos rodam juntos é com o escalonador. */
 export const MAX_DISPATCHES = 12;
 
-/** Os nomes que o despacho aceita: sem a lista, o modelo cita agente de plugin que o harness não roda. */
 export function agentsContext(names: string[], notes: string[] = []): string {
   return `\n\nAGENTES QUE VOCÊ PODE DESPACHAR (só estes nomes valem; no máximo ${MAX_DISPATCHES} despachos por resposta): ${names.join(", ") || "nenhum, então não emita despacho e diga isso ao usuário"}.${notes.map((note) => `\n- ${note}.`).join("")}`;
 }
 
-/**
- * Executa os despachos da resposta e diz o que aconteceu com cada um.
- * "Despachei" só sai depois que o agente nasceu (`start` resolveu);
- * quem ficou esperando sai com o motivo da espera; nome desconhecido, erro na partida e excesso aparecem com o motivo.
- */
 export async function runDispatches(actions: MaestroAction[], names: string[], start: (accepted: MaestroAction[]) => Promise<string | undefined | void>[]): Promise<string[]> {
   const accepted = actions.filter((a) => names.includes(a.agent)).slice(0, MAX_DISPATCHES);
-  // Entram juntos: só assim uma parte pode esperar por outra da mesma resposta.
   const births = start(accepted);
-  for (const birth of births) birth.catch(() => {}); // o motivo é lido abaixo; até lá não pode derrubar o processo
+  for (const birth of births) birth.catch(() => {});
   return Promise.all(
     actions.map(async (action) => {
       const target = action.card ?? action.epic;
@@ -154,11 +124,6 @@ export async function runDispatches(actions: MaestroAction[], names: string[], s
 
 const DISPATCH_OPEN = /\[\[dispatch:\s*/g;
 
-/**
- * Acha cada [[dispatch: …]] na resposta. A tarefa pode ter colchetes, então
- * o fechamento é o primeiro "]]" da linha que deixa os colchetes de dentro
- * equilibrados; sem nenhum assim, vale o primeiro.
- */
 function findDispatches(reply: string): { start: number; end: number; body: string }[] {
   const opens = [...reply.matchAll(DISPATCH_OPEN)];
   return opens.flatMap((open, i) => {
@@ -173,11 +138,6 @@ function findDispatches(reply: string): { start: number; end: number; body: stri
   });
 }
 
-/**
- * Separa os campos pelo nome, não pela vírgula. A tarefa vai até o fim: ela
- * pode citar "id=" ou "pasta=" (é o que uma ordem ao coordenador faz). Só
- * agente, epico e card ainda ausentes, no fim da linha, encerram a tarefa.
- */
 function parseFields(body: string): Record<string, string> {
   const out: Record<string, string> = {};
   const task = /(?:^|,)\s*tarefa\s*=/.exec(body);
@@ -207,7 +167,6 @@ export interface IdeiaAction {
   observacao: string;
 }
 
-/** Ideias que o Maestro decidiu registrar na conversa: [[ideia: <título> | <observação>]]. */
 export function parseIdeiaActions(reply: string): IdeiaAction[] {
   const out: IdeiaAction[] = [];
   for (const match of reply.matchAll(IDEIA_RE)) out.push({ titulo: match[1].trim(), observacao: (match[2] ?? "").trim() });
@@ -220,18 +179,14 @@ export const stripActions = (reply: string): string =>
     .replace(IDEIA_RE, "")
     .trim();
 
-/** O filtro das perguntas: vai também nas rodadas retomadas, que começaram com instruções mais antigas. */
 export const ASK_PROTOCOL = `O que é operacional você decide, registra em uma linha e segue: ferramenta, navegador, sistema, ambiente de teste, diagnóstico só leitura fora de produção, repetir uma tentativa, ordem do trabalho. Autorização já dada vale para casos iguais, com o mesmo risco: não peça de novo por card nem por rodada. Ao usuário só vai o que é importante: o que não dá para desfazer, produção, merge, dado real, credencial, permissão, gasto, regra de negócio, o que o cliente vê, mudança do escopo pedido e trabalho sem commit de outro dono. Para isso, com a sua recomendação, emita [[pergunta: <a pergunta, respondível com sim ou não> | <KEY do card>]]: é o que põe a pergunta na aba Atenção; escrita só no texto, ela se perde.`;
 const IDEA_PROTOCOL = `Se surgir uma ideia que vale guardar (melhoria observada, não tarefa imediata), emita [[ideia: <título> | <observação com a evidência>]] — o harness registra no IDEIAS.md.`;
 const WORK_PROTOCOL = `Se a ação certa for despachar trabalho, emita ao final uma linha por despacho no formato EXATO: [[dispatch: id=<nome curto da parte>, agente=<nome>, epico=<KEY do épico>, card=<KEY da filha aberta>, pasta=<caminho absoluto da worktree, quando não for a pasta padrão>, depois=<ids separados por +>, tarefa=<o que fazer>]] — o harness executa e registra. DISTRIBUA O TRABALHO: em vez de um agente por vez, monte o plano inteiro numa resposta. (1) Cards independentes andam em paralelo. (2) Um card com partes separáveis (API e painel, correção e investigação, duas revisões de ângulos diferentes) vira vários despachos com o mesmo card, cada um com id, dono e limite de arquivos ditos na tarefa. (3) O que depende de outro leva depois=, por exemplo revisor com depois=api+painel e qa com depois=revisao; ele começa sozinho e recebe o resultado dos anteriores. (4) Dois agentes nunca mexem na mesma pasta juntos: na mesma pasta o harness os põe em sequência, então paralelo de verdade pede pastas diferentes. (5) Não divida o que é pequeno ou que mexe nos mesmos arquivos: um agente só é mais barato e mais seguro. Omita id, pasta e depois quando não precisar. Todo trabalho de uma filha leva o card dela. Quando o agente terminar, o resultado volta para você sozinho: não peça para o usuário colar parecer nem avisar. Sem despacho necessário, não emita a linha.`;
 
-/** Como quem comanda o time distribui o trabalho. */
 export const DISPATCH_PROTOCOL = `${WORK_PROTOCOL} ${ASK_PROTOCOL} ${IDEA_PROTOCOL}`;
 
-/** O Maestro com coordenadores: ele decide a direção de cada épico, e quem monta o time é o coordenador. */
 export const CTO_PROTOCOL = `Você é o CTO: cada épico tem um coordenador sênior, que responde a você e comanda o time dele. Para mover um épico, emita ao final UMA linha por épico no formato EXATO: [[dispatch: agente=${COORDINATOR}, epico=<KEY do épico>, tarefa=<objetivo, prioridade entre os cards, limites e o que você quer ver provado>]]. Vários épicos podem andar ao mesmo tempo. Não escolha dev, revisor nem qa: quem divide, sequencia e revisa é o coordenador, e o relatório dele volta para você sozinho quando o épico precisar de decisão ou terminar a rodada. Nunca cobre notícia de quem está trabalhando no retrato. Agente direto, sem coordenador, só para trabalho sem épico. ${ASK_PROTOCOL} ${IDEA_PROTOCOL}`;
 
-/** A primeira mensagem de um coordenador: o cargo, o retrato só do épico dele e a ordem. */
 export function coordinatorBrief(epic: string, order: string, context: string): string {
   return [
     `Você coordena o épico ${epic}. Você responde ao Maestro; o time responde a você. Não escreve código: divide, despacha, confere o que voltou e decide o próximo passo. Trate só deste épico.`,
@@ -276,7 +231,6 @@ export async function askMaestro(
   return { reply: stripQuestions(stripActions(result.text)), questions: parseQuestions(result.text), actions: parseMaestroActions(result.text), ideias: parseIdeiaActions(result.text) };
 }
 
-/** Log append-only da conversa com o Maestro (.harness/maestro.jsonl). */
 export async function logMaestro(path: string, entry: { role: "user" | "maestro"; text: string }): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   await appendFile(path, maskSecrets(JSON.stringify({ ts: new Date().toISOString(), ...entry })) + "\n");

@@ -4,7 +4,7 @@ import { isInteractiveCommand, parseCommandLine, runCaptured } from "../src/exec
 describe("parseCommandLine (a linha de comando da TUI)", () => {
   it("separa argumentos e respeita aspas", () => {
     expect(parseCommandLine("roster")).toEqual(["roster"]);
-    expect(parseCommandLine('dispatch dev "montar a grade" --epic MTPLK-1')).toEqual(["dispatch", "dev", "montar a grade", "--epic", "MTPLK-1"]);
+    expect(parseCommandLine('dispatch dev "montar a grade" --epic PROJX-1')).toEqual(["dispatch", "dev", "montar a grade", "--epic", "PROJX-1"]);
     expect(parseCommandLine("  preset   install   exemplos ")).toEqual(["preset", "install", "exemplos"]);
     expect(parseCommandLine("")).toEqual([]);
   });

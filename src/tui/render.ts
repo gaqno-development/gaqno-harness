@@ -10,7 +10,6 @@ import { renderPanel } from "./panels.js";
 import { renderSession } from "./session-view.js";
 import type { TuiData, TuiState } from "./state.js";
 
-/** A tela da view atual; pergunta ou aviso aberto ocupa a última linha, no lugar dos atalhos. */
 export function renderTui(data: TuiData, state: TuiState, now: number, width = 100, height = Infinity): string {
   const view = renderView(data, state, now, width, height);
   const prompt = promptLine(state);

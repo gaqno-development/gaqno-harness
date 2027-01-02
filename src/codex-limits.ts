@@ -3,13 +3,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PlanLimits } from "./types.js";
 
-/** O fim do arquivo basta: a medição mais nova é a última linha que a traz. */
 const TAIL_BYTES = 256 * 1024;
 const RECENT_DAYS = 8;
 const MAX_FILES = 6;
 const WINDOW_ID: Record<number, "five_hour" | "seven_day"> = { 300: "five_hour", 10_080: "seven_day" };
 
-/** O uso do plano numa linha de sessão do Codex; linha de outro limite, ou sem percentual, não conta. */
 export function parseCodexLimits(line: string): PlanLimits | undefined {
   if (!line.includes('"rate_limits"')) return undefined;
   try {
@@ -23,7 +21,7 @@ export function parseCodexLimits(line: string): PlanLimits | undefined {
     });
     return windows.length ? { at, windows } : undefined;
   } catch {
-    return undefined; // linha cortada pela leitura parcial
+    return undefined;
   }
 }
 
@@ -39,10 +37,6 @@ async function tail(path: string): Promise<string[]> {
   }
 }
 
-/**
- * A última medição do plano que o Codex gravou nas sessões desta máquina, feita
- * pelo harness ou fora dele. Só lê: não chama o Codex nem gasta cota.
- */
 export async function readCodexLimits(root = join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "sessions")): Promise<PlanLimits | undefined> {
   const sub = async (dir: string) => (await readdir(dir).catch(() => [] as string[])).sort().reverse();
   const days: string[] = [];

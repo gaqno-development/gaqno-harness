@@ -11,11 +11,9 @@ export interface RevisorData {
   page?: RevisorPage;
   reviewers: string[];
   loading: boolean;
-  /** O que a revisão automática está fazendo; ausente quando não foi configurada. */
   auto?: string;
 }
 
-/** As PRs selecionáveis, na ordem da tela: primeiro o que depende de nós. */
 export const revisorPulls = (data?: RevisorData): Pull[] => (data?.page ? [...data.page.forMe, ...data.page.mine, ...data.page.forOthers] : []);
 
 const VERDICT: Partial<Record<ReviewState, string>> = { APPROVED: "✅", CHANGES_REQUESTED: "🔴", COMMENTED: "💬" };
@@ -33,7 +31,6 @@ export function renderRevisor(data: TuiData, state: TuiState, now: number, fullW
   const at = Math.min(state.revisorSelected, Math.max(0, pulls.length - 1));
   const lines = [...header("revisor", data, width, height, attentionItems(data, now).length, "", false)];
   if (page && !page.error) {
-    // Verde até 3 h sem review, amarelo até 24 h: é o sinal de que quem revisa parou.
     const pulse = page.alive.map(({ who, at: last }) => {
       const age = last === undefined ? Infinity : now - last;
       return `${age <= 3 * 3_600_000 ? "🟢" : age <= 24 * 3_600_000 ? "🟡" : last === undefined ? "⚪" : "🔴"} ${who === page.me ? `${oneLine(who)} (nós)` : oneLine(who)} ${muted(last === undefined ? "sem review recente" : `há ${fmtAge(age)}`)}`;

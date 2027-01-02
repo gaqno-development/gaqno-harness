@@ -19,15 +19,15 @@ const record = (partial: Partial<RunRecord>): RunRecord => ({
 describe("board", () => {
   it("agrupa runs por épico e renderiza progresso", () => {
     const records = [
-      record({ epic: "GAQ-1" }),
-      record({ epic: "GAQ-1", agent: "gerente", exitCode: 1 }),
+      record({ epic: "PRJ-1" }),
+      record({ epic: "PRJ-1", agent: "gerente", exitCode: 1 }),
       record({}),
     ];
     const groups = groupRunsByEpic(records);
-    expect(groups.get("GAQ-1")).toHaveLength(2);
+    expect(groups.get("PRJ-1")).toHaveLength(2);
     expect(groups.get("(sem épico)")).toHaveLength(1);
     const board = renderBoard(records, ["abc1234 feat: algo"]);
-    expect(board).toContain("GAQ-1 — 2 runs (1 ok)");
+    expect(board).toContain("PRJ-1 — 2 runs (1 ok)");
     expect(board).toContain("abc1234 feat: algo");
   });
 });
@@ -51,22 +51,22 @@ describe("jira REST", () => {
       ok: true,
       status: 200,
       json: async () => ({
-        key: "GAQ-1",
+        key: "PRJ-1",
         fields: { summary: "Épico X", status: { name: "Em andamento", statusCategory: { key: "indeterminate" } }, issuetype: { name: "Epic" } },
       }),
       text: async () => "",
     })) as unknown as typeof fetch;
     const tracker = new JiraRestTracker({ baseUrl: "https://x.atlassian.net", email: "a@b.c", token: "segredo" }, fetchFn);
-    const issue = await tracker.getIssue("GAQ-1");
-    expect(issue).toEqual({ key: "GAQ-1", summary: "Épico X", status: "Em andamento", type: "Epic", category: "indeterminate" });
+    const issue = await tracker.getIssue("PRJ-1");
+    expect(issue).toEqual({ key: "PRJ-1", summary: "Épico X", status: "Em andamento", type: "Epic", category: "indeterminate" });
     const [url, init] = (fetchFn as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(url).toBe("https://x.atlassian.net/rest/api/3/issue/GAQ-1");
+    expect(url).toBe("https://x.atlassian.net/rest/api/3/issue/PRJ-1");
     expect((init.headers as Record<string, string>).Authorization).toBe(`Basic ${Buffer.from("a@b.c:segredo").toString("base64")}`);
   });
 
   it("sem config, configured() explica o que falta e getIssue falha com a mesma mensagem", async () => {
     const tracker = new JiraRestTracker(null);
     expect(tracker.configured().ok).toBe(false);
-    await expect(tracker.getIssue("GAQ-1")).rejects.toThrow(/JIRA_BASE_URL/);
+    await expect(tracker.getIssue("PRJ-1")).rejects.toThrow(/JIRA_BASE_URL/);
   });
 });

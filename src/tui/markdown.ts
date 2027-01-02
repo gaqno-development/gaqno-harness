@@ -6,7 +6,6 @@ const plain: Style = (text) => text;
 
 const INLINE = /`([^`]+)`|\*\*(?=\S)(.+?)(?<=\S)\*\*|(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=\S)\*(?![\w*])|\[([^\]]+)\]\((https?:[^)\s]+)\)/g;
 
-/** Tira as marcas de `código`, **negrito**, *itálico* e [link](url), guardando o estilo de cada trecho. */
 function inline(text: string, base: Style = plain): { text: string; style: Style }[] {
   const spans: { text: string; style: Style }[] = [];
   let at = 0;
@@ -22,7 +21,6 @@ function inline(text: string, base: Style = plain): { text: string; style: Style
   return spans;
 }
 
-/** Quebra na largura com os estilos já aplicados: a conta é feita no texto sem as marcas. */
 function wrapInline(text: string, width: number, base: Style = plain): string[] {
   const chars = inline(text, base).flatMap((span) => [...span.text].map((ch) => ({ ch, style: span.style })));
   let at = 0;
@@ -31,7 +29,7 @@ function wrapInline(text: string, width: number, base: Style = plain): string[] 
     let run = "";
     let style: Style = plain;
     for (const ch of line) {
-      while (at < chars.length - 1 && chars[at].ch !== ch) at++; // o espaço da quebra não volta na linha
+      while (at < chars.length - 1 && chars[at].ch !== ch) at++;
       const next = chars[at]?.style ?? plain;
       if (next !== style) {
         out += run && style(run);
@@ -50,7 +48,6 @@ const TABLE_RULE = /^\s*\|[\s:|-]+\|\s*$/;
 const MIN_CELL = 8;
 const cells = (line: string): string[] => TABLE_ROW.exec(line)![1].split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
 
-/** Tabela com colunas alinhadas; a mais larga cede espaço até caber, quebrando dentro da célula. */
 function tableLines(rows: string[][], width: number): string[] {
   const count = Math.max(...rows.map((r) => r.length));
   const natural = (text: string) => visibleWidth(inline(text).map((s) => s.text).join(""));
@@ -58,7 +55,7 @@ function tableLines(rows: string[][], width: number): string[] {
   const room = width - (count - 1) * 3;
   while (widths.reduce((a, b) => a + b, 0) > room) {
     const widest = widths.indexOf(Math.max(...widths));
-    if (widths[widest] <= MIN_CELL) return rows.flatMap((r) => wrapInline(r.join(" · "), width)); // não há coluna que caiba
+    if (widths[widest] <= MIN_CELL) return rows.flatMap((r) => wrapInline(r.join(" · "), width));
     widths[widest]--;
   }
   return rows.flatMap((row, r) => {
@@ -70,7 +67,6 @@ function tableLines(rows: string[][], width: number): string[] {
   });
 }
 
-/** O markdown das respostas em linhas de terminal: sem as marcas, com recuo alinhado em lista e tabela em colunas. */
 export function markdownLines(text: string, width: number): string[] {
   const source = sanitizeTerminal(text).trim().split("\n");
   const out: string[] = [];

@@ -7,23 +7,15 @@ import { accessToken } from "./mcp-oauth.js";
 import { learnNamed, learnSecrets } from "./secrets.js";
 import { discoverPlugins } from "./plugins.js";
 
-/**
- * A camada MCP do harness. Os servidores são declarados uma vez (nos
- * plugins do marketplace, ou no `mcp.json` do harness) e servem a
- * qualquer provider: quem fala com eles é o harness, não cada CLI.
- */
 export interface McpServerDef {
   name: string;
-  /** De onde veio a declaração, para a tela dizer onde corrigir. */
   source: string;
   command?: string;
   args: string[];
   env: Record<string, string>;
   url?: string;
   headers: Record<string, string>;
-  /** Variáveis de ambiente citadas na declaração e ausentes na máquina. */
   missing: string[];
-  /** Todas as variáveis citadas: só os nomes. */
   vars: string[];
 }
 
@@ -51,11 +43,9 @@ export interface McpStatus {
 }
 
 type RawServer = { type?: string; command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string> };
-/** `mcp.json` no diretório do harness: servidores próprios, e a permissão para usar os do Claude Code com as credenciais que já estão lá. */
 interface HarnessMcpFile {
   mcpServers?: Record<string, RawServer>;
   usarClaudeCode?: boolean;
-  /** Os agentes só enxergam servidor que passa pelo harness; os do próprio CLI não sobem. */
   soCentral?: boolean;
 }
 
@@ -69,7 +59,6 @@ const readJson = async <T>(path: string): Promise<T | undefined> => {
   }
 };
 
-/** Troca `${VAR}` e `${VAR:-padrão}` pelo ambiente, anotando o que falta. */
 export function resolveServer(name: string, raw: RawServer, source: string, env: NodeJS.ProcessEnv, root = ""): McpServerDef {
   const missing = new Set<string>();
   const vars = new Set<string>();
@@ -98,7 +87,6 @@ export function resolveServer(name: string, raw: RawServer, source: string, env:
   return def;
 }
 
-/** Os servidores desta máquina. O mesmo nome vale uma vez: harness, depois Claude Code (se permitido), depois os plugins. */
 export async function discoverMcp(opts: { harnessDir: string; env?: NodeJS.ProcessEnv; home?: string }): Promise<McpServerDef[]> {
   const env = opts.env ?? process.env;
   const home = opts.home ?? homedir();
@@ -117,7 +105,6 @@ export async function discoverMcp(opts: { harnessDir: string; env?: NodeJS.Proce
   if (own?.usarClaudeCode) {
     const mine = (await readJson<{ mcpServers?: Record<string, RawServer> }>(join(home, ".claude.json")))?.mcpServers ?? {};
     for (const [name, raw] of Object.entries(mine)) {
-      // O plugin define COMO o servidor sobe (só leitura, por exemplo); do Claude Code vem só a credencial.
       const base = plugins.find((p) => p.servers[name]?.command && Object.keys(p.servers[name].env ?? {}).every((k) => raw.env?.[k]));
       if (base && raw.command) add({ [name]: { ...base.servers[name], env: raw.env } }, `${base.source}, com a credencial do Claude Code`, base.root);
       else add({ [name]: raw }, "Claude Code");
@@ -128,25 +115,20 @@ export async function discoverMcp(opts: { harnessDir: string; env?: NodeJS.Proce
 }
 
 export class McpAuthError extends Error {}
-/** O servidor esqueceu a sessão antes de executar o pedido: dá para repetir numa conexão nova. */
 class McpSessionExpired extends Error {}
 
 const PROTOCOL = "2025-06-18";
-/** Servidor em contêiner demora a subir numa máquina ocupada. */
 const START_TIMEOUT_MS = 90_000;
 const CALL_TIMEOUT_MS = 60_000;
 
-/** Servidor morre com o harness, inclusive numa saída sem encerramento. */
 const alive = new Set<ChildProcessWithoutNullStreams>();
 process.on("exit", () => alive.forEach((c) => c.kill("SIGTERM")));
 
-/** Um erro de servidor pode citar a própria credencial: ela sai antes de aparecer em qualquer lugar. */
 export function redact(text: string, def: Pick<McpServerDef, "env" | "headers">): string {
   const secrets = [...Object.values(def.env), ...Object.values(def.headers)].filter((v) => v.length >= 6).sort((a, b) => b.length - a.length);
   return secrets.reduce((out, s) => out.split(s).join("***"), text).replace(/(:\/\/[^:/@\s]+:)[^@\s]+@/g, "$1***@");
 }
 
-/** Um servidor MCP conectado: stdio (uma mensagem por linha) ou HTTP. */
 export class McpClient {
   private next = 1;
   private readonly waiting = new Map<number, { ok: (v: unknown) => void; no: (e: Error) => void }>();
@@ -190,13 +172,11 @@ export class McpClient {
     return this.request("tools/call", { name, arguments: args }, CALL_TIMEOUT_MS) as Promise<McpResult>;
   }
 
-  /** Fecha a entrada (o servidor encerra sozinho) e, se ele insistir, encerra o processo. */
   close(): void {
     this.closed = true;
     const { child } = this;
     if (!child) return;
     child.stdin.end();
-    // Matar o cliente de um contêiner que ainda está subindo deixa o contêiner vivo: a entrada fechada já o encerra.
     setTimeout(() => child.kill("SIGTERM"), this.ready ? 1_500 : 20_000).unref();
   }
 
@@ -210,7 +190,7 @@ export class McpClient {
       for (const { no } of this.waiting.values()) no(new Error(redact(message, this.def)));
       this.waiting.clear();
     };
-    child.stdin.on("error", () => {}); // o servidor morreu: o "close" abaixo conta
+    child.stdin.on("error", () => {});
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (d: string) => (this.stderr = (this.stderr + d).slice(-2_000)));
     child.on("error", (err) => fail((err as NodeJS.ErrnoException).code === "ENOENT" ? `o programa ${this.def.command} não está instalado` : err.message));
@@ -219,14 +199,12 @@ export class McpClient {
       try {
         this.receive(JSON.parse(line));
       } catch {
-        // linha que não é do protocolo
       }
     });
   }
 
   private receive(msg: { id?: number; method?: string; result?: unknown; error?: { message?: string } }): void {
     if (msg.method) {
-      // Pedido do servidor: só o ping tem resposta; o resto não é oferecido por este cliente.
       if (msg.id !== undefined) void this.send({ jsonrpc: "2.0", id: msg.id, ...(msg.method === "ping" ? { result: {} } : { error: { code: -32601, message: "não suportado" } }) }, 5_000).catch(() => {});
       return;
     }
@@ -289,7 +267,6 @@ export class McpClient {
   }
 }
 
-/** Conecta, lista as ferramentas e desliga: é assim que o status é medido, não pela presença no arquivo. */
 export async function probe(def: McpServerDef, timeoutMs = START_TIMEOUT_MS, pool?: McpPool): Promise<McpStatus> {
   const base = { name: def.name, source: def.source, kind: def.url ? ("http" as const) : ("local" as const), tools: [] };
   if (def.missing.length) return { ...base, state: "missing", detail: `defina ${def.missing.join(", ")}` };
@@ -306,7 +283,6 @@ export async function probe(def: McpServerDef, timeoutMs = START_TIMEOUT_MS, poo
   }
 }
 
-/** Mede todos, poucos de cada vez (cada um pode ser um contêiner), avisando a cada resultado. */
 export async function probeAll(defs: McpServerDef[], onUpdate: (all: McpStatus[]) => void = () => {}, limit = 3, pool?: McpPool): Promise<McpStatus[]> {
   const all: McpStatus[] = defs.map((d) => ({ name: d.name, source: d.source, kind: d.url ? "http" : "local", state: "checking", detail: "verificando…", tools: [] }));
   onUpdate([...all]);
@@ -325,26 +301,18 @@ export async function probeAll(defs: McpServerDef[], onUpdate: (all: McpStatus[]
 
 export const isReadOnly = (tool: McpTool): boolean => tool.annotations?.readOnlyHint === true;
 
-/**
- * O que um agente pode usar (`mcp:` no frontmatter). `servidor` libera só o
- * que o próprio servidor declara como leitura; o que escreve, ou não diz,
- * precisa ser citado: `servidor/ferramenta`.
- */
 export function allowedTool(allow: string[], server: string, tool: McpTool): boolean {
   return allow.includes(`${server}/${tool.name}`) || (allow.includes(server) && isReadOnly(tool));
 }
 
 export interface GatewayTool {
-  /** Nome único entre servidores: `servidor__ferramenta`. */
   id: string;
   server: string;
   tool: McpTool;
 }
 
-/** Servidor sem uso por este tempo é desligado; o próximo pedido o religa. */
 const IDLE_MS = 15 * 60_000;
 
-/** Uma conexão por servidor, dividida por todos que a usam. */
 export class McpPool {
   private readonly clients = new Map<string, Promise<McpClient>>();
   private readonly used = new Map<string, number>();
@@ -357,7 +325,6 @@ export class McpPool {
     this.sweep.unref();
   }
 
-  /** Desliga um servidor: o próximo uso conecta de novo, com o login que houver. */
   drop(server: string): void {
     this.clients.get(server)?.then((c) => c.close(), () => {});
     this.clients.delete(server);
@@ -384,14 +351,11 @@ export class McpPool {
   }
 }
 
-/** As ferramentas liberadas de vários servidores, atrás de uma porta só. */
 export class McpGateway {
-  /** Servidores que não conectaram, e por quê. */
   readonly failures: string[] = [];
   private readonly pool: McpPool;
   private readonly own: boolean;
 
-  /** Com uma lista de servidores, o portão abre e fecha as conexões; com um `McpPool`, só as usa. */
   constructor(servers: McpServerDef[] | McpPool, private readonly allow: string[]) {
     this.own = Array.isArray(servers);
     this.pool = Array.isArray(servers) ? new McpPool(servers) : servers;
@@ -435,19 +399,14 @@ export class McpGateway {
 
 export const resultText = (r: McpResult): string => (r.content ?? []).map((c) => c.text ?? `[${c.type}]`).join("\n");
 
-/** Como um CLI sobe o portão: o comando não leva credencial, só os nomes do que foi liberado. */
 export interface GatewayCommand {
   command: string;
   args: string[];
-  /** Nomes das variáveis que o portão precisa herdar. */
   vars: string[];
 }
 
-/** O acesso de um agente aos servidores que ele declarou. */
 export interface McpAccess {
-  /** Ausente quando o agente não declarou nenhum servidor. */
   gateway?: GatewayCommand;
-  /** Os servidores do próprio CLI ficam desligados: só vale o que passa pelo harness. */
   only?: boolean;
   open: () => McpGateway;
 }
@@ -457,12 +416,6 @@ export function codexGatewayArgs(gw: GatewayCommand): string[] {
   return [...set("command", gw.command), ...set("args", gw.args), ...set("env_vars", gw.vars), ...set("startup_timeout_sec", 120), ...set("tool_timeout_sec", 90), ...set("default_tools_approval_mode", "approve")];
 }
 
-/**
- * A configuração do OpenCode para uma rodada: o portão do harness e, se só ele
- * vale, a recusa de qualquer outro MCP. Toda ferramenta de MCP tem `_` no nome
- * (servidor_ferramenta) e vence a última regra que casa; assim a recusa não
- * depende de saber que servidores a máquina tem.
- */
 export function opencodeConfig(access?: Pick<McpAccess, "gateway" | "only">): string {
   const gw = access?.gateway;
   const rule = (action: string, effect: string) => ({ action, resource: "*", effect });
@@ -474,7 +427,6 @@ export function opencodeConfig(access?: Pick<McpAccess, "gateway" | "only">): st
 
 export const claudeGatewayConfig = (gw?: GatewayCommand): string => JSON.stringify({ mcpServers: gw ? { harness: { command: gw.command, args: gw.args } } : {} });
 
-/** O portão visto por fora: um servidor MCP em stdio com as ferramentas liberadas. */
 export async function serveGateway(gateway: McpGateway, input: NodeJS.ReadableStream | AsyncIterable<string> = process.stdin, write: (line: string) => void = (l) => void process.stdout.write(l)): Promise<void> {
   const reply = (id: unknown, body: object) => write(`${JSON.stringify({ jsonrpc: "2.0", id, ...body })}\n`);
   const handle = async (msg: { id?: unknown; method?: string; params?: { name?: string; arguments?: Record<string, unknown>; protocolVersion?: string } }) => {

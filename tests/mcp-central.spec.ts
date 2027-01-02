@@ -23,7 +23,6 @@ afterEach(() => {
 });
 const def = (p: Partial<McpServerDef>): McpServerDef => ({ name: "s", source: "t", args: [], env: {}, headers: {}, missing: [], vars: [], ...p });
 
-/** Servidor stdio que conta quantas vezes foi aberto. */
 async function counted(name: string): Promise<{ server: McpServerDef; opened: () => Promise<number> }> {
   const log = join(dir, `${name}.log`);
   await writeFile(log, "");
@@ -31,7 +30,6 @@ async function counted(name: string): Promise<{ server: McpServerDef; opened: ()
   return { server: def({ name, command: process.execPath, args: ["-e", code] }), opened: async () => (await readFile(log, "utf8")).length };
 }
 
-/** Um agente falando com o repassador. */
 function agent(path: string, allow: string[]) {
   const input = new PassThrough();
   const output = new PassThrough();
@@ -62,10 +60,10 @@ it("vários agentes dividem uma conexão, cada um só com o que foi liberado", a
   expect([ra.result.content[0].text, rb.result.content[0].text]).toEqual(["ler:A", "apagar:B"]);
   expect(denied.result.isError).toBe(true);
   expect(await a.end()).toBe(true);
-  expect((await b.ask(4, "tools/call", { name: "banco__ler", arguments: { q: "C" } })).result.content[0].text).toBe("ler:C"); // um saiu, o outro segue
+  expect((await b.ask(4, "tools/call", { name: "banco__ler", arguments: { q: "C" } })).result.content[0].text).toBe("ler:C");
   expect(await opened()).toBe(1);
   pool.drop("banco");
-  expect((await b.ask(5, "tools/list")).result.tools).toHaveLength(2); // religado sozinho
+  expect((await b.ask(5, "tools/list")).result.tools).toHaveLength(2);
   expect(await opened()).toBe(2);
   await b.end();
   hub.close();
@@ -82,7 +80,6 @@ it("servidor sem uso é desligado; central fora do ar avisa quem chama", async (
   expect(await relay(join(dir, "nada.sock"), ["x"], new PassThrough(), new PassThrough())).toBe(false);
 });
 
-/** Servidor MCP remoto com login próprio; o token de acesso vale até ser revogado. */
 async function remote() {
   const state = { valid: "", refresh: "", challenge: "", redirect: "", grants: [] as string[], n: 0 };
   http = createServer(async (req, res) => {
@@ -109,7 +106,6 @@ async function remote() {
   });
   await new Promise<void>((ok) => http!.listen(0, "127.0.0.1", ok));
   const url = `http://127.0.0.1:${(http.address() as { port: number }).port}/mcp`;
-  /** O navegador: guarda o desafio e volta com o código. */
   const browser = (page: string) => {
     const q = new URL(page).searchParams;
     expect([q.get("code_challenge_method"), q.get("scope"), q.get("redirect_uri")]).toEqual(["S256", "ler", state.redirect]);
@@ -126,14 +122,14 @@ it("login no navegador conecta, o token renova sozinho e sair apaga", async () =
   await login(url, browser);
   expect(await probe(server)).toMatchObject({ state: "ok", tools: [{ name: "t" }] });
   expect((await stat(tokensPath())).mode & 0o777).toBe(0o600);
-  state.valid = "revogado"; // o servidor passou a recusar: renova uma vez só, mesmo com pedidos juntos
+  state.valid = "revogado";
   const old = (await accessToken(url))!;
   expect(new Set(await Promise.all([accessToken(url, old), accessToken(url, old)]))).toEqual(new Set(["segredo-2"]));
   expect(state.grants).toEqual(["authorization_code", "refresh_token"]);
   state.valid = "x";
   state.refresh = "y";
   const status = await probe(server);
-  expect(status.state).toBe("auth"); // renovação recusada volta a pedir login
+  expect(status.state).toBe("auth");
   expect(JSON.stringify(status)).not.toContain("segredo");
   await logout(url);
   expect(await accessToken(url)).toBeUndefined();

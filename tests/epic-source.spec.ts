@@ -12,7 +12,6 @@ const issue = (number: number, more: object = {}) => ({ title: `item ${number}`,
 const node = (content: object, status?: string) => ({ id: "i", content, fieldValues: { nodes: status ? [{ name: status, field: { id: "f", name: "Status" } }] : [] } });
 const project = (...nodes: object[]) => ({ data: { user: { projectV2: { id: "p", title: "meu", fields: { nodes: [] }, items: { nodes } } } } });
 
-/** Aplica uma configuração salva, como na abertura do harness. */
 async function opened(cfg: HarnessConfig): Promise<string> {
   const path = join(await mkdtemp(join(tmpdir(), "harness-src-")), "config.json");
   await saveConfig(cfg, path);

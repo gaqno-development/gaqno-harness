@@ -10,7 +10,6 @@ import { getProvider } from "../src/providers.js";
 import { Scheduler, type Job, type Settled } from "../src/scheduler.js";
 import type { RunRecord } from "../src/types.js";
 
-/** Um Ollama de mentira numa porta livre, com a lista de modelos trocável e que pode cair. */
 async function fakeOllama(models: string[]) {
   const state = { models };
   const server: Server = createServer((req, res) => {
@@ -36,7 +35,6 @@ beforeEach(() => {
   const harness = join(base, "harness");
   mkdirSync(join(harness, "agents"), { recursive: true });
   mkdirSync(join(base, "runs"));
-  // "ocupado" mexe na máquina e segura a única vaga; "local" conversa pelo Ollama; "revisor" vem depois do local.
   writeFileSync(join(harness, "agents", "ocupado.md"), "---\nname: ocupado\nprovider: claude-code\n---\nOcupa a vaga.\n");
   writeFileSync(join(harness, "agents", "local.md"), "---\nname: local\nprovider: ollama\n---\nVocê é o agente local.\n");
   writeFileSync(join(harness, "agents", "revisor.md"), "---\nname: revisor\nprovider: claude-code\n---\nRevisa.\n");
@@ -54,7 +52,6 @@ afterEach(async () => {
   rmSync(base, { recursive: true, force: true });
 });
 
-/** O escalonador como o createTeam monta: uma vaga, e `gone` lendo os agentes do HARNESS_DIR. */
 function team() {
   const ran: string[] = [];
   const events: Settled[] = [];
@@ -71,7 +68,7 @@ function team() {
     onSettled: (e) => events.push(e),
     gone: async ({ action }) => unavailable((await loadAgents(join(process.env.HARNESS_DIR!, "agents"))).find((a) => a.name === action.agent), getProvider),
   });
-  const add = (id: string, agent: string, after?: string[]) => scheduler.add([{ action: { id, agent, epic: "KAN-1", task: `tarefa ${id}`, after }, writes: true, dir: join(base, id) }])[0];
+  const add = (id: string, agent: string, after?: string[]) => scheduler.add([{ action: { id, agent, epic: "PRJ-1", task: `tarefa ${id}`, after }, writes: true, dir: join(base, id) }])[0];
   const end = async (id: string) => {
     finish.get(id)!();
     await new Promise((r) => setTimeout(r, 0));
@@ -141,7 +138,6 @@ describe("fila x provider do agente", () => {
     const gone = t.events.find((e) => e.job.id === "b")!;
     expect(gone.dropped.map((j) => j.id)).toEqual(["c"]);
     expect(gone.dropped[0].state).toBe("dropped");
-    // O revisor não tem evento próprio: como na falha comum, ele aparece no aviso de quem caiu.
     expect(t.events.map((e) => e.job.id)).toEqual(["b"]);
     await t.end("a");
     expect(t.ran).toEqual(["ocupado"]);

@@ -9,7 +9,6 @@ const CHECK_TIMEOUT_MS = 8_000;
 const DEFAULT_OLLAMA_HOST = "http://localhost:11434";
 const DEFAULT_OLLAMA_MODEL = "llama3.1";
 
-/** Valida a chave do OpenRouter na API de verdade (GET /auth/key). */
 export async function validateOpenRouterKey(key: string, fetchFn: typeof fetch = fetch): Promise<Validation> {
   try {
     const res = await fetchFn("https://openrouter.ai/api/v1/auth/key", { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) });
@@ -63,7 +62,6 @@ export const openRouterConnection: Connection = {
 
 const ollamaHost = async (): Promise<string> => (process.env.OLLAMA_HOST ?? (await loadConfig()).ollama?.host ?? DEFAULT_OLLAMA_HOST).replace(/\/$/, "");
 
-/** Os modelos instalados; undefined quando o servidor não responde. */
 export async function ollamaModels(host: string, fetchFn: typeof fetch = fetch): Promise<string[] | undefined> {
   try {
     const res = await fetchFn(`${host}/api/tags`, { signal: AbortSignal.timeout(3_000) });
@@ -84,7 +82,6 @@ const serveOllama: Step = {
     const host = await ollamaHost();
     if (!isLocal(host)) throw new Error(`o Ollama está configurado em outra máquina (${host}): ligue o servidor lá`);
     const answers = async () => Boolean(await ollamaModels(host));
-    // O instalador costuma deixar o serviço ligado: só liga à mão se ele não responder.
     if (await waitUntil(answers, 4)) return;
     await runDetached(terminal, "ollama serve");
     if (!(await waitUntil(answers))) throw new Error("o servidor não respondeu. Para ver o motivo, rode: ollama serve");

@@ -2,31 +2,16 @@ import { accent, bold, muted, progressBarColored } from "./theme.js";
 import { boardJql, type BoardStatus, type JiraBoard } from "./boards.js";
 import type { Tracker, TrackerIssue } from "./tracker.js";
 
-/**
- * Épicos em andamento associados ao usuário da credencial, com o
- * progresso das filhas (done × total pela categoria do status).
- * É a leitura viva do tracker que alimenta o comando `epics` e a
- * seção de épicos do board.
- */
 export interface EpicProgress {
   epic: TrackerIssue;
   childrenTotal: number;
   childrenDone: number;
-  /** Todas as filhas, quando a leitura do quadro já as traz. */
   children?: TrackerIssue[];
-  /** As filhas que ainda não acabaram: é o que o Maestro tem para despachar. */
   open?: TrackerIssue[];
-  /** ETA estimada (ISO) pelo ritmo das filhas desde o início; undefined sem base de cálculo. */
   eta?: string;
 }
 
-/**
- * ETA honesta: projeta o ritmo observado (filhas concluídas ÷ dias
- * desde a criação) sobre o que falta. Sem filha concluída, sem ritmo —
- * sem ETA (nada de chute disfarçado de data).
- */
 export function estimateEta(createdIso: string | undefined, done: number, total: number, now = Date.now()): string | undefined {
-  // done < 2 não é ritmo, é um evento só: 1/12 em 23 dias "projetava" a ETA pra 9 meses depois.
   if (!createdIso || total === 0 || done < 2 || done >= total) return undefined;
   const daysElapsed = Math.max(1, (now - Date.parse(createdIso)) / 86_400_000);
   const ratePerDay = done / daysElapsed;
@@ -50,16 +35,13 @@ export async function fetchEpicsProgress(tracker: Tracker): Promise<EpicProgress
   return result;
 }
 
-/** Os épicos abertos de um projeto, de qualquer pessoa. Projeto que não usa épico mostra os cards abertos. */
 export async function fetchProject(tracker: Tracker & { search(jql: string): Promise<TrackerIssue[]> }, project: string): Promise<EpicProgress[]> {
   const open = (kind: string) => tracker.search(`project = "${project}" AND ${kind} AND statusCategory != Done ORDER BY updated DESC`);
-  // Um site sem o tipo Epic recusa a consulta; se o motivo for outro, a de cards falha igual e aparece.
   const epics = await open("issuetype = Epic").catch(() => []);
   if (epics.length) return Promise.all(epics.map((epic) => withChildren(tracker, epic)));
   return (await open("issuetype not in subTaskIssueTypes()")).map((epic) => ({ epic, childrenTotal: 0, childrenDone: 0, open: [] }));
 }
 
-/** Lê os quadros ao mesmo tempo. Um que falha aparece com o motivo e não derruba os outros. */
 export async function fetchBoards(tracker: Tracker & { search(jql: string): Promise<TrackerIssue[]> }, boards: JiraBoard[]): Promise<{ epics: EpicProgress[]; boards: BoardStatus[] }> {
   const read = await Promise.all(
     boards.map(async (board) => {
