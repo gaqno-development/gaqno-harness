@@ -121,3 +121,16 @@ it("Codex aceita uma pasta de trabalho que não é repositório", async () => {
   await codexProvider.run({ prompt: "oi", cwd: dir });
   expect(readFileSync(join(dir, "codex.args"), "utf8")).toContain("exec --skip-git-repo-check");
 });
+
+it("nenhum argumento do Codex se repete, nem ao assumir no lugar de outro provedor nem ao retomar", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "codex-"));
+  writeFileSync(join(dir, "codex"), '#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\n');
+  chmodSync(join(dir, "codex"), 0o755);
+  vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
+  for (const resume of [undefined, "sessao"]) {
+    await codexProvider.run({ prompt: "oi", cwd: dir, takeover: true, model: "m", effort: "high", resume });
+    const flags = readFileSync(join(dir, "codex.args"), "utf8").split("\n").filter((arg) => arg.startsWith("--") && arg !== "--");
+    expect(flags).toContain("--sandbox");
+    expect(flags).toEqual([...new Set(flags)]);
+  }
+});
