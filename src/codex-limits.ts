@@ -1,12 +1,26 @@
 import { open, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { PlanLimits } from "./types.js";
+import type { LimitWindowId, PlanLimits } from "./types.js";
 
 const TAIL_BYTES = 256 * 1024;
 const RECENT_DAYS = 8;
 const MAX_FILES = 6;
-const WINDOW_ID: Record<number, "five_hour" | "seven_day"> = { 300: "five_hour", 10_080: "seven_day" };
+const WINDOW_ID: Record<number, LimitWindowId> = { 300: "five_hour", 10_080: "seven_day", 43_200: "month" };
+
+export interface CodexWindow {
+  minutes?: number;
+  percent?: number;
+  resetsAt?: number;
+}
+
+export function codexLimitsOf(at: number, all: CodexWindow[]): PlanLimits | undefined {
+  const windows = all.flatMap(({ minutes = 0, percent, resetsAt = 0 }) => {
+    const id = WINDOW_ID[minutes];
+    return id && typeof percent === "number" && resetsAt > 0 ? [{ id, used: percent / 100, resetsAt: resetsAt * 1000 }] : [];
+  });
+  return windows.length ? { at, windows } : undefined;
+}
 
 export function parseCodexLimits(line: string): PlanLimits | undefined {
   if (!line.includes('"rate_limits"')) return undefined;
@@ -15,11 +29,7 @@ export function parseCodexLimits(line: string): PlanLimits | undefined {
     const limits = event?.payload?.rate_limits;
     const at = Date.parse(event?.timestamp);
     if (!limits || !Number.isFinite(at) || (limits.limit_id && limits.limit_id !== "codex")) return undefined;
-    const windows = [limits.primary, limits.secondary].flatMap((w) => {
-      const id = WINDOW_ID[w?.window_minutes];
-      return id && typeof w.used_percent === "number" && w.resets_at > 0 ? [{ id, used: w.used_percent / 100, resetsAt: w.resets_at * 1000 }] : [];
-    });
-    return windows.length ? { at, windows } : undefined;
+    return codexLimitsOf(at, [limits.primary, limits.secondary].map((w) => ({ minutes: w?.window_minutes, percent: w?.used_percent, resetsAt: w?.resets_at })));
   } catch {
     return undefined;
   }

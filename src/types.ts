@@ -9,9 +9,11 @@ export interface ProcessRef {
   start: string;
 }
 
+export type LimitWindowId = "five_hour" | "seven_day" | "month";
+
 export interface PlanLimits {
   at: number;
-  windows: { id: "five_hour" | "seven_day"; used: number; resetsAt: number }[];
+  windows: { id: LimitWindowId; used: number; resetsAt: number }[];
 }
 
 export interface ProviderRunInput {

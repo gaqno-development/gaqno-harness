@@ -46,7 +46,7 @@ const fmtWall = (ms: number): string => `${Math.round(ms / 60_000)}min`;
 const remembered = new Map<string, PlanLimits>();
 
 export function rememberLimits(provider: string, limits: PlanLimits | undefined): void {
-  if (limits) remembered.set(provider, limits);
+  if (limits && limits.at >= (remembered.get(provider)?.at ?? 0)) remembered.set(provider, limits);
 }
 
 export function latestLimits(records: RunRecord[], now: number): Map<string, PlanLimits> {
@@ -60,7 +60,8 @@ export function latestLimits(records: RunRecord[], now: number): Map<string, Pla
   return latest;
 }
 
-const WINDOW_LABEL = { five_hour: "⏳ 5 h   ", seven_day: "📅 semana" } as const;
+const WINDOW_NAME = { five_hour: "5 h", seven_day: "semana", month: "mês" } as const;
+const WINDOW_LABEL = { five_hour: "⏳ 5 h   ", seven_day: "📅 semana", month: "📆 mês   " } as const;
 const pct = (ratio: number): string => `${Math.round(ratio * 100)}%`;
 const paintFor = (ratio: number) => (ratio < 0.7 ? muted : ratio < 0.9 ? warn : danger);
 const light = (ratio: number | undefined): string => (ratio === undefined ? "⚪" : ratio < 0.7 ? "🟢" : ratio < 0.9 ? "🟡" : "🔴");
@@ -78,7 +79,7 @@ function budgetOf(entry: ProviderUsage | undefined, budget: Budgets[string] | un
 }
 
 export const limitsText = (plan: PlanLimits | undefined, now: number): string =>
-  (plan?.windows ?? []).map((w) => `${w.id === "five_hour" ? "5 h" : "semana"} ${pct(w.used)} (zera ${resetText(w.resetsAt, now)})`).join(" · ");
+  (plan?.windows ?? []).map((w) => `${WINDOW_NAME[w.id]} ${pct(w.used)} (zera ${resetText(w.resetsAt, now)})`).join(" · ");
 
 function ranked(usage: Map<string, ProviderUsage>, budgets: Budgets | undefined, limits: Map<string, PlanLimits>) {
   return [...new Set([...usage.keys(), ...limits.keys()])]
@@ -130,7 +131,7 @@ export function renderProviderSparks(records: RunRecord[], now: number, budgets:
   const cells = rows.map(({ provider, entry, budget, plan }) => {
     const parts: string[] = [];
     if (entry) parts.push(`${accentSoft(sparkline(series.get(provider) ?? []))} ${muted(entry.tokens ? `${fmtTokens(entry.tokens)} tok` : `${entry.runs} runs`)}`);
-    for (const w of plan?.windows ?? []) parts.push(`${w.id === "five_hour" ? "⏳ 5 h" : "📅 semana"} ${usageBar(w.used, 1, 6)} ${paintFor(w.used)(pct(w.used))}`);
+    for (const w of plan?.windows ?? []) parts.push(`${WINDOW_LABEL[w.id].trimEnd()} ${usageBar(w.used, 1, 6)} ${paintFor(w.used)(pct(w.used))}`);
     if (budget) parts.push(paintFor(budget.used / budget.total)(`${pct(budget.used / budget.total)} do limite`));
     return `${provider} ${parts.join(muted(" · "))}`;
   });
