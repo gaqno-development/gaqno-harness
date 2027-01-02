@@ -251,6 +251,106 @@ export function codexParser(): StreamParser {
   };
 }
 
+/** Os nomes de ferramenta do OpenCode, como a tela já mostra os dos outros. */
+const OPENCODE_TOOLS: Record<string, string> = { shell: "Bash", bash: "Bash", read: "Read", write: "Write", edit: "Edit", patch: "Edit", glob: "Glob", grep: "Grep", webfetch: "WebFetch", websearch: "WebSearch" };
+
+/** --format json do OpenCode: uma linha por parte pronta; custo e tokens vêm somados passo a passo. */
+export function opencodeParser(): StreamParser {
+  const snap: StreamSnapshot = { text: "", sawJson: false };
+  let message: string | undefined;
+  return {
+    push(line) {
+      const event = parseLine(line);
+      if (!event || typeof event.type !== "string") return [];
+      snap.sawJson = true;
+      snap.sessionId = str(event.sessionID) ?? snap.sessionId;
+      if (event.type === "error") {
+        const error = isObject(event.error) ? event.error : {};
+        snap.text = [snap.text, [str(error.type) ?? str(error.name), str(error.message) ?? (isObject(error.data) ? str(error.data.message) : undefined)].filter(Boolean).join(": ") || "erro sem descrição"].filter(Boolean).join("\n");
+        return [];
+      }
+      const part = isObject(event.part) ? event.part : {};
+      const text = str(part.text);
+      if (event.type === "reasoning" && text) {
+        snap.thinking = snap.thinking ? `${snap.thinking}\n${text}` : text;
+        return [{ t: "thinking", text: text.slice(0, MAX_TEXT_CHARS) }];
+      }
+      if (event.type === "text" && text) {
+        // A resposta é a última mensagem; as de antes são narração entre ferramentas.
+        const same = message !== undefined && message === str(part.messageID);
+        message = str(part.messageID);
+        snap.text = same ? snap.text + text : text;
+        return [{ t: "text", text: text.slice(0, MAX_TEXT_CHARS) }];
+      }
+      if (event.type === "step_finish") {
+        const tokens = isObject(part.tokens) ? part.tokens : {};
+        snap.tokensUsed = (snap.tokensUsed ?? 0) + (num(tokens.input) ?? 0) + (num(tokens.output) ?? 0) + (num(tokens.reasoning) ?? 0);
+        snap.costUsd = (snap.costUsd ?? 0) + (num(part.cost) ?? 0);
+        return [];
+      }
+      const tool = str(part.tool);
+      if (event.type !== "tool_use" || !tool) return [];
+      const state = isObject(part.state) ? part.state : {};
+      const input = isObject(state.input) ? state.input : {};
+      const meta = isObject(state.metadata) && isObject(state.metadata.metadata) ? state.metadata.metadata : {};
+      // As ferramentas de MCP chegam dentro de um script (`execute`): vale o nome do que ele chamou.
+      const called = Array.isArray(meta.toolCalls) ? meta.toolCalls.filter(isObject).map((c) => str(c.tool)).filter(Boolean).join(", ") : "";
+      const name = OPENCODE_TOOLS[tool] ?? tool;
+      const shown = called ? { description: called } : input;
+      snap.activity = describeTool(name, shown);
+      const id = str(part.id) ?? "";
+      return [{ t: "tool", id, name, summary: describeTool(name, shown, 200) }, resultEvent(id, str(state.output) ?? str(state.error) ?? "", state.status === "error" || meta.error === true || (num(meta.exit) ?? 0) !== 0)];
+    },
+    snapshot: () => ({ ...snap }),
+  };
+}
+
+const ANTIGRAVITY_TOOLS: Record<string, string> = { run_command: "Bash", write_to_file: "Write" };
+
+/** --output-format stream-json do Antigravity: passos numerados, com o texto em pedaços, e um resultado no fim. */
+export function antigravityParser(): StreamParser {
+  const snap: StreamSnapshot = { text: "", sawJson: false };
+  const seen = new Set<string>();
+  let step: string | undefined;
+  return {
+    push(line) {
+      const event = parseLine(line);
+      if (!event || typeof event.event !== "string") return [];
+      snap.sawJson = true;
+      const body = isObject(event[event.event]) ? (event[event.event] as Json) : {};
+      snap.sessionId = str(body.conversation_id) ?? str(event.conversation_id) ?? snap.sessionId;
+      if (event.event === "result") {
+        const usage = isObject(body.usage) ? body.usage : {};
+        snap.tokensUsed = num(usage.total_tokens) ?? snap.tokensUsed;
+        snap.text = [str(body.response)?.trim() ?? snap.text, str(body.error)].filter(Boolean).join("\n");
+        return [];
+      }
+      if (event.event !== "step_update") return [];
+      const index = String(body.step_index);
+      const delta = str(body.text_delta);
+      if (body.step_type === "agent_response" && delta) {
+        snap.text = step === index ? snap.text + delta : delta;
+        step = index;
+      }
+      if (body.step_type === "agent_response") return body.state === "DONE" && step === index && snap.text.trim() ? [{ t: "text", text: snap.text.trim().slice(0, MAX_TEXT_CHARS) }] : [];
+      if (body.step_type !== "tool") return [];
+      const info = isObject(body.tool_info) ? body.tool_info : {};
+      const raw = str(body.tool_name) ?? str(info.name) ?? "ferramenta";
+      const name = ANTIGRAVITY_TOOLS[raw] ?? raw;
+      const params = isObject(info.parameters) ? info.parameters : {};
+      const input = { command: str(params.CommandLine) ?? Object.values(params).find((v) => typeof v === "string" && v) };
+      snap.activity = describeTool(name, input);
+      const out: TranscriptEvent[] = [];
+      if (!seen.has(index)) out.push({ t: "tool", id: index, name, summary: describeTool(name, input, 200) });
+      seen.add(index);
+      const error = isObject(info.error) ? (str(info.error.message) ?? "falhou") : undefined;
+      if (body.state === "DONE") out.push(resultEvent(index, error ?? str(info.output) ?? "", error !== undefined));
+      return out;
+    },
+    snapshot: () => ({ ...snap }),
+  };
+}
+
 /** Passa um stdout inteiro pelo parser (o fim do run e os testes). */
 export function parseAll(parser: StreamParser, stdout: string): StreamSnapshot {
   for (const line of stdout.split("\n")) parser.push(line);

@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { LIVE_ARGS, LiveSession } from "./live.js";
 import { isStopping, processStart, supervise } from "./children.js";
 import { parseCpuTicks, parseVmHwmKb } from "./sysinfo.js";
-import { claudeParser, codexParser, parseAll, streamFeed, TASK_TOOLS, type StreamSnapshot } from "./transcript.js";
-import { claudeGatewayConfig, codexGatewayArgs } from "./mcp.js";
+import { antigravityParser, claudeParser, codexParser, opencodeParser, parseAll, streamFeed, TASK_TOOLS, type StreamSnapshot } from "./transcript.js";
+import { claudeGatewayConfig, codexGatewayArgs, opencodeConfig } from "./mcp.js";
 import { chatWithTools, type ChatMessage } from "./toolloop.js";
 import { STEP_TIMEOUT_MS, TIMED_OUT_EXIT, type Provider, type ProviderRunInput, type ProviderRunResult } from "./types.js";
 
@@ -152,9 +152,11 @@ export function parseCodexStream(stdout: string): StreamSnapshot {
  * Sem pedir, o `codex exec` só lê. Quem assume o trabalho de outro provider grava
  * na pasta do trabalho e no .git dela, que numa worktree mora fora da pasta.
  */
-async function codexSandbox(cwd: string): Promise<string[]> {
+const codexSandbox = async (cwd: string): Promise<string[]> => ["--sandbox", "workspace-write", "--skip-git-repo-check", ...(await gitDirArgs(cwd))];
+
+async function gitDirArgs(cwd: string): Promise<string[]> {
   const git = await spawnCapture("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd, 5_000).catch(() => undefined);
-  return ["--sandbox", "workspace-write", "--skip-git-repo-check", ...(git?.code === 0 ? ["--add-dir", git.stdout.trim()] : [])];
+  return git?.code === 0 ? ["--add-dir", git.stdout.trim()] : [];
 }
 
 /** Codex via o CLI `codex exec`. */
@@ -176,6 +178,61 @@ export const codexProvider: Provider = {
     const parsed = feed.end();
     const text = parsed.text || (parsed.sawJson ? "" : stdout.trim()) || stderr.trim();
     return { text, thinking: parsed.thinking, activity: parsed.activity, exitCode: code, durationMs: Date.now() - started, sessionId: parsed.sessionId, cpuMs, peakMemMb };
+  },
+};
+
+/** Mensagem começando com "-" seria lida como opção pelo CLI. */
+const asArgument = (prompt: string): string => (prompt.startsWith("-") ? ` ${prompt}` : prompt);
+
+/**
+ * OpenCode via `opencode run`. `--standalone`: um servidor só deste run, que
+ * recebe a configuração daqui e morre com ele. `--auto`: não há quem aprove no
+ * meio do caminho; o que a configuração recusa continua recusado.
+ */
+export const opencodeProvider: Provider = {
+  id: "opencode",
+  resumable: true,
+  handsOn: true,
+  async available() {
+    const ok = await which("opencode");
+    const model = process.env.HARNESS_OPENCODE_MODEL;
+    return { ok, detail: ok ? `CLI opencode no PATH${model ? ` · padrão: ${model}` : ""}` : "CLI opencode não encontrado no PATH" };
+  },
+  async run(input: ProviderRunInput): Promise<ProviderRunResult> {
+    const started = Date.now();
+    const model = input.model ?? process.env.HARNESS_OPENCODE_MODEL;
+    const args = ["run", "--standalone", "--auto", "--thinking", "--format", "json", ...(model ? ["--model", model] : []), ...(input.resume ? ["--session", input.resume] : []), asArgument(input.prompt)];
+    const feed = streamFeed(input, opencodeParser());
+    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("opencode", args, input.cwd, input.timeoutMs, feed.chunk, { ...agentEnv(), OPENCODE_CONFIG_CONTENT: opencodeConfig(input.mcp) }, input.onChild);
+    const parsed = feed.end();
+    const text = parsed.text || (parsed.sawJson ? "" : stdout.trim()) || (code !== 0 ? stderr.trim() : "");
+    return { text, thinking: parsed.thinking, activity: parsed.activity, exitCode: code, durationMs: Date.now() - started, costUsd: parsed.costUsd, tokensUsed: parsed.tokensUsed, sessionId: parsed.sessionId, cpuMs, peakMemMb };
+  },
+};
+
+/**
+ * Antigravity via `agy -p`. Modo `auto`: trabalha na pasta e roda comandos na
+ * sandbox dele; o que pediria aprovação é recusado, e o aviso vai para o stderr.
+ * O CLI não aceita MCP por rodada, então o agente roda sem o portão.
+ */
+export const antigravityProvider: Provider = {
+  id: "antigravity",
+  resumable: true,
+  handsOn: true,
+  async available() {
+    const ok = await which("agy");
+    return { ok, detail: ok ? "CLI agy no PATH" : "CLI agy não encontrado no PATH" };
+  },
+  async run(input: ProviderRunInput): Promise<ProviderRunResult> {
+    const started = Date.now();
+    const args = ["-p", asArgument(input.prompt), "--output-format", "stream-json", "--mode", "auto", ...(await gitDirArgs(input.cwd)), ...(input.model ? ["--model", input.model] : []), ...(input.resume ? ["--conversation", input.resume] : [])];
+    const feed = streamFeed(input, antigravityParser());
+    const { stdout, stderr, code, cpuMs, peakMemMb } = await spawnCapture("agy", args, input.cwd, input.timeoutMs, feed.chunk, undefined, input.onChild);
+    const parsed = feed.end();
+    let text = parsed.text || (parsed.sawJson ? "" : stdout.trim());
+    // Com saída 0, o stderr só interessa quando diz que uma ferramenta foi recusada.
+    if (stderr.trim() && (code !== 0 || /denied|permission/i.test(stderr))) text = `${text}\n[stderr] ${stderr.trim()}`.trim();
+    return { text, thinking: parsed.thinking, activity: parsed.activity, exitCode: code, durationMs: Date.now() - started, tokensUsed: parsed.tokensUsed, sessionId: parsed.sessionId, cpuMs, peakMemMb };
   },
 };
 
@@ -293,6 +350,8 @@ export const ollamaProvider: Provider = {
 export const PROVIDERS: Record<string, Provider> = {
   [claudeCodeProvider.id]: claudeCodeProvider,
   [codexProvider.id]: codexProvider,
+  [opencodeProvider.id]: opencodeProvider,
+  [antigravityProvider.id]: antigravityProvider,
   [openRouterProvider.id]: openRouterProvider,
   [ollamaProvider.id]: ollamaProvider,
   [fakeProvider.id]: fakeProvider,

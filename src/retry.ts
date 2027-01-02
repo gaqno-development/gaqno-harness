@@ -4,8 +4,8 @@ import { runOutcome, STEP_TIMEOUT_MS, TIMED_OUT_EXIT, type RunRecord } from "./t
 export const DEFAULT_RETRIES = 5;
 export const RETRY_DELAY_MS = 60_000;
 
-/** Sem cota, tentar de novo a cada minuto só gasta tentativa. */
-const NO_QUOTA = /(hit|reached|exceeded) (your|the) [\w\s-]{0,24}limit|usage limit|insufficient_quota|credit balance/i;
+/** Sem cota (ou sem login), tentar de novo a cada minuto só gasta tentativa: outro provider assume. */
+const NO_QUOTA = /(hit|reached|exceeded|exhausted) (your|the) [\w\s-]{0,24}(limit|quota)|usage limit|insufficient[_ ](quota|credits|balance)|credit balance|quota (has been |was |is )?(exceeded|exhausted|reached)|RESOURCE_EXHAUSTED|provider\.auth\b|authentication required/i;
 
 export interface RetryDeps {
   max: number;

@@ -102,7 +102,11 @@ export async function validateOllama(
 const CLI_GUIDANCE: Record<string, { install: string; login: string }> = {
   "claude-code": { install: "npm i -g @anthropic-ai/claude-code", login: "o login é o do próprio Claude Code: rode `claude` uma vez e entre na sua conta" },
   codex: { install: "npm i -g @openai/codex", login: "o login é o do próprio Codex: rode `codex login` uma vez" },
+  opencode: { install: "npm i -g opencode-ai", login: "entre com `opencode auth login` e, se quiser fixar o modelo, defina HARNESS_OPENCODE_MODEL (provedor/modelo)" },
+  antigravity: { install: "curl -fsSL https://antigravity.google/cli/install.sh | bash", login: "rode `agy` uma vez e entre com a conta Google" },
 };
+/** Os agentes de terminal que o harness conduz, na ordem da tela. */
+const CLI_LABELS: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity" };
 
 export interface ConnectionItem {
   id: string;
@@ -155,7 +159,7 @@ export async function connectionStatus(existing?: HarnessConfig): Promise<Connec
     return { id: "board", label: `Board (${provider.label})`, ok: v.ok, detail: v.detail, missing: v.ok ? undefined : "config" };
   };
   // Nenhuma depende da outra: juntas, a espera é a da mais lenta, e não a soma.
-  return Promise.all([cli("claude-code", "Claude Code"), cli("codex", "Codex"), openrouter(), ollama(), brain(), board()]);
+  return Promise.all([...Object.entries(CLI_LABELS).map(([id, label]) => cli(id, label)), openrouter(), ollama(), brain(), board()]);
 }
 
 /**
@@ -165,10 +169,10 @@ export async function connectionStatus(existing?: HarnessConfig): Promise<Connec
  */
 export async function readyLocally(): Promise<boolean> {
   if (!new JiraRestTracker(jiraConfigFromEnv()).configured().ok) return false;
-  return (await Promise.all(["claude-code", "codex"].map((id) => PROVIDERS[id].available()))).some((a) => a.ok);
+  return (await Promise.all(Object.keys(CLI_LABELS).map((id) => PROVIDERS[id].available()))).some((a) => a.ok);
 }
 
-const AI_ITEM_IDS = ["claude-code", "codex", "openrouter", "ollama"];
+const AI_ITEM_IDS = [...Object.keys(CLI_LABELS), "openrouter", "ollama"];
 
 /**
  * O essencial pra trabalhar: pelo menos UMA IA conectada + o board
@@ -227,7 +231,7 @@ export async function runConnectWizard(): Promise<void> {
     if (item.missing === "install") {
       const guide = CLI_GUIDANCE[item.id];
       if (await yes(`  Instalo por você agora? (${guide.install}) [s/N]: `)) {
-        const [cmd, ...args] = guide.install.split(" ");
+        const [cmd, ...args] = guide.install.includes("|") ? ["bash", "-c", guide.install] : guide.install.split(" ");
         const code = await runShellCommand(cmd, args);
         const after = await PROVIDERS[item.id].available();
         console.log(code === 0 && after.ok ? `  ✓ instalado. ${guide.login}` : `  ✗ a instalação não resolveu (${after.detail}). Tente manual: ${guide.install}`);
