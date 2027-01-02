@@ -11,6 +11,7 @@ export interface HarnessConfig {
   jira?: { baseUrl: string; email: string; apiToken: string; project?: string };
   github?: { token?: string; owner: string; ownerType: "org" | "user"; projectNumber: number };
   org?: string;
+  mcpKeys?: Record<string, Record<string, string>>;
   board?: { provider: string };
   budgets?: Record<string, { costUsd?: number; tokens?: number }>;
 }
