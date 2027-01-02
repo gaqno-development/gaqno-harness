@@ -1294,7 +1294,7 @@ async function main() {
 
       try {
         const run = await runWork(
-          { itemKey, title, maxAttempts: Number(optValue("--max-attempts") ?? 3), budgetTokens: Number(optValue("--budget") ?? 0) },
+          { itemKey, title, agent: agentName, maxAttempts: Number(optValue("--max-attempts") ?? 3), budgetTokens: Number(optValue("--budget") ?? 0) },
           {
             planner: provider,
             executor: provider,

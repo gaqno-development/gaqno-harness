@@ -27,6 +27,10 @@ export interface AttentionItem {
   task?: string;
   /** Desde quando espera (ISO). */
   since: string;
+  /** Aprovação: o card do run (ausente quando o run é do próprio épico), o agente e o run que o gate decide. */
+  card?: string;
+  agent?: string;
+  run?: HarnessRun;
 }
 
 const isRecent = (iso: string, now: number) => now - Date.parse(iso) <= FAILURE_WINDOW_MS;
@@ -34,6 +38,13 @@ const isStuckV2 = (r: HarnessRun, now: number) => ACTIVE_V2.has(r.state) && now 
 const endedAt = (r: RunRecord) => r.updatedAt ?? r.startedAt;
 
 const targetOf = (r: RunRecord) => r.card ?? r.epic;
+
+/** O motivo que a máquina grava quando o humano recusa no gate (machine.ts): recusa não é falha a olhar de novo. */
+const REJECTED = "rejeitado no Approval Gate";
+
+/** O épico do item do run: ele mesmo, ou o épico que tem o item como filha. */
+const epicOfItem = (itemKey: string, epics: TuiData["epics"]): string =>
+  (epics ?? []).find((e) => e.epic.key === itemKey || [...(e.children ?? []), ...(e.open ?? [])].some((c) => c.key === itemKey))?.epic.key ?? itemKey;
 
 /** O mesmo agente já concluiu depois no mesmo card: a falha virou histórico. */
 const solved = (failed: RunRecord, records: RunRecord[]): boolean =>
@@ -54,12 +65,17 @@ export function boardV2Runs(runs: HarnessRun[], now: number, recent = 10): Harne
  * ou órfãos, e as falhas das últimas 24h (a mais nova primeiro). O
  * tamanho da lista é o número do badge; filtre por \`kind\` pra separar.
  */
-export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "questions" | "permissions" | "dismissed">, now: number): AttentionItem[] {
+export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "questions" | "permissions" | "dismissed"> & Partial<Pick<TuiData, "epics">>, now: number): AttentionItem[] {
   const v2 = data.v2runs ?? [];
   const fromV2 = (kind: AttentionItem["kind"], r: HarnessRun, detail: string): AttentionItem => ({ kind, id: r.runId, epicKey: r.itemKey, title: r.title, detail, since: r.updatedAt });
   const fromRun = (kind: AttentionItem["kind"], r: RunRecord, detail: string): AttentionItem => ({ kind, id: r.id, epicKey: r.epic, title: runTitle(r, data.records), detail: `${r.agent} via ${r.provider} · ${detail}`, text: kind === "failure" ? lastMessage(r.output, Infinity) : undefined, task: kind === "failure" ? r.task : undefined, since: endedAt(r) });
   const oldestFirst = (a: AttentionItem, b: AttentionItem) => a.since.localeCompare(b.since);
-  const approvals = v2.filter((r) => r.state === "waiting_approval").map((r) => fromV2("approval", r, "pipeline v2 · espera a sua aprovação"));
+  const approvals = v2
+    .filter((r) => r.state === "waiting_approval")
+    .map((r): AttentionItem => {
+      const epicKey = epicOfItem(r.itemKey, data.epics);
+      return { ...fromV2("approval", r, `${r.agent ?? "pipeline v2"} · espera a sua aprovação`), epicKey, card: epicKey === r.itemKey ? undefined : r.itemKey, agent: r.agent, run: r };
+    });
   const stuck = [
     ...data.records.filter((r) => ["stuck", "orphan"].includes(heartbeat(r, now).level)).map((r) => fromRun("stuck", r, heartbeatLabel(r, now))),
     ...v2.filter((r) => isStuckV2(r, now)).map((r) => fromV2("stuck", r, `pipeline v2 · parado em ${r.state}`)),
@@ -69,12 +85,19 @@ export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "quest
   const seen = new Set(data.dismissed);
   const failures = [
     ...data.records.filter((r) => runOutcome(r) === "failed" && !(r.retry && r.retry.at > now) && !resumed.has(r.id) && !solved(r, data.records) && isRecent(endedAt(r), now)).map((r) => fromRun("failure", r, lastMessage(r.output) || `exit ${r.exitCode}`)),
-    ...v2.filter((r) => r.state === "failed" && isRecent(r.updatedAt, now)).map((r) => fromV2("failure", r, `pipeline v2 · tentativa ${r.attempt}/${r.maxAttempts}`)),
+    ...v2.filter((r) => r.state === "failed" && r.error !== REJECTED && isRecent(r.updatedAt, now)).map((r) => fromV2("failure", r, `pipeline v2 · tentativa ${r.attempt}/${r.maxAttempts}`)),
   ].filter((item) => !seen.has(item.id));
   const permissions = (data.permissions ?? []).map((p): AttentionItem => ({ kind: "permission", id: p.key, epicKey: p.epic, title: `${p.agent} pede para usar ${p.toolName}`, detail: p.description || "Enter mostra o pedido inteiro", text: p.description, since: p.since }));
   const questions = (data.questions ?? []).map((q): AttentionItem => ({ kind: "question", id: q.id, epicKey: q.key, title: q.text, text: q.text, detail: "s: sim · n: não · Enter: escrever a resposta", since: q.ts }));
   return [...permissions, ...questions.sort(oldestFirst), ...approvals.sort(oldestFirst), ...stuck.sort(oldestFirst), ...failures.sort(oldestFirst).reverse()];
 }
+
+/** As aprovações da fila, a mais antiga primeiro: é a fila fixa do topo do board. */
+export const approvalQueue = (items: AttentionItem[]): AttentionItem[] => items.filter((i) => i.kind === "approval");
+
+/** A aprovação que a e n decidem no board: a do épico escolhido na tabela, senão a que espera há mais tempo. */
+export const approvalTarget = (queue: AttentionItem[], selectedEpic: string | undefined): AttentionItem | undefined =>
+  queue.find((i) => i.epicKey === selectedEpic) ?? queue[0];
 
 /** Os runs do épico, rodando ou à espera de nova tentativa, que a tecla x pode cancelar, o mais recente primeiro. */
 export function cancelTargets(records: RunRecord[], epicKey: string | undefined, now: number): CancelTarget[] {

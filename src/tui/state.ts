@@ -1,4 +1,4 @@
-import { retryRequest, type AttentionItem } from "./attention.js";
+import { approvalTarget, retryRequest, type AttentionItem } from "./attention.js";
 import { slashCommand } from "./complete.js";
 import type { Ideia } from "../ideias.js";
 import type { Question } from "../questions.js";
@@ -159,6 +159,8 @@ export interface KeyContext {
   attentionApprovals?: (string | undefined)[];
   /** Na mesma ordem: a pergunta, quando o item é uma. */
   attentionQuestions?: (Question | undefined)[];
+  /** A fila de aprovações do topo do board (attention.ts), a mais antiga primeiro. */
+  approvals?: AttentionItem[];
   /** A falha de cada linha; ausente quando a linha é outra coisa. */
   attentionFailures?: (AttentionItem | undefined)[];
   /** As medidas do texto aberto na Atenção. */
@@ -673,6 +675,22 @@ export function applyKey(state: TuiState, rawKey: string, epicKeys: string[], ct
     case "S":
       next.sortDir = next.sortDir === 1 ? -1 : 1;
       break;
+    case "a":
+    case "n": {
+      if (next.view !== "board") break;
+      // O gate que já existe na aba [2] do épico: o diff à vista, o motivo da recusa e o s que confirma.
+      const item = approvalTarget(ctx.approvals ?? [], epicKeys[next.selected]);
+      if (!item?.run || !item.epicKey) {
+        next.notice = "Nenhum run esperando a sua aprovação.";
+        break;
+      }
+      const action = key === "a" ? "approve" : "reject";
+      next.view = "detail";
+      next.detailKey = item.epicKey;
+      next.detailUi = { key: item.epicKey, tab: 2, runId: item.id, scroll: 0, prompt: { action, run: item.run, stage: action === "approve" ? "confirm" : "reason", reason: "" } };
+      refresh = true;
+      break;
+    }
     case "r":
       refresh = true;
       break;
