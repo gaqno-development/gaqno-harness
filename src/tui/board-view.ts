@@ -203,6 +203,7 @@ export function renderBoardView(data: TuiData, state: TuiState, now: number, wid
     if (state.showHidden) tableLines.push("Nenhum épico oculto. H volta para a lista.");
     else if (state.board) tableLines.push("Nada aberto com você neste quadro. b mostra o próximo.");
     else if (data.tracker?.loading) tableLines.push(`${accent(spin)} ${muted("lendo os épicos do quadro…")}`);
+    else if (data.source) tableLines.push(...wrapItems([`Nada aberto em: ${data.source}.`, "Para escolher o projeto: /connect, linha Quadro, tecla m."], tableWidth));
     else tableLines.push("Nenhum épico ou run ainda. Despache com --epic <KEY> ou fale com o Maestro (i).");
   } else {
     const tableHeight = budget - panelsHeight;

@@ -74,12 +74,14 @@ export function buildMaestroContext(data: {
   now?: number;
   /** Movimentação, PR e impedimento de cada card; sem isto, a linha não aparece. */
   cards?: CardFacts;
-  /** Leituras do Jira que falharam, com o motivo. */
+  /** O quadro conectado: sem isto o Maestro adivinha de onde vêm os épicos. */
+  board?: string;
+  /** Leituras do quadro que falharam, com o motivo. */
   unread?: string[];
 }): string {
   const now = data.now ?? Date.now();
   const { cards } = data;
-  const lines: string[] = [`AGORA: ${new Date(now).toLocaleString("pt-BR")}`, ``, `ÉPICOS EM ANDAMENTO (embaixo de cada um, os cards ainda abertos):`, ...(cards ? [CARD_FACTS_LEGEND] : [])];
+  const lines: string[] = [`AGORA: ${new Date(now).toLocaleString("pt-BR")}`, ...(data.board ? [`QUADRO CONECTADO: ${data.board}. É o único em uso: card de outro projeto é histórico, não pendência.`] : []), ``, `ÉPICOS EM ANDAMENTO (embaixo de cada um, os cards ainda abertos):`, ...(cards ? [CARD_FACTS_LEGEND] : [])];
   if (data.epics?.length) {
     for (const { epic, childrenTotal, childrenDone, open, eta } of data.epics) {
       lines.push(
@@ -92,10 +94,10 @@ export function buildMaestroContext(data: {
       }
     }
   } else if (!data.unread?.length) {
-    lines.push("- (tracker não conectado ou sem épicos)");
+    lines.push(data.board ? "- nenhum aberto neste recorte. O quadro está conectado e respondeu: não é falha nem falta arquivo. Para mudar o projeto, a pessoa digita /connect, escolhe Quadro e aperta m." : "- nenhum quadro conectado: a pessoa digita /connect e escolhe Quadro.");
   }
   for (const what of data.unread ?? []) lines.push(`- não consultado: ${what}`);
-  const running = data.records.filter((r) => r.status === "running");
+  const running = data.records.filter((r) => r.status === "running" && !r.orphan);
   lines.push(``, `AGENTES TRABALHANDO AGORA: ${running.length}`);
   for (const r of running) lines.push(`- ${r.agent} via ${r.provider} · épico ${r.epic ?? "—"}${r.card ? ` · card ${r.card}` : ""} · há ${Math.round((now - Date.parse(r.startedAt)) / 1000)}s · ${r.task}`);
   const recent = [...data.records].filter((r) => r.status !== "running").slice(-5).reverse();

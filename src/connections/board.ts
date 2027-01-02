@@ -1,7 +1,8 @@
 import { createBoardProvider } from "../boardprovider.js";
 import { forgetConfig, loadConfig, rememberConfig, type HarnessConfig } from "../config.js";
 import { validateGitHub } from "../github.js";
-import { jiraConfigFromEnv } from "../jira.js";
+import { JiraRestTracker, jiraConfigFromEnv } from "../jira.js";
+import { chooseFrom } from "./choose.js";
 import type { Connection, Step, Terminal, Validation } from "./types.js";
 
 const CHECK_TIMEOUT_MS = 8_000;
@@ -30,6 +31,15 @@ function requireValid({ ok, detail }: Validation): void {
   if (!ok) throw new Error(detail);
 }
 
+/** O projeto a acompanhar. Enter mantém o que estava: nenhum significa os épicos da pessoa no site todo. */
+async function chooseProject(terminal: Terminal, { baseUrl, email, apiToken }: JiraConfig, current?: string): Promise<string | undefined> {
+  const projects = await new JiraRestTracker({ baseUrl, email, token: apiToken }).listProjects();
+  if (!projects.length) return undefined;
+  terminal.say(`\nQual projeto acompanhar? ${current ? `Enter mantém ${current}.` : "Enter acompanha só os épicos em andamento atribuídos a você."}`);
+  const picked = await chooseFrom(terminal, "Projeto", projects.map(({ key, name }) => `${key} · ${name}`));
+  return picked?.split(" · ")[0] ?? (projects.some(({ key }) => key === current) ? current : undefined);
+}
+
 async function connectJira(terminal: Terminal, current?: JiraConfig): Promise<void> {
   const baseUrl = (await askKeeping(terminal, "Site (ex.: https://empresa.atlassian.net)", current?.baseUrl)).replace(/\/$/, "");
   const email = await askKeeping(terminal, "E-mail da conta Atlassian", current?.email);
@@ -37,7 +47,8 @@ async function connectJira(terminal: Terminal, current?: JiraConfig): Promise<vo
   if (!baseUrl || !email || !apiToken) throw new Error("faltou site, e-mail ou token");
   const jira = { baseUrl, email, apiToken };
   requireValid(await validateJira(jira));
-  await rememberConfig({ jira, board: { provider: "jira" } });
+  const project = await chooseProject(terminal, jira, current?.project);
+  await rememberConfig({ jira: { ...jira, project }, board: { provider: "jira" } });
 }
 
 async function connectGitHub(terminal: Terminal, current?: HarnessConfig["github"]): Promise<void> {
@@ -83,12 +94,13 @@ export const boardConnection: Connection = {
   configure: { ...connectBoard, label: "trocar o quadro" },
   remove: removeBoard,
   async check() {
-    const provider = createBoardProvider(await loadConfig());
+    const config = await loadConfig();
+    const provider = createBoardProvider(config);
     if (!provider) return { state: "setup", detail: "nenhum quadro escolhido (Jira ou GitHub Projects)" };
     const jira = provider.id === "jira" && jiraConfigFromEnv();
     // O authStatus do Jira só diz se os campos estão preenchidos; aqui interessa se o acesso funciona.
     const { ok, detail } = jira ? await validateJira({ ...jira, apiToken: jira.token }) : await provider.authStatus();
-    return { state: ok ? "ok" : "setup", detail: `${provider.label} · ${detail}`, linked: true };
+    return { state: ok ? "ok" : "setup", detail: [provider.label, ok && jira && config.jira?.project, detail].filter(Boolean).join(" · "), linked: true };
   },
   nextStep: ({ state }) => (state === "ok" ? undefined : connectBoard),
 };
