@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
+import { NO_ORG } from "./scope.js";
 
-/** `revisor.json` no diretório do harness. Sem ele, vale a conta do `gh` em qualquer organização. */
+/** `revisor.json` no diretório do harness, já limitado à organização escolhida (ver scope.ts). */
 export interface RevisorConfig {
   /** Organização acompanhada. */
   org?: string;
@@ -110,7 +111,9 @@ commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}`;
 
 /** Uma consulta só, com todas as buscas: a aba inteira custa uma ida ao GitHub. */
 export function buildQuery(cfg: RevisorConfig): string {
-  const scope = `${cfg.org ? `org:${cfg.org} ` : ""}is:pr`;
+  // Sem organização a busca traria as PRs de todas em que a conta está.
+  if (!cfg.org) throw new Error(NO_ORG);
+  const scope = `org:${cfg.org} is:pr`;
   const me = cfg.eu ?? "@me";
   const search = (alias: string, q: string, first: number) => `${alias}:search(type:ISSUE,first:${first},query:${JSON.stringify(q)}){${FIELDS}}`;
   return `{viewer{login} ${[

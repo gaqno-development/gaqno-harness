@@ -49,9 +49,10 @@ describe("leitura das PRs", () => {
     expect(page.recent.map((r) => [r.review.who, r.pull.number])).toEqual([["ana", 2], ["bia", 1], ["ana", 1], ["eu", 8]]);
     expect(page.alive.find((a) => a.who === "eu")?.at).toBe(Date.parse("2026-12-30T08:30:00Z"));
   });
-  it("sem configuração usa a conta do gh; sem gh, diz o motivo", async () => {
-    expect(buildQuery({})).toContain("review-requested:@me");
-    expect((await readRevisor({}, async () => { throw new Error("gh: sem login"); })).error).toBe("gh: sem login");
+  it("sem organização não busca nada; sem conta, usa a do gh; sem gh, diz o motivo", async () => {
+    expect((await readRevisor({}, async () => "{}")).error).toContain("organização");
+    expect(buildQuery({ org: "abc" })).toContain("org:abc is:pr is:open review-requested:@me");
+    expect((await readRevisor({ org: "abc" }, async () => { throw new Error("gh: sem login"); })).error).toBe("gh: sem login");
   });
 });
 

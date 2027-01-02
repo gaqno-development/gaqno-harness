@@ -35,7 +35,7 @@ export interface Step {
   run(terminal: Terminal): Promise<void>;
 }
 
-export type ConnectionGroup = "agent" | "model" | "board" | "memory";
+export type ConnectionGroup = "agent" | "model" | "board" | "pulls" | "memory";
 
 /** Uma conexão do harness. Um provedor novo entra no catálogo com isto, sem tocar na tela. */
 export interface Connection {

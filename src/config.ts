@@ -19,6 +19,8 @@ export interface HarnessConfig {
   /** `project`: a chave do projeto acompanhado; sem ela, os épicos em andamento da pessoa em todo o site. */
   jira?: { baseUrl: string; email: string; apiToken: string; project?: string };
   github?: { token?: string; owner: string; ownerType: "org" | "user"; projectNumber: number };
+  /** A organização (ou conta) do GitHub de onde as PRs podem vir. */
+  org?: string;
   /** Board ativo: qual BoardProvider o harness usa (jira | github). */
   board?: { provider: string };
   /** Limites por provider pra janela de 5h (o board mostra o consumo contra eles). */

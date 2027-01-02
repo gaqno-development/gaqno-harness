@@ -28,12 +28,13 @@ async function systemCommand(tool: string): Promise<string | undefined> {
   return undefined;
 }
 
-async function ensureTool(terminal: Terminal, tool: string): Promise<void> {
+/** Garante um programa pelo gerenciador de pacotes do sistema. */
+export async function ensureTool(terminal: Terminal, tool: string): Promise<void> {
   if (await onPath(tool)) return;
   const found = await systemCommand(tool);
   if (!found) throw new Error(`falta o ${tool}: instale pelo gerenciador de pacotes do sistema`);
   const command = process.getuid?.() === 0 ? found.replaceAll("sudo ", "") : found;
-  terminal.say(`Falta o ${tool}, usado na instalação. Rodando: ${command}`);
+  terminal.say(`Falta o ${tool}, necessário aqui. Rodando: ${command}`);
   await runShell(terminal, command);
   if (!(await onPath(tool))) throw new Error(`o ${tool} não foi instalado. Rode à mão: ${command}`);
 }

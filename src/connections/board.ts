@@ -47,6 +47,11 @@ async function connectJira(terminal: Terminal, current?: JiraConfig): Promise<vo
   if (!baseUrl || !email || !apiToken) throw new Error("faltou site, e-mail ou token");
   const jira = { baseUrl, email, apiToken };
   requireValid(await validateJira(jira));
+  // Outro site é outra empresa: as PRs da anterior não podem aparecer junto.
+  if (current && current.baseUrl !== baseUrl && (await loadConfig()).org) {
+    await forgetConfig(["org"]);
+    terminal.say("O site mudou: escolha de novo a organização das PRs, na linha Pull requests.");
+  }
   const project = await chooseProject(terminal, jira, current?.project);
   await rememberConfig({ jira: { ...jira, project }, board: { provider: "jira" } });
 }

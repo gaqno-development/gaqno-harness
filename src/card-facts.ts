@@ -1,3 +1,4 @@
+import { NO_ORG } from "./scope.js";
 import type { Question } from "./questions.js";
 import { gh, pullState, type Pull } from "./revisor.js";
 import type { TrackerIssue } from "./tracker.js";
@@ -154,7 +155,7 @@ export function toCardPulls(key: string, found: RawSearch): CardPulls {
 export function cardFactsReader(deps: { org?: string; gh?: (args: string[]) => Promise<string>; search?: (jql: string) => Promise<{ key: string }[]> }): (keys: string[], questions: Question[]) => Promise<CardFacts> {
   const run = deps.gh ?? gh;
   const pulls = new KeyedReader<CardPulls>(async (keys) => {
-    if (!deps.org) throw new Error("sem organização em revisor.json");
+    if (!deps.org) throw new Error(NO_ORG);
     const { data } = JSON.parse(await run(["api", "graphql", "-f", `query=${pullsQuery(deps.org, keys)}`])) as { data: Record<string, RawSearch> };
     return new Map(keys.map((key, i) => [key, toCardPulls(key, data[`k${i}`])]));
   }, { batch: 10, ttlMs: TTL_MS });
