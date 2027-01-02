@@ -36,6 +36,7 @@ export interface Connection {
   nextStep(health: Health): Step | undefined;
   configure?: Step;
   remove?: Step;
+  share?: Step;
   test?(): Promise<string>;
 }
 

@@ -28,6 +28,7 @@ export const isBusy = (state: ConnectState): boolean => state.rows.some((row) =>
 export const nextStepOf = ({ connection, health }: ConnectRow): Step | undefined => health && connection.nextStep(health);
 export const configureOf = ({ connection, health }: ConnectRow): Step | undefined => (isUsable(health) ? connection.configure : undefined);
 export const removalOf = ({ connection, health }: ConnectRow): Step | undefined => (health?.linked ? connection.remove : undefined);
+export const shareOf = ({ connection, health }: ConnectRow): Step | undefined => (isUsable(health) ? connection.share : undefined);
 export const canTest = ({ connection, health, test }: ConnectRow): boolean => Boolean(connection.test) && isUsable(health) && test?.state !== "running";
 
 const OPTIONAL_GROUPS: ConnectionGroup[] = ["tools", "catalog"];
@@ -70,6 +71,7 @@ const KEYS: Record<string, (state: ConnectState) => { state: ConnectState; inten
   t: (state) => ({ state, intent: canTest(selectedRow(state)) ? { type: "test" } : undefined }),
   m: (state) => ({ state, intent: stepIntent(configureOf(selectedRow(state))) }),
   x: (state) => ({ state, intent: stepIntent(removalOf(selectedRow(state))) }),
+  a: (state) => ({ state, intent: stepIntent(shareOf(selectedRow(state))) }),
   n: (state) => ({ state, intent: stepIntent(state.add) }),
   r: (state) => ({ state: { ...state, error: undefined }, intent: { type: "refresh" } }),
   p: (state) => ({ state, intent: { type: "panel" } }),

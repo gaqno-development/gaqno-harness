@@ -4,7 +4,7 @@ import { accent, bold, danger, dim, muted, ok, padEndVisible, selected as select
 import { SPINNER } from "../format.js";
 import { compactLogoLines, LOGO_WIDTH, logoLines } from "../logo.js";
 import { clip, oneLine, wrapCells, wrapItems } from "../text.js";
-import { canTest, configureOf, essentialRows, nextStepOf, removalOf, selectedRow, type ConnectRow, type ConnectState } from "./state.js";
+import { canTest, configureOf, essentialRows, nextStepOf, removalOf, selectedRow, shareOf, type ConnectRow, type ConnectState } from "./state.js";
 
 export interface ScreenSize {
   width: number;
@@ -50,8 +50,12 @@ function summary(state: ConnectState, spin: string, insidePanel: boolean): strin
   return missing.length ? warn(`Falta conectar ${missing.join(" e ")}.`) : ok(insidePanel ? "Pronto para trabalhar." : "Pronto para trabalhar. Aperte p para abrir o painel.");
 }
 
-function rowLine({ connection, health }: ConnectRow, isSelected: boolean, spin: string, width: number, labelWidth: number): string {
-  const { mark, word, paint } = health ? STATES[health.state] : { mark: spin, word: "verificando", paint: accent };
+const stateOf = ({ health, test }: ConnectRow): HealthState | undefined => (health?.state === "unverified" && test?.state === "ok" ? "ok" : health?.state);
+
+function rowLine(row: ConnectRow, isSelected: boolean, spin: string, width: number, labelWidth: number): string {
+  const { connection, health } = row;
+  const state = stateOf(row);
+  const { mark, word, paint } = state ? STATES[state] : { mark: spin, word: "verificando", paint: accent };
   const detail = health && health.state !== "install" ? oneLine(health.detail) : "";
   const cells = [mark, padEndVisible(clip(connection.label, labelWidth), labelWidth), padEndVisible(word, WORD_WIDTH), detail];
   if (isSelected) return selectedStyle(padEndVisible(clip(`❯ ${cells.join(" ")}`, width), width));
@@ -98,11 +102,13 @@ function hints(state: ConnectState, insidePanel: boolean): string[] {
   const step = nextStepOf(row);
   const configure = configureOf(row);
   const removal = removalOf(row);
+  const share = shareOf(row);
   return [
     "↑/↓: escolher",
     ...(step ? [`Enter: ${step.label}`] : []),
     ...(canTest(row) ? [`${step ? "t" : "Enter"}: testar a resposta`] : []),
     ...(configure ? [`m: ${configure.label}`] : []),
+    ...(share ? [`a: ${share.label}`] : []),
     ...(removal ? [`x: ${removal.label}`] : []),
     ...(state.add ? [`n: ${state.add.label}`] : []),
     "r: verificar de novo",

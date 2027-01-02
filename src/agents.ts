@@ -1,6 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { grantedTools, withGranted } from "./agent-tools.js";
 import type { AgentDef, Reach } from "./types.js";
 
 const isYes = (value = ""): boolean => /^sim$/i.test(value);
@@ -42,9 +43,11 @@ export function parseAgentFile(content: string, file: string): AgentDef {
 
 export async function loadAgents(dir: string): Promise<AgentDef[]> {
   const files = (await readdir(dir)).filter((f) => f.endsWith(".md")).sort();
+  const granted = await grantedTools();
   const agents: AgentDef[] = [];
   for (const f of files) {
-    agents.push(parseAgentFile(await readFile(join(dir, f), "utf8"), join(dir, f)));
+    const agent = parseAgentFile(await readFile(join(dir, f), "utf8"), join(dir, f));
+    agents.push({ ...agent, mcp: withGranted(agent.mcp, granted[agent.name]) });
   }
   return agents;
 }

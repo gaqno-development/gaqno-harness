@@ -46,7 +46,7 @@ export function renderMcpView(data: TuiData, state: TuiState, now: number, fullW
       s.state === "ok" ? `${reads} só de leitura; as outras ${s.tools.length - reads} precisam ser liberadas pelo nome` : oneLine(s.detail),
       FIX[s.state],
       `declarado em ${s.source} · ${s.kind === "http" ? "servidor remoto" : "processo local"}`,
-      `agentes com acesso pelo harness: ${users.join(", ") || `nenhum (use "mcp: ${s.name}" no arquivo do agente)`}`,
+      `agentes com acesso pelo harness: ${users.join(", ") || "nenhum (escolha em /connect)"}`,
     ].filter((d): d is string => Boolean(d));
     for (const d of detail) for (const l of wrapCells(d, width - 6)) body.push(`     ${muted(l)}`);
     to = body.length;

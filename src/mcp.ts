@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { EVERYTHING } from "./agent-tools.js";
 import { setTimeout as sleep } from "node:timers/promises";
 import { withoutClaudeSession } from "./mcp-bridge.js";
 import { accessToken } from "./mcp-oauth.js";
@@ -336,7 +337,7 @@ export async function probeAll(defs: McpServerDef[], onUpdate: (all: McpStatus[]
 export const isReadOnly = (tool: McpTool): boolean => tool.annotations?.readOnlyHint === true;
 
 export function allowedTool(allow: string[], server: string, tool: McpTool): boolean {
-  return allow.includes(`${server}/${tool.name}`) || (allow.includes(server) && isReadOnly(tool));
+  return allow.includes(`${server}/${tool.name}`) || allow.includes(`${server}/${EVERYTHING}`) || (allow.includes(server) && isReadOnly(tool));
 }
 
 export interface GatewayTool {
