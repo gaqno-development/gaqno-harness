@@ -96,3 +96,18 @@ describe("gravar a conexão do Jira confere o projeto no site", () => {
     expect(seen.some((s) => /\/project\/(?!search)/.test(s.url))).toBe(false);
   });
 });
+
+it("trocar de site esquece a organização das PRs; manter o site, não", async () => {
+  const { loadConfig, saveConfig } = await import("../src/config.js");
+  const current = { baseUrl: "https://antigo.atlassian.net", email: "a@b.c", apiToken: "token-antigo" };
+  const fetchFn = (async (url: string) => new Response(JSON.stringify(url.includes("/project/search") ? { values: [] } : { displayName: "Pessoa" }))) as unknown as typeof fetch;
+  const connectTo = async (site: string) => {
+    await saveConfig({ jira: current, org: "antiga" }, configPath);
+    const answers = [site];
+    const next = async () => answers.shift() ?? "";
+    await connectJira({ say: () => {}, ask: next, askSecret: next, confirm: async () => true, run: async () => 0 }, current, fetchFn, configPath);
+    return (await loadConfig(configPath)).org;
+  };
+  expect(await connectTo("")).toBe("antiga");
+  expect(await connectTo("https://novo.atlassian.net")).toBeUndefined();
+});

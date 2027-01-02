@@ -17,6 +17,7 @@ const GROUPS: { group: ConnectionGroup; title: string; note: string }[] = [
   { group: "agent", title: "AGENTES DE TERMINAL", note: "fazem o trabalho; sem cota, o próximo da lista assume" },
   { group: "model", title: "MODELOS PARA CONVERSA", note: "opcionais" },
   { group: "board", title: "QUADRO", note: "de onde vêm os épicos" },
+  { group: "pulls", title: "PULL REQUESTS", note: "opcional; de uma organização só" },
   { group: "memory", title: "MEMÓRIA", note: "opcional" },
 ];
 

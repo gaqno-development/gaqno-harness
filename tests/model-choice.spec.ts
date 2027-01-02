@@ -1,3 +1,4 @@
+import { visibleWidth } from "../src/theme.js";
 import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -121,15 +122,25 @@ describe("aba Agentes", () => {
   const press = (selected: number, key: string) => applyKey(at(selected), key, [], { agents: rows });
 
   it("o coordenador que aguarda o time não aparece como livre", () => {
-    expect(rows[0].busy).toEqual(["trabalhando no E-3", "aguardando o time do E-1"]);
-    expect(rows[1].busy).toEqual(["trabalhando no E-1", "trabalhando no E-2"]);
-    expect(rows[2].busy).toEqual([]);
+    const now = rows.map(({ working, awaiting }) => ({ working: working.map((r) => r.epic), awaiting }));
+    expect(now).toEqual([{ working: ["E-3"], awaiting: ["E-1"] }, { working: ["E-1", "E-2"], awaiting: [] }, { working: [], awaiting: [] }]);
   });
   it("mostra o modelo de cada um e abre o escolhido", () => {
     const out = renderTui(data, at(1), NOW, 120, 30);
     expect(out).toMatch(/dev .*opus/);
-    expect(out).toContain("trabalhando no E-2");
+    expect(out).toContain("2 trabalhos: E-1, E-2");
+    expect(out).toMatch(/agora +E-1 /);
     expect(out).toMatch(/qa .*livre/);
+    expect(out).toContain("3 no time · 2 trabalhando · 1 livres");
+  });
+  it("em qualquer tela o escolhido fica à vista, sem passar da largura nem da altura", () => {
+    const many = agentRows(Array.from({ length: 20 }, (_, i) => agent(`papel-${i}`, { model: "fornecedor/modelo-de-nome-bem-comprido" })), []);
+    for (const [width, height] of [[40, 16], [80, 24], [130, 40]]) {
+      const lines = renderTui({ ...data, agents: many }, at(17), NOW, width, height).split("\n");
+      expect(lines.length).toBeLessThanOrEqual(height);
+      for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+      expect(lines.some((line) => /❯ . *papel-17/.test(line))).toBe(true);
+    }
   });
   it("m e e pedem a troca do agente escolhido; as setas não passam do fim", () => {
     expect(press(1, "m").modelChoice).toMatchObject({ agent: { name: "dev" }, choice: { model: "sonnet" } });

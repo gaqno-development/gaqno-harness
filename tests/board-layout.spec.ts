@@ -216,7 +216,7 @@ describe("fila de atenção no board", () => {
   const waiting = manyEpics(3, {
     records: [
       ...manyEpics(3).records,
-      record({ id: "falhou", epic: "EP-2", exitCode: 1, output: "quebrou o build", startedAt: new Date(NOW - 30 * 60_000).toISOString() }),
+      record({ id: "falhou", agent: "revisor", epic: "EP-2", exitCode: 1, output: "quebrou o build", startedAt: new Date(NOW - 30 * 60_000).toISOString() }),
       record({ id: "empacado", epic: "EP-3", status: "running", task: "migrar o banco", startedAt: new Date(NOW - 40 * 60_000).toISOString(), updatedAt: new Date(NOW - 35 * 60_000).toISOString() }),
     ],
     questions: [{ id: "q1", key: "EP-1", text: "Posso apagar a branch velha?", ts: new Date(NOW - 5 * 60_000).toISOString() }],

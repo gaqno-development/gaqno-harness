@@ -23,6 +23,8 @@ export interface AttentionItem {
   detail: string;
   /** O texto inteiro, que abre embaixo do item escolhido quando a linha dele não mostra tudo. */
   text?: string;
+  /** O que tinha sido pedido ao agente que falhou, inteiro. */
+  task?: string;
   /** Desde quando espera (ISO). */
   since: string;
 }
@@ -30,6 +32,16 @@ export interface AttentionItem {
 const isRecent = (iso: string, now: number) => now - Date.parse(iso) <= FAILURE_WINDOW_MS;
 const isStuckV2 = (r: HarnessRun, now: number) => ACTIVE_V2.has(r.state) && now - Date.parse(r.updatedAt) > STEP_TIMEOUT_MS;
 const endedAt = (r: RunRecord) => r.updatedAt ?? r.startedAt;
+
+const targetOf = (r: RunRecord) => r.card ?? r.epic;
+
+/** O mesmo agente já concluiu depois no mesmo card: a falha virou histórico. */
+const solved = (failed: RunRecord, records: RunRecord[]): boolean =>
+  targetOf(failed) !== undefined && records.some((r) => r.agent === failed.agent && targetOf(r) === targetOf(failed) && r.startedAt > failed.startedAt && runOutcome(r) === "ok");
+
+/** O pedido ao Maestro para refazer um trabalho que falhou. */
+export const retryRequest = ({ epicKey, detail, title, task }: AttentionItem): string =>
+  `Refaça este trabalho que falhou${epicKey ? ` no ${epicKey}` : ""}. Se o motivo for do agente ou do provedor dele, escolha outro agente que dê conta. Confira antes se alguém já refez.\nFalhou: ${detail}\nTarefa: ${task ?? title}`;
 
 /** Os runs v2 que o board carrega: os mais novos e, além do corte, todo run que ainda pede atenção. */
 export function boardV2Runs(runs: HarnessRun[], now: number, recent = 10): HarnessRun[] {
@@ -42,10 +54,10 @@ export function boardV2Runs(runs: HarnessRun[], now: number, recent = 10): Harne
  * ou órfãos, e as falhas das últimas 24h (a mais nova primeiro). O
  * tamanho da lista é o número do badge; filtre por \`kind\` pra separar.
  */
-export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "questions" | "permissions">, now: number): AttentionItem[] {
+export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "questions" | "permissions" | "dismissed">, now: number): AttentionItem[] {
   const v2 = data.v2runs ?? [];
   const fromV2 = (kind: AttentionItem["kind"], r: HarnessRun, detail: string): AttentionItem => ({ kind, id: r.runId, epicKey: r.itemKey, title: r.title, detail, since: r.updatedAt });
-  const fromRun = (kind: AttentionItem["kind"], r: RunRecord, detail: string): AttentionItem => ({ kind, id: r.id, epicKey: r.epic, title: runTitle(r, data.records), detail: `${r.agent} via ${r.provider} · ${detail}`, text: kind === "failure" ? lastMessage(r.output, Infinity) : undefined, since: endedAt(r) });
+  const fromRun = (kind: AttentionItem["kind"], r: RunRecord, detail: string): AttentionItem => ({ kind, id: r.id, epicKey: r.epic, title: runTitle(r, data.records), detail: `${r.agent} via ${r.provider} · ${detail}`, text: kind === "failure" ? lastMessage(r.output, Infinity) : undefined, task: kind === "failure" ? r.task : undefined, since: endedAt(r) });
   const oldestFirst = (a: AttentionItem, b: AttentionItem) => a.since.localeCompare(b.since);
   const approvals = v2.filter((r) => r.state === "waiting_approval").map((r) => fromV2("approval", r, "pipeline v2 · espera a sua aprovação"));
   const stuck = [
@@ -54,10 +66,11 @@ export function attentionItems(data: Pick<TuiData, "records" | "v2runs" | "quest
   ];
   // Quem vai ser retomado sozinho, ou já foi, ainda não precisa da pessoa.
   const resumed = new Set(data.records.map((r) => r.continues));
+  const seen = new Set(data.dismissed);
   const failures = [
-    ...data.records.filter((r) => runOutcome(r) === "failed" && !(r.retry && r.retry.at > now) && !resumed.has(r.id) && isRecent(endedAt(r), now)).map((r) => fromRun("failure", r, lastMessage(r.output) || `exit ${r.exitCode}`)),
+    ...data.records.filter((r) => runOutcome(r) === "failed" && !(r.retry && r.retry.at > now) && !resumed.has(r.id) && !solved(r, data.records) && isRecent(endedAt(r), now)).map((r) => fromRun("failure", r, lastMessage(r.output) || `exit ${r.exitCode}`)),
     ...v2.filter((r) => r.state === "failed" && isRecent(r.updatedAt, now)).map((r) => fromV2("failure", r, `pipeline v2 · tentativa ${r.attempt}/${r.maxAttempts}`)),
-  ];
+  ].filter((item) => !seen.has(item.id));
   const permissions = (data.permissions ?? []).map((p): AttentionItem => ({ kind: "permission", id: p.key, epicKey: p.epic, title: `${p.agent} pede para usar ${p.toolName}`, detail: p.description || "Enter mostra o pedido inteiro", text: p.description, since: p.since }));
   const questions = (data.questions ?? []).map((q): AttentionItem => ({ kind: "question", id: q.id, epicKey: q.key, title: q.text, text: q.text, detail: "s: sim · n: não · Enter: escrever a resposta", since: q.ts }));
   return [...permissions, ...questions.sort(oldestFirst), ...approvals.sort(oldestFirst), ...stuck.sort(oldestFirst), ...failures.sort(oldestFirst).reverse()];
@@ -119,7 +132,8 @@ function layout(data: TuiData, state: TuiState, now: number, fullWidth: number, 
   const text = chosen ? fullText(chosen, titleWidth, width) : [];
   // O texto escolhido tem a vez: a conversa do pé só ocupa o que sobrar.
   const wanted = Math.min(items.length * 2 + GROUPS.length * 2 + text.length, height - head.length - MIN_DOCK);
-  const hints = (reading: boolean) => wrapItems([...(reading ? ["PgUp/PgDn: ler o resto"] : []), "↑/↓: escolher", "Enter: abrir", "s/n: responder sim ou não", "Tab: próxima aba", "Esc: voltar", ": approve <id>, stop <id>", "q: sair"], width);
+  const keys = chosen?.kind === "failure" ? ["r: refazer", "d: dispensar", "D: dispensar todas"] : ["s/n: responder sim ou não"];
+  const hints = (reading: boolean) => wrapItems([...(reading ? ["PgUp/PgDn: ler o resto"] : []), "↑/↓: escolher", "Enter: abrir", ...keys, "Tab: próxima aba", "Esc: voltar", ": approve <id>, stop <id>", "q: sair"], width);
   const dockFor = (reading: boolean) => dockLines(state, SPINNER[state.frame % SPINNER.length], width, hints(reading), Math.max(2, height - head.length - Math.max(1, wanted)), 4, workingLine(data, now));
   let dock = dockFor(false);
   // Título do grupo, linha do item, detalhe e a posição da leitura ficam sempre à vista.

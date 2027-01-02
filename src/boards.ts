@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 /** Os quadros do Jira que o harness acompanha (`boards.json` no diretório do harness). */
 export interface JiraBoard {
@@ -60,34 +60,11 @@ export const userBoardsPath = (env: NodeJS.ProcessEnv = process.env): string =>
   join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "gaqno-harness", "boards.json");
 
 /**
- * O texto do boards.json e de onde ele veio. `harnessDir` (o HARNESS_DIR do ambiente) manda;
- * senão vale o arquivo do usuário. Se ele ainda não existe, o primeiro legado encontrado é
- * copiado para lá (o original fica), gravado inteiro de uma vez e sem nunca substituir um que já exista.
+ * O texto do boards.json e de onde ele veio: o primeiro caminho que existe, sem copiar nada.
+ * O da pasta vem antes do arquivo do usuário e vale só nela: copiado, os quadros
+ * de uma empresa apareceriam nas pastas das outras.
  */
-export async function readBoardsFile(opts: { harnessDir?: string; userPath: string; legacy: string[] }): Promise<{ text: string; path: string }> {
-  if (opts.harnessDir) {
-    const path = join(opts.harnessDir, "boards.json");
-    return { text: await readFile(path, "utf8").catch(() => ""), path };
-  }
-  const path = opts.userPath;
-  if (!existsSync(path)) {
-    const from = opts.legacy.find((p) => existsSync(p));
-    if (from) {
-      const legacy = await readFile(from);
-      const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-      try {
-        await mkdir(dirname(path), { recursive: true });
-        await writeFile(tmp, legacy);
-        // link no lugar de rename: tão atômico quanto, e falha (EEXIST) em vez de sobrescrever quem gravou antes.
-        await link(tmp, path).catch((err: NodeJS.ErrnoException) => { if (err.code !== "EEXIST") throw err; });
-      } catch (err) {
-        // Sem poder gravar a config (pasta sem permissão, disco sem hardlink...), o legado ainda serve.
-        process.stderr.write(`aviso: boards.json não foi copiado para ${path} (${(err as NodeJS.ErrnoException).code ?? (err as Error).message}); lendo ${from}\n`);
-        return { text: legacy.toString("utf8"), path: from };
-      } finally {
-        await unlink(tmp).catch(() => {});
-      }
-    }
-  }
+export async function readBoardsFile(paths: string[]): Promise<{ text: string; path: string }> {
+  const path = paths.find((candidate) => existsSync(candidate)) ?? paths[paths.length - 1];
   return { text: await readFile(path, "utf8").catch(() => ""), path };
 }

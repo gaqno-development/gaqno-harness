@@ -1,7 +1,7 @@
 import type { JiraRestTracker, ParentIssue } from "./jira.js";
 import { gh, type ReviewState } from "./revisor.js";
 import { accentSoft, bold, faint, muted, ok, visibleWidth, warn } from "./theme.js";
-import { clip, oneLine, spread } from "./tui/text.js";
+import { clip, oneLine, spread, wrapCells } from "./tui/text.js";
 
 /** As PRs da conta, abertas e mescladas, dia a dia, com o épico de cada uma: o avanço das frentes no tempo. */
 export interface EpicRef {
@@ -213,7 +213,7 @@ const ROOMY = 30;
 export function timelineLines(read: Deliveries | undefined, now: number, width: number, height: number, error?: string): string[] {
   if (height < TIMELINE_MIN || (!read && !error)) return [];
   const lines = [clip(spread(muted(`PRS · ${DELIVERY_DAYS}${width >= 48 ? " DIAS" : "D"}`), `${warn("◇")} ${muted("aberta")} ○ ${muted("staging")} ${ok("●")} ${muted("main")}`, width), width)];
-  if (!read) return [...lines, clip(`  ${warn(`não li o GitHub: ${oneLine(error!)}`)}`, width)];
+  if (!read) return [...lines, ...wrapCells(`não li o GitHub: ${oneLine(error!)}`, width - 2).slice(0, TIMELINE_MIN - 1).map((line) => `  ${warn(line)}`)];
   if (!read.list.length) return [...lines, muted(`  nenhuma em ${DELIVERY_DAYS} dias`)];
 
   const roomy = height >= ROOMY;

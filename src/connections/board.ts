@@ -65,6 +65,11 @@ export async function connectJira(terminal: Terminal, current?: JiraConfig, fetc
   requireValid(await validateJira(jira, fetchFn));
   const project = await chooseProject(terminal, jira, current?.project, fetchFn);
   if (project) requireValid(await validateJiraProject(jira, project, fetchFn));
+  // Outro site é outra empresa: as PRs da anterior não podem aparecer junto.
+  if (current && current.baseUrl !== baseUrl && (await loadConfig(configPath)).org) {
+    await forgetConfig(["org"], configPath);
+    terminal.say("O site mudou: escolha de novo a organização das PRs, na linha Pull requests.");
+  }
   await rememberConfig({ jira: { ...jira, project }, board: { provider: "jira" } }, configPath);
 }
 

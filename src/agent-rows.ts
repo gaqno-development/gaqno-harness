@@ -7,16 +7,25 @@ export interface AgentRow {
   name: string;
   provider: string;
   choice: ModelChoice;
+  /** O papel dele, nas palavras do próprio arquivo. */
+  about: string;
+  /** Só lê, não altera arquivos. */
+  readOnly?: boolean;
   skills: string[];
+  /** Servidores MCP que ele pode usar. */
+  mcp: string[];
   file: string;
-  /** Uma linha por instância ocupada; vazio = livre. */
-  busy: string[];
+  /** O que ele está fazendo agora, do mais antigo ao mais novo. */
+  working: RunRecord[];
+  /** Os épicos que ele conduz e cujo time ainda trabalha. */
+  awaiting: string[];
   done: number;
   failed: number;
   costUsd: number;
 }
 
-const placeOf = (run: RunRecord): string => run.card ?? run.epic ?? "trabalho sem épico";
+/** O primeiro parágrafo das instruções, sem a abertura que todos repetem. */
+const aboutOf = (prompt: string): string => prompt.split(/\n\s*\n/)[0].replace(/\s+/g, " ").replace(/^Você é (o |a |um |uma )?/i, "").replace(/^./, (c) => c.toUpperCase());
 
 /** O coordenador só ocupa a vez quando decide; no resto do tempo ele aguarda o time do épico. */
 function awaitedEpics(own: RunRecord[], live: RunRecord[]): string[] {
@@ -27,13 +36,14 @@ function awaitedEpics(own: RunRecord[], live: RunRecord[]): string[] {
 
 export function agentRows(agents: AgentDef[], records: RunRecord[]): AgentRow[] {
   const live = records.filter((r) => r.status === "running" && !r.orphan);
-  return agents.map(({ name, provider, model, effort, skills, file }) => {
+  return agents.map(({ name, provider, model, effort, skills, mcp = [], readOnly, prompt, file }) => {
     const own = records.filter((r) => r.agent === name);
     const count = (outcome: string) => own.filter((r) => runOutcome(r) === outcome).length;
     return {
-      name, provider, skills, file,
+      name, provider, skills, mcp, readOnly, file, about: aboutOf(prompt),
       choice: { model, effort: effort && isEffort(effort) ? effort : undefined },
-      busy: [...live.filter((r) => r.agent === name).map((r) => `trabalhando no ${placeOf(r)}`), ...(name === COORDINATOR ? awaitedEpics(own, live).map((e) => `aguardando o time do ${e}`) : [])],
+      working: live.filter((r) => r.agent === name).sort((a, b) => a.startedAt.localeCompare(b.startedAt)),
+      awaiting: name === COORDINATOR ? awaitedEpics(own, live) : [],
       done: count("ok"),
       failed: count("failed"),
       costUsd: own.reduce((sum, r) => sum + (r.costUsd ?? 0), 0),

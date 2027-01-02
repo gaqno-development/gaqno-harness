@@ -76,12 +76,14 @@ export function buildMaestroContext(data: {
   cards?: CardFacts;
   /** O quadro conectado: sem isto o Maestro adivinha de onde vêm os épicos. */
   board?: string;
+  /** A única organização do GitHub em uso. */
+  org?: string;
   /** Leituras do quadro que falharam, com o motivo. */
   unread?: string[];
 }): string {
   const now = data.now ?? Date.now();
   const { cards } = data;
-  const lines: string[] = [`AGORA: ${new Date(now).toLocaleString("pt-BR")}`, ...(data.board ? [`QUADRO CONECTADO: ${data.board}. É o único em uso: card de outro projeto é histórico, não pendência.`] : []), ``, `ÉPICOS EM ANDAMENTO (embaixo de cada um, os cards ainda abertos):`, ...(cards ? [CARD_FACTS_LEGEND] : [])];
+  const lines: string[] = [`AGORA: ${new Date(now).toLocaleString("pt-BR")}`, ...(data.board ? [`QUADRO CONECTADO: ${data.board}. É o único em uso: card de outro projeto é histórico, não pendência.`] : []), ...(data.org ? [`ORGANIZAÇÃO NO GITHUB: ${data.org}. Não mexa em repositório nem em PR de outra.`] : []), ``, `ÉPICOS EM ANDAMENTO (embaixo de cada um, os cards ainda abertos):`, ...(cards ? [CARD_FACTS_LEGEND] : [])];
   if (data.epics?.length) {
     for (const { epic, childrenTotal, childrenDone, open, eta } of data.epics) {
       lines.push(
@@ -120,8 +122,8 @@ export function buildMaestroContext(data: {
 export const MAX_DISPATCHES = 12;
 
 /** Os nomes que o despacho aceita: sem a lista, o modelo cita agente de plugin que o harness não roda. */
-export function agentsContext(names: string[]): string {
-  return `\n\nAGENTES QUE VOCÊ PODE DESPACHAR (só estes nomes valem; no máximo ${MAX_DISPATCHES} despachos por resposta): ${names.join(", ") || "nenhum, então não emita despacho e diga isso ao usuário"}.`;
+export function agentsContext(names: string[], notes: string[] = []): string {
+  return `\n\nAGENTES QUE VOCÊ PODE DESPACHAR (só estes nomes valem; no máximo ${MAX_DISPATCHES} despachos por resposta): ${names.join(", ") || "nenhum, então não emita despacho e diga isso ao usuário"}.${notes.map((note) => `\n- ${note}.`).join("")}`;
 }
 
 /**

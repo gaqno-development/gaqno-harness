@@ -6,7 +6,7 @@ import { loadAgent, loadAgents, loadSkill } from "./agents.js";
 import { asSaved, RunFiles } from "./run-files.js";
 import { SlowValue } from "./slow-value.js";
 import { renderBoard, recentCommits } from "./board.js";
-import { applyConfigToEnv, envWithoutConfig, reloadConfigEnv } from "./config.js";
+import { loadConfig, applyConfigToEnv, envWithoutConfig, reloadConfigEnv } from "./config.js";
 import { assemblePrompt, buildBrief } from "./brief.js";
 import { activeEpicSource, recordsOf } from "./epic-source.js";
 import { JiraRestTracker, jiraConfigFromEnv } from "./jira.js";
@@ -35,7 +35,9 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { loadPriorities, priorityContext, setPriority, type Priorities } from "./priority.js";
 import { machineContext, machineInfo, overload } from "./sysinfo.js";
-import { hiddenContext, loadHidden, setHidden } from "./hidden.js";
+import { inScope, NO_ORG, pullScope } from "./scope.js";
+import { dispatchable } from "./dispatchable.js";
+import { dismiss, hiddenContext, loadHidden, setHidden } from "./hidden.js";
 import { loadLessons, memoryBlock } from "./rolememory.js";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,6 +48,8 @@ const RUNS_DIR = resolve(process.env.HARNESS_RUNS_DIR ?? join(process.cwd(), ".h
 /** As perguntas do Maestro que esperam o usuário. */
 const QUESTIONS_PATH = join(RUNS_DIR, "..", "perguntas.json");
 const HIDDEN_PATH = join(RUNS_DIR, "..", "ocultos.json");
+/** As falhas que a pessoa tirou da aba Atenção. */
+const DISMISSED_PATH = join(RUNS_DIR, "..", "dispensados.json");
 const PRIORITY_PATH = join(RUNS_DIR, "..", "prioridades.json");
 const PENDING_DIR = join(RUNS_DIR, "..", "pendentes");
 
@@ -219,10 +223,10 @@ async function refreshCodexLimits(now = false): Promise<void> {
 }
 
 const EPICS_PATH = join(RUNS_DIR, "..", "epicos.json");
-/** boards.json: $HARNESS_DIR se definido, senão ~/.config/gaqno-harness (migra o legado de ./harness ou do pacote na primeira leitura). */
+/** boards.json: só o de $HARNESS_DIR, se definido; senão o da pasta (./harness) e, sem ele, o do usuário (~/.config/gaqno-harness). */
 const boardsFile = async () => {
   const { readBoardsFile, userBoardsPath } = await import("./boards.js");
-  return readBoardsFile({ harnessDir: process.env.HARNESS_DIR ? HARNESS_DIR : undefined, userPath: userBoardsPath(), legacy: [join(LOCAL_HARNESS, "boards.json"), join(PKG_HARNESS, "boards.json")] });
+  return readBoardsFile(process.env.HARNESS_DIR ? [join(HARNESS_DIR, "boards.json")] : [join(LOCAL_HARNESS, "boards.json"), userBoardsPath()]);
 };
 const boardsText = async () => (await boardsFile()).text;
 
@@ -273,7 +277,7 @@ async function loadCardFacts(data: import("./tui.js").TuiData): Promise<import("
   const { cardFactsReader } = await import("./card-facts.js");
   if (!factsReader) {
     const tracker = new JiraRestTracker(jiraConfigFromEnv());
-    const { org } = await harnessJson<import("./revisor.js").RevisorConfig>("revisor.json").catch(() => ({ org: undefined }));
+    const { org } = await quietPullConfig();
     factsReader = cardFactsReader({ org, search: tracker.configured().ok ? (jql) => tracker.search(jql) : undefined });
   }
   return factsReader((data.epics ?? []).flatMap((e) => [e.epic.key, ...(e.open ?? []).map((c) => c.key)]), data.questions ?? []);
@@ -297,17 +301,24 @@ async function readGaps(cfg: import("./scrum.js").ScrumConfig): Promise<import("
 
 let deliveriesRead: Promise<SlowValue<import("./deliveries.js").Deliveries> | undefined> | undefined;
 
+/** De onde as PRs podem vir e quem as revisa. */
+const pullConfig = async (): Promise<import("./revisor.js").RevisorConfig> => pullScope(await loadConfig(), await harnessJson("revisor.json"));
+/** O mesmo para o que roda ao fundo: arquivo com erro aparece na aba Revisor, e não derruba o painel. */
+const quietPullConfig = async (): Promise<import("./revisor.js").RevisorConfig> => pullConfig().catch(async () => pullScope(await loadConfig(), {}));
+
 /** As PRs da linha do tempo. Sem organização não há busca: ela varreria o GitHub inteiro. */
 async function openDeliveries(): Promise<SlowValue<import("./deliveries.js").Deliveries> | undefined> {
   const { deliveriesReader, epicsOf } = await import("./deliveries.js");
   const { KeyedReader } = await import("./card-facts.js");
   const { parseBoards } = await import("./boards.js");
-  const { org, eu, linhaDoTempo } = await harnessJson<import("./revisor.js").RevisorConfig>("revisor.json").catch(() => ({ org: undefined, eu: undefined, linhaDoTempo: undefined }));
+  const { org, eu, linhaDoTempo } = await quietPullConfig();
   if (!org) return undefined;
   const epics = new KeyedReader((keys: string[]) => epicsOf(new JiraRestTracker(jiraConfigFromEnv()), keys), { batch: 50, ttlMs: 60 * 60_000 });
   const readEpics = async (keys: string[]) => new Map([...(await epics.get(keys, JIRA_WAIT_MS))].map(([key, { value }]) => [key, value]));
   return new SlowValue(async () => {
-    const projects = parseBoards(await boardsText()).map((b) => b.projeto);
+    const boards = parseBoards(await boardsText()).map((b) => b.projeto);
+    const project = (await loadConfig()).jira?.project;
+    const projects = boards.length || !project ? boards : [project];
     return deliveriesReader({ org, me: eu, also: linhaDoTempo, projects, epics: readEpics })();
   }, 60_000);
 }
@@ -345,15 +356,15 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
   const allV2runs = await v2store.list();
   const { boardV2Runs } = await import("./tui/attention.js");
   const v2runs = boardV2Runs(allV2runs, Date.now());
-  const { loadConfig } = await import("./config.js");
   const data: import("./tui.js").TuiData = { records: recordsOf(source, await readAllRuns()), source: source?.label, commits: (view?.background ? commitsRead.peek() : await recentCommits(process.cwd()).catch(() => undefined)) ?? [], epics, boards, unread, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
   await refreshCodexLimits();
   data.waiting = liveTeam?.waiting();
   data.agents = (await import("./agent-rows.js")).agentRows(await loadAgents(join(HARNESS_DIR, "agents")).catch(() => []), data.records);
   data.hidden = await loadHidden(HIDDEN_PATH);
+  data.dismissed = await loadHidden(DISMISSED_PATH);
   if (view?.background) {
     const read = await (deliveriesRead ??= openDeliveries());
-    if (read) data.deliveries = { value: read.peek(), error: read.error };
+    data.deliveries = read ? { value: read.peek(), error: read.error } : { error: NO_ORG };
   }
   data.priorities = await loadPriorities(PRIORITY_PATH);
   if (connected) data.tracker = { at: epicsRead.at, loading: epicsRead.loading, error: epicsRead.error };
@@ -524,11 +535,11 @@ async function createTeam(opts: { live?: LiveHub; keepPending?: boolean; report:
       const portrait = async () => {
         const board = await loadBoardData({ jiraWaitMs: JIRA_WAIT_MS });
         const cards = await loadCardFacts(board);
-        const names = (await loadAgents(join(HARNESS_DIR, "agents"))).map((a) => a.name).filter((n) => n !== "maestro" && n !== COORDINATOR);
+        const team = await dispatchable((await loadAgents(join(HARNESS_DIR, "agents"))).filter((a) => a.name !== "maestro" && a.name !== COORDINATOR), getProvider);
         const dirs = await loadWorkdirs();
         const context =
-          buildMaestroContext({ epics: board.epics?.filter((e) => e.epic.key === epic), records: board.records.filter((r) => r.epic === epic), v2runs: board.v2runs?.filter((r) => r.itemKey === epic), cards, board: board.source, unread: board.unread }) +
-          agentsContext(names) + foldersContext(dirs) + waiting + questionsContext(await loadQuestions(QUESTIONS_PATH));
+          buildMaestroContext({ epics: board.epics?.filter((e) => e.epic.key === epic), records: board.records.filter((r) => r.epic === epic), v2runs: board.v2runs?.filter((r) => r.itemKey === epic), cards, board: board.source, org: (await quietPullConfig()).org, unread: board.unread }) +
+          agentsContext(team.names, team.notes) + foldersContext(dirs) + waiting + questionsContext(await loadQuestions(QUESTIONS_PATH));
         return context;
       };
       const first = root
@@ -650,11 +661,11 @@ async function maestroAnswer(
   // Épico oculto sai do retrato, a não ser que ainda tenha agente trabalhando nele.
   const hidden = (data.hidden ?? []).filter((key) => !data.records.some((r) => r.epic === key && r.status === "running" && !r.orphan));
   data.epics = data.epics?.filter((e) => !hidden.includes(e.epic.key));
-  let context = buildMaestroContext({ epics: data.epics, records: data.records.filter((r) => !hidden.includes(r.epic ?? "")), v2runs: data.v2runs, cards, board: data.source, unread: data.unread }) + hiddenContext(data.hidden ?? []);
+  let context = buildMaestroContext({ epics: data.epics, records: data.records.filter((r) => !hidden.includes(r.epic ?? "")), v2runs: data.v2runs, cards, board: data.source, org: (await quietPullConfig()).org, unread: data.unread }) + hiddenContext(data.hidden ?? []);
   const agents = (await loadAgents(join(HARNESS_DIR, "agents"))).filter((a) => a.name !== agent.name);
   const hasCoordinator = agents.some((a) => a.name === COORDINATOR);
-  const names = agents.map((a) => a.name);
-  context += agentsContext(names);
+  const { names, notes: roster } = await dispatchable(agents, getProvider);
+  context += agentsContext(names, roster);
   const dirs = await loadWorkdirs();
   context += foldersContext(dirs) + waitingContext(opts?.team?.waiting() ?? []) + priorityContext(data.priorities ?? {}) + machineNote();
   try {
@@ -952,16 +963,17 @@ async function openDashboard(): Promise<void> {
       },
       loadRevisor: async () => {
         const { readRevisor } = await import("./revisor.js");
-        const cfg = await harnessJson<import("./revisor.js").RevisorConfig>("revisor.json");
+        const cfg = await pullConfig();
         return { page: await readRevisor(cfg), reviewers: cfg.revisores ?? [] };
       },
       onReview: async (pull) => {
         const { reviewTask } = await import("./revisor.js");
-        const agent = (await harnessJson<import("./revisor.js").RevisorConfig>("revisor.json")).agente ?? "revisor";
+        const agent = (await pullConfig()).agente ?? "revisor";
         return (await team.dispatch([{ agent, task: reviewTask(pull) }], false)).join("\n");
       },
       autoReview: async (onUpdate) => {
-        const cfg = (await harnessJson<import("./revisor.js").RevisorConfig>("revisor.json")).auto;
+        const scope = await pullConfig();
+        const cfg = scope.auto;
         if (!cfg?.ligado) return undefined;
         const { AutoReviewer, autoReviewTask, parsePending, pullName, pullStatus, runJson } = await import("./autoreview.js");
         if (!Array.isArray(cfg.descobrir) || !cfg.descobrir.length) throw new Error('falta "descobrir" em revisor.json');
@@ -969,7 +981,7 @@ async function openDashboard(): Promise<void> {
         const home = (path: string) => path.replace(/^~(?=\/)/, homedir());
         const reviewer = new AutoReviewer({
           cfg,
-          discover: async () => parsePending(await runJson(cfg.descobrir.map(home))),
+          discover: async () => parsePending(await runJson(cfg.descobrir.map(home))).filter((p) => !scope.org || inScope(p.repo, scope)),
           status: pullStatus,
           run: (p) => execute("dispatch", cfg.agente, autoReviewTask(p), { dryRun: false, card: pullName(p), cwd: cfg.pasta && home(cfg.pasta), quiet: true, live }),
           giveUp: async (p) => void (await (await import("./questions.js")).updateQuestions(QUESTIONS_PATH, { asked: [{ text: `O revisor tentou duas vezes e não publicou o review de ${pullName(p)}. Você olha essa PR?` }] })),
@@ -1034,6 +1046,7 @@ async function openDashboard(): Promise<void> {
       },
       onModel: async ({ agent, choice }) => (await import("./model-choice.js")).saveChoice(agent.file, choice),
       onHide: (key, hidden) => setHidden(HIDDEN_PATH, key, hidden),
+      onDismiss: (ids) => dismiss(DISMISSED_PATH, ids),
       onIdeia: async ({ index, titulo, estado }) => {
         const { setIdeiaEstado } = await import("./ideias.js");
         const path = join(HARNESS_DIR, "IDEIAS.md");
