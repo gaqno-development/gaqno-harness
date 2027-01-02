@@ -23,8 +23,9 @@ export const SLASH_COMMANDS: { name: string; hint: string; args?: "agent" | "tex
   { name: "boards", hint: "provedores de board e o ativo" },
   { name: "tracker", hint: "estado da integração com o tracker" },
   { name: "improve", hint: '<agente> "<tarefa>" evolui o prompt', args: "agent" },
+  { name: "protecao", hint: "o que o guardião bloqueou, liberou e deixou com você" },
   { name: "connect", hint: "wizard de conexão" },
-  { name: "doctor", hint: "verifica o harness e conserta o que for seguro (--dry-run só mostra)" },
+  { name: "doctor", hint: "atualiza, verifica e conserta o que for seguro (--dry-run só mostra)" },
 ];
 
 export interface CompletionSource {
@@ -69,8 +70,8 @@ export function completionAt(text: string, cursor: number | undefined, source: C
   const before = [...text].slice(0, cursor).join("");
   const found = (from: number, items: Suggestion[]) => (items.length ? { from: [...before.slice(0, from)].length, items } : undefined);
 
-  const slash = /^\/([a-z]*)$/.exec(before);
-  if (slash) return found(0, SLASH_COMMANDS.filter((c) => c.name.startsWith(slash[1])).map((c) => ({ value: `/${c.name}${c.args ? " " : ""}`, hint: c.hint })));
+  const slash = /^\/([a-z]*)$/i.exec(before);
+  if (slash) return found(0, SLASH_COMMANDS.filter((c) => c.name.startsWith(slash[1].toLowerCase())).map((c) => ({ value: `/${c.name}${c.args ? " " : ""}`, hint: c.hint })));
 
   const agent = /^\/([a-z]+)\s+(\S*)$/.exec(before);
   if (agent && SLASH_COMMANDS.find((c) => c.name === agent[1])?.args === "agent")

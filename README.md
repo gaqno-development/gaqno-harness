@@ -64,14 +64,32 @@ O dashboard é a casa: você não sai do programa pra rodar comando nenhum. Aper
 
 **Tab** alterna entre o board e as **sessões**: em cima, a transcrição aberta (mensagens, ferramentas, thinking) acompanhando ao vivo; embaixo, o input e a lista com o `main` (Maestro), os agentes e os subagentes deles. **↓** com o input vazio desce para a lista, **Enter** abre, **Esc** volta ao main, **PgUp/PgDn** rolam. Escrever num agente terminado continua a conversa dele (Claude Code); em execução, a tela avisa que ainda não aceita mensagem. A transcrição fica em `.harness/runs/<id>.jsonl`, com permissão 0600.
 
+## Proteção
+
+Duas camadas cuidam do que os agentes fazem:
+
+1. **Regras fixas, sempre ligadas**, conferidas antes de cada comando dos agentes do Claude Code. Bloqueiam push forçado, pular hooks do git, apagar repositório e apagar pastas inteiras do sistema. Param e esperam você em merge, push na branch principal, mudança em cluster ou infraestrutura, publicação de pacote, apagar dados do banco e arquivos de credencial.
+2. **Guardião**, um agente que julga os outros pedidos de permissão: libera a rotina, nega o que foge da tarefa e deixa com você o que é decisão sua. Sem resposta clara dele, o pedido fica com você. Ligue com `guardiao.json` no diretório do harness:
+
+```json
+{ "ligado": true, "agente": "guardiao" }
+```
+
+A aba **Guardião** mostra ao vivo a análise dele nos últimos julgamentos e as decisões, com o motivo de cada uma. `/protecao` mostra as decisões no terminal.
+
+`ferramentas: nao` no cabeçalho de um agente do Claude Code faz dele só um juiz: sem ferramentas, plugins nem MCP. O guardião vem assim, o que também deixa cada julgamento bem mais barato.
+
+As regras leem o texto do comando: um script que faça o mesmo por dentro não é reconhecido. Codex, OpenCode e Antigravity não passam por elas; neles vale a proteção do próprio programa.
+
 ## Quando algo não funciona
 
-`/doctor` na conversa, ou `gaqno-harness doctor` no terminal, verifica tudo e conserta o que é seguro:
+`/doctor` na conversa, ou `gaqno-harness doctor` no terminal, busca atualizações, verifica tudo e conserta o que é seguro:
 
 - **conserta sozinho**: permissão das credenciais, skill que sumiu e existe no pacote, trabalho sem processo há mais de um dia, registro ilegível (vai para `quarentena`, sem apagar), temporários de processos fechados, memória instalada que não responde (inclusive com a porta ocupada por outro programa) e dependências de `deps.json`;
+- **atualiza**: Claude Code, Codex, OpenCode e Antigravity, pelo atualizador de cada um, se nenhum agente estiver trabalhando; e o próprio harness, se ele roda de um clone limpo e nenhum painel está aberto. Pelo `npx`, ele avisa: basta fechar e abrir, que o `npx` baixa a versão nova;
 - **mostra e diz o que fazer**: JSON inválido, agente com cabeçalho errado, provedor que não está pronto e conexão que caiu.
 
-`doctor --dry-run` só mostra. A saída é 1 enquanto houver algo que dependa de você.
+`doctor --dry-run` só mostra, sem instalar nada; nesse modo, a versão nova do OpenCode e do Antigravity não é conferida. A saída é 1 enquanto houver algo que dependa de você.
 
 ## Várias organizações na mesma máquina
 
@@ -136,6 +154,7 @@ mcp: grafana, banco/execute_sql
 - `servidor` libera só as ferramentas que ele declara como leitura; o resto precisa ser citado como `servidor/ferramenta`.
 - Claude Code e Codex recebem um servidor único (`mcp serve`); OpenRouter e Ollama chamam as ferramentas pelo próprio harness. A linha de comando leva nomes de variável, nunca credencial. Com OpenRouter, o resultado da ferramenta é enviado ao modelo remoto.
 - **Central.** Com o harness aberto, há uma conexão por servidor, dividida por todos os agentes através de um canal local (socket só do seu usuário). Servidor parado há 15 minutos é desligado e volta no próximo uso. Sem o harness aberto, cada agente abre os servidores que declarou.
+- **Chaves e servidores novos.** O `connect` lista todos os servidores em **Ferramentas (MCP)**. `Enter` ou `m` pede as chaves do escolhido, `t` abre o servidor e testa, `x` esquece as chaves e `n` adiciona um servidor por endereço ou comando. A definição guarda só o nome da chave (`${NOME}`); o valor fica em `~/.config/gaqno-harness/config.json`, legível só por você, separado por servidor e por organização. Os servidores adicionados ali ficam em `~/.config/gaqno-harness/mcp.json`, e valem antes dos demais. Uma chave guardada tem prioridade sobre a do ambiente e a que veio escrita na definição.
 - **Login e reconexão.** Na aba MCP, `Enter` reconecta o servidor escolhido e, se ele pedir login (OAuth), abre o navegador. No terminal: `mcp login <servidor>` e `mcp logout <servidor>`. O token fica em `~/.config/gaqno-harness/mcp-tokens.json`, legível só por você, e se renova sozinho.
 - **Credenciais.** As que o `connect` salvou servem ao harness e não entram no ambiente dos agentes. Transcrições, registros, memória e conversas são gravados com `***` no lugar das credenciais conhecidas (ambiente, configuração, servidores MCP) e dos formatos comuns de token. O histórico que o próprio CLI do provider guarda fica fora do alcance do harness.
 - `"soCentral": true` no `mcp.json` impede o Claude Code dos agentes de subir os servidores dele: vale só o que o campo `mcp:` do agente liberou. Sem isso, cada rodada abre de novo todos os servidores globais.

@@ -4,7 +4,9 @@ import { initialScroll } from "./scroll.js";
 import type { TuiState } from "./state.js";
 import { clip } from "./text.js";
 
-export type InfoView = "memoria";
+export type InfoView = "memoria" | "guardiao";
+
+const INFO_VIEWS: ReadonlySet<string> = new Set<InfoView>(["memoria", "guardiao"]);
 
 export const TABS: { view: TuiState["view"]; label: string }[] = [
   { view: "session", label: "Conversa" },
@@ -13,16 +15,17 @@ export const TABS: { view: TuiState["view"]; label: string }[] = [
   { view: "ideias", label: "Ideias" },
   { view: "memoria", label: "Memória" },
   { view: "agentes", label: "Agentes" },
+  { view: "guardiao", label: "Guardião" },
   { view: "revisor", label: "Revisor" },
   { view: "logs", label: "Logs" },
   { view: "mcp", label: "MCP" },
 ];
 
-export const isInfoView = (view: TuiState["view"]): view is InfoView => view === "memoria";
+export const isInfoView = (view: TuiState["view"]): view is InfoView => INFO_VIEWS.has(view);
 
-const tabLabel = (view: TuiState["view"], attention: number) => (tab: (typeof TABS)[number]) => {
+const tabLabel = (view: TuiState["view"], attention: number, pad = " ") => (tab: (typeof TABS)[number]) => {
   const text = tab.view === "attention" && attention ? `${tab.label} ${attention}` : tab.label;
-  return tab.view === view ? accent(bold(`[${text}]`)) : muted(` ${text} `);
+  return tab.view === view ? accent(bold(`[${text}]`)) : muted(pad + text + pad);
 };
 
 export const tabList = (view: TuiState["view"], attention = 0): string => TABS.map(tabLabel(view, attention)).join("");
@@ -34,6 +37,8 @@ export function tabBar(view: TuiState["view"], width: number, attention = 0): st
   if (visibleWidth(full) <= width) return full;
   const short = `${brandMark()} ${TABS.map(label).join("")}`;
   if (visibleWidth(short) <= width) return short;
+  const tight = `${brandMark()} ${TABS.map(tabLabel(view, attention, "")).join(" ")}`;
+  if (visibleWidth(tight) <= width) return tight;
   const alert = attention && view !== "attention" ? muted(` · Atenção ${attention}`) : "";
   return clip(`${brand} ${TABS.filter((t) => t.view === view).map(label).join("")}${alert}`, width);
 }

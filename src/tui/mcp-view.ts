@@ -11,7 +11,7 @@ import { clip, fit, oneLine, wrapCells, wrapItems } from "./text.js";
 const PAINT: Record<McpState, (t: string) => string> = { ok, checking: muted, missing: muted, auth: warn, failed: danger };
 
 const FIX: Partial<Record<McpState, string>> = {
-  missing: "Defina essas variáveis no ambiente em que você abre o harness e aperte r.",
+  missing: "Digite /connect, escolha este servidor e informe as chaves. Na volta, aperte r.",
   auth: "Aperte Enter: o login abre no navegador e vale para os agentes de qualquer provider.",
   failed: "Corrija o motivo acima e aperte Enter para reconectar.",
 };
@@ -51,7 +51,7 @@ export function renderMcpView(data: TuiData, state: TuiState, now: number, fullW
     for (const d of detail) for (const l of wrapCells(d, width - 6)) body.push(`     ${muted(l)}`);
     to = body.length;
   });
-  if (data.mcp && !all.length) for (const l of wrapCells("Nenhum servidor declarado. Instale um plugin do marketplace que traga um, ou crie mcp.json no diretório do harness.", width)) body.push(muted(l));
+  if (data.mcp && !all.length) for (const l of wrapCells("Nenhum servidor ainda. Digite /connect e aperte n para adicionar um.", width)) body.push(muted(l));
   const room = Math.max(1, height - lines.length - dock.length);
   const start = to > room ? Math.min(from, to - room) : 0;
   lines.push(...body.slice(start, start + room));

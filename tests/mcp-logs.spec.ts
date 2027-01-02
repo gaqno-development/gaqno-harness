@@ -176,7 +176,7 @@ describe("abas Logs e MCP", () => {
   it("a aba MCP diz o que fazer em cada estado e quem usa o servidor", () => {
     const at = (mcpSelected: number) => renderTui(data, { ...initialTuiState(), view: "mcp", mcpSelected }, NOW, 120, 40);
     expect(at(0)).toMatch(/1 de 5 conectados[\s\S]*1 só de leitura[\s\S]*pelo harness: dev/);
-    expect(at(1)).toContain("Defina essas variáveis");
+    expect(at(1)).toContain("Digite /connect");
     expect(at(2)).toContain("login");
     expect(press({ ...initialTuiState(), view: "mcp" }, "j", "r")).toMatchObject({ remeasure: true, state: { mcpSelected: 1 } });
   });

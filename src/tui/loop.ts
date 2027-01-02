@@ -23,7 +23,6 @@ import type { McpStatus } from "../mcp.js";
 import { initialLogsUi } from "./logs-view.js";
 import { choiceLabel } from "../model-choice.js";
 import type { ChoiceRequest } from "./agents-view.js";
-import { isInfoView, type InfoView } from "./tabs.js";
 import type { SessionsData } from "./session-data.js";
 import { sessionKeyContext } from "./session-view.js";
 import { anchorSelection, applyKey, initialTuiState, normalizeKey, type ChatEntry, type TuiData, type TuiState } from "./state.js";
@@ -73,9 +72,10 @@ export async function runTui(
     onReview?: (pull: Pull) => Promise<string>;
     onBrowse?: (url: string) => void;
     autoReview?: (onUpdate: (text: string) => void) => Promise<{ toggle: () => Promise<void>; stop: () => void } | undefined>;
+    guardian?: (onUpdate: (text: string) => void) => Promise<{ stop: () => void } | undefined>;
     scrum?: (onUpdate: (text: string) => void) => Promise<{ stop: () => void } | undefined>;
     loadDeps?: (onUpdate: (all: DepStatus[]) => void) => Promise<unknown>;
-    loadInfo?: (view: InfoView) => Promise<string>;
+    loadInfo?: () => Promise<string>;
     autoSteps?: number;
     onCommand?: (line: string) => Promise<CommandResult>;
     onCancel?: (runId: string) => Promise<string>;
@@ -151,10 +151,9 @@ export async function runTui(
     draw();
   };
   const refreshInfo = async () => {
-    const view = state.view;
-    if (!opts?.loadInfo || !isInfoView(view)) return;
-    const text = await opts.loadInfo(view).catch((err) => `⚠ ${(err as Error).message}`);
-    data = { ...data, info: { ...data.info, [view]: text } };
+    if (!opts?.loadInfo || state.view !== "memoria") return;
+    const text = await opts.loadInfo().catch((err) => `⚠ ${(err as Error).message}`);
+    data = { ...data, info: { memoria: text } };
   };
   let logsRead = 0;
   let logsAt = 0;
@@ -191,6 +190,8 @@ export async function runTui(
     if (state.view === "revisor") draw();
   }).then((started) => void (auto = started), (err) => void (state = { ...state, notice: `revisão automática desligada: ${(err as Error).message}` }));
   let scrum: { stop: () => void } | undefined;
+  let guardian: { stop: () => void } | undefined;
+  void opts?.guardian?.((text) => void (state = { ...state, notice: text })).then((started) => void (guardian = started), (err) => void (state = { ...state, notice: `Guardião: ${(err as Error).message}` }));
   void opts?.scrum?.((text) => void (state = { ...state, notice: text })).then((started) => void (scrum = started), (err) => void (state = { ...state, notice: `cobrança de cards desligada: ${(err as Error).message}` }));
   void opts?.onOpen?.().then((text) => text && (state = { ...state, notice: text }), (err) => (state = { ...state, notice: `não retomei os agentes interrompidos: ${(err as Error).message}` }));
   void opts?.loadDeps?.((deps) => {
@@ -402,7 +403,7 @@ export async function runTui(
       if (result.modelChoice) await changeModel(result.modelChoice);
       if (state.view === "mcp" && (result.remeasure || !data.mcp)) void measureMcp();
       if (state.view === "session" && (seq === "@" || seq === "/")) void refreshCompletion();
-      if (isInfoView(state.view) && !data.info?.[state.view]) void refreshInfo().then(draw);
+      if (state.view === "memoria" && !data.info) void refreshInfo().then(draw);
       if (state.view === "session" && (!inSession || state.session.open !== before)) refreshSessions();
       if (result.answered) {
         const { answered } = result;
@@ -506,6 +507,7 @@ export async function runTui(
   clearInterval(revisorTimer);
   auto?.stop();
   scrum?.stop();
+  guardian?.stop();
   process.stdout.off("resize", onResize);
   stdin.setRawMode?.(false);
   stdin.pause();

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import "./select-org.js";
+import { openInBrowser } from "./browser.js";
 import { maskSecrets } from "./secrets.js";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -64,11 +65,12 @@ function usage(): string {
     `  status                       últimos runs registrados em .harness/runs/`,
     `  board [--watch]              a segunda visão: épicos, subagentes, commits e progresso`,
     `  epics                        épicos em andamento associados a você, ao vivo no Jira`,
+    `  protecao                     o que o guardião bloqueou, liberou e deixou com você`,
     `  scrum                        os cards que ficaram atrás do trabalho, pelas PRs e pelos runs (só lê)`,
     `  tracker                      status da integração com o tracker (Jira REST)`,
     `  tracker epic <KEY>           mostra o épico e as issues filhas no Jira`,
     `  connect                      conecta os provedores de IA e o quadro: instala, entra na conta e testa`,
-    `  doctor [--dry-run]           verifica configuração, agentes, conexões e histórico, e conserta o que for seguro`,
+    `  doctor [--dry-run]           busca atualizações, verifica configuração, agentes, conexões e histórico, e conserta o que for seguro`,
     `  improve <agente> "<tarefa>"  loop do Harness² (Google): propõe variantes do prompt, sonda, compõe e adota a vencedora (--k variantes)`,
     `  work <KEY|título>            pipeline v2: contexto → plano → execução → verificação → aprovação → commit (--agent, --verify, --max-attempts, --budget)`,
     `  runs                         runs v2 e seus estados (queued…done|failed)`,
@@ -170,6 +172,7 @@ async function execute(mode: "run" | "dispatch", agentName: string, task: string
     pluginDirs,
     mcp,
     takeover,
+    toolless: agent.toolless,
     live: opts.live,
     onStart: opts.onStart,
     clean: opts.clean,
@@ -264,6 +267,11 @@ async function loadCardFacts(data: import("./tui.js").TuiData): Promise<import("
   return factsReader((data.epics ?? []).flatMap((e) => [e.epic.key, ...(e.open ?? []).map((c) => c.key)]), data.questions ?? []);
 }
 
+async function guardianConfig(): Promise<import("./guard/guardian.js").GuardianConfig | undefined> {
+  const text = await readFile(join(HARNESS_DIR, "guardiao.json"), "utf8").catch(() => "");
+  return text.trim() ? (await import("./guard/guardian.js")).parseGuardian(JSON.parse(text)) : undefined;
+}
+
 async function scrumConfig(): Promise<import("./scrum.js").ScrumConfig | undefined> {
   const text = await readFile(join(HARNESS_DIR, "scrum.json"), "utf8").catch(() => "");
   return text.trim() ? (await import("./scrum.js")).parseScrum(JSON.parse(text)) : undefined;
@@ -328,9 +336,12 @@ async function loadBoardData(view?: { detailKey?: string; jiraWaitMs?: number; b
   const v2runs = boardV2Runs(allV2runs, Date.now());
   const data: import("./tui.js").TuiData = { records: recordsOf(source, await readAllRuns()), source: source?.label, commits: (view?.background ? commitsRead.peek() : await recentCommits(process.cwd()).catch(() => undefined)) ?? [], epics, boards, unread, v2runs, budgets: (await loadConfig()).budgets, flow: await loadFlow().catch(() => undefined) };
   await refreshCodexLimits();
+  void (await import("./plan-limits.js")).refreshPlanLimits();
   data.waiting = liveTeam?.waiting();
   data.agents = (await import("./agent-rows.js")).agentRows(await loadAgents(join(HARNESS_DIR, "agents")).catch(() => []), data.records);
   data.providersOnPath = await (await import("./connections/catalog.js")).providersOnPath().catch(() => []);
+  const guardian = await guardianConfig().catch(() => undefined);
+  data.guard = { agent: guardian?.ligado ? guardian.agente : undefined, entries: await (await import("./guard/log.js")).readGuardLog(30) };
   data.hidden = await loadHidden(HIDDEN_PATH);
   data.dismissed = await loadHidden(DISMISSED_PATH);
   if (view?.background) {
@@ -694,7 +705,7 @@ async function tuiCommand(line: string): Promise<import("./tui.js").CommandResul
       run: async () => {
         const { spawnSync } = await import("node:child_process");
         spawnSync(process.execPath, [process.argv[1], ...argv], { stdio: "inherit", cwd: process.cwd(), env: { ...envWithoutConfig(), [INSIDE_PANEL]: "1" } });
-        await forgetBoardReads();
+        await Promise.all([forgetBoardReads(), rereadMcpServers()]);
         return "comando interativo concluído — de volta ao board";
       },
     };
@@ -803,6 +814,12 @@ async function openMcpHub(): Promise<NonNullable<typeof mcpHub>> {
   return (mcpHub = { pool, path: hub?.path, close: () => (hub?.close(), pool.close()) });
 }
 
+async function rereadMcpServers(): Promise<void> {
+  if (!mcpHub) return;
+  const { discoverMcp } = await import("./mcp.js");
+  mcpHub.pool.replace(await discoverMcp({ harnessDir: HARNESS_DIR }));
+}
+
 async function mcpAccess(allow: string[] = []): Promise<import("./mcp.js").McpAccess | undefined> {
   const { discoverMcp, McpGateway, onlyCentral } = await import("./mcp.js");
   const only = await onlyCentral(HARNESS_DIR);
@@ -820,11 +837,6 @@ async function mcpAccess(allow: string[] = []): Promise<import("./mcp.js").McpAc
 
 async function agentMcp(record: RunRecord): Promise<import("./mcp.js").McpAccess | undefined> {
   return mcpAccess((await loadAgent(join(HARNESS_DIR, "agents"), record.agent).catch(() => undefined))?.mcp);
-}
-
-function openInBrowser(url: string): void {
-  if (!/^https?:/.test(url)) return;
-  spawn(process.platform === "darwin" ? "open" : "xdg-open", [url], { stdio: "ignore", detached: true }).on("error", () => {}).unref();
 }
 
 const harnessJson = async <T>(file: string): Promise<T> => {
@@ -845,19 +857,21 @@ async function openLogs(): Promise<{ reader: import("./logs.js").LogReader; clos
 }
 
 async function printConnections(): Promise<void> {
-  const { checkAll } = await import("./connections/catalog.js");
+  const { checkAll, CONNECTIONS } = await import("./connections/catalog.js");
+  const { mcpConnections } = await import("./connections/mcp-servers.js");
   const { connectionReport } = await import("./connections/report.js");
-  console.log(connectionReport(await checkAll()));
+  console.log(connectionReport(await checkAll([...CONNECTIONS, ...(await mcpConnections(HARNESS_DIR))])));
 }
 
 async function runDoctor(repair: boolean): Promise<void> {
-  const [{ diagnose, LOCAL_SECTIONS, needsPerson, renderDiagnosis }, { connectionsAnswer, dependenciesAreInstalled }, { checkAll }, { ensureDeps }, { hubPath }, { memoryAnswers }] = await Promise.all([
+  const [{ diagnose, LOCAL_SECTIONS, needsPerson, renderDiagnosis }, { connectionsAnswer, dependenciesAreInstalled }, { checkAll }, { ensureDeps }, { hubPath }, { memoryAnswers }, { harnessIsCurrent, programsAreCurrent }] = await Promise.all([
     import("./doctor/index.js"),
     import("./doctor/environment.js"),
     import("./connections/catalog.js"),
     import("./deps.js"),
     import("./mcp-hub.js"),
     import("./doctor/memory.js"),
+    import("./doctor/updates.js"),
   ]);
   const sections = [
     ...LOCAL_SECTIONS,
@@ -865,7 +879,12 @@ async function runDoctor(repair: boolean): Promise<void> {
     { title: "Conexões", check: connectionsAnswer(checkAll) },
     { title: "Dependências", check: dependenciesAreInstalled(() => harnessJson("deps.json"), ensureDeps) },
   ];
-  const all = await diagnose(sections, { harnessDir: HARNESS_DIR, packagedDir: PKG_HARNESS, runsDir: RUNS_DIR, configDir: configDir(), socketsDir: dirname(hubPath()), repair, now: Date.now() });
+  const updates = [
+    { title: "Programas", check: programsAreCurrent() },
+    { title: "Harness", check: harnessIsCurrent(dirname(PKG_HARNESS)) },
+  ];
+  const context = { harnessDir: HARNESS_DIR, packagedDir: PKG_HARNESS, runsDir: RUNS_DIR, configDir: configDir(), socketsDir: dirname(hubPath()), repair, now: Date.now() };
+  const all = [...(await diagnose(sections, context)), ...(await diagnose(updates, context))];
   console.log(renderDiagnosis(all));
   if (needsPerson(all)) process.exitCode = 1;
 }
@@ -874,8 +893,10 @@ const INSIDE_PANEL = "HARNESS_INSIDE_PANEL";
 
 async function connectThenOpen(): Promise<void> {
   const { runConnect } = await import("./tui/connect/app.js");
+  const { addServer, mcpConnections } = await import("./connections/mcp-servers.js");
   const insidePanel = process.env[INSIDE_PANEL] === "1";
-  if ((await runConnect({ insidePanel })) === "panel" && !insidePanel) await openDashboard();
+  const tools = { add: addServer(HARNESS_DIR), list: () => mcpConnections(HARNESS_DIR) };
+  if ((await runConnect({ insidePanel, tools })) === "panel" && !insidePanel) await openDashboard();
 }
 
 async function openDashboard(): Promise<void> {
@@ -935,6 +956,15 @@ async function openDashboard(): Promise<void> {
         reviewer.start();
         return reviewer;
       },
+      guardian: async (onUpdate) => {
+        const cfg = await guardianConfig();
+        if (!cfg?.ligado) return undefined;
+        const { Guardian } = await import("./guard/guardian.js");
+        await loadAgent(join(HARNESS_DIR, "agents"), cfg.agente);
+        const guardian = new Guardian({ cfg, hub: live, run: (task) => execute("run", cfg.agente, task, { dryRun: false, quiet: true }), onUpdate });
+        guardian.start();
+        return guardian;
+      },
       scrum: async (onUpdate) => {
         const cfg = await scrumConfig();
         if (!cfg?.ligado) return undefined;
@@ -961,7 +991,7 @@ async function openDashboard(): Promise<void> {
       loadDeps: async (onUpdate) => (await import("./deps.js")).ensureDeps(await harnessJson("deps.json"), true, onUpdate),
       loadMcp: async (onUpdate) => {
         const { discoverMcp, probeAll } = await import("./mcp.js");
-        pool.defs = await discoverMcp({ harnessDir: HARNESS_DIR });
+        pool.replace(await discoverMcp({ harnessDir: HARNESS_DIR }));
         return probeAll(pool.defs, onUpdate, undefined, pool);
       },
       onMcp: async (name, onPage) => {
@@ -1065,7 +1095,7 @@ async function main() {
     }
     case "providers": {
       const { latestLimits, limitsText } = await import("./usage.js");
-      await refreshCodexLimits();
+      await Promise.all([refreshCodexLimits(), (await import("./plan-limits.js")).refreshPlanLimits()]);
       const now = Date.now();
       const limits = latestLimits(await readAllRuns(), now);
       for (const p of Object.values(PROVIDERS)) {
@@ -1095,6 +1125,12 @@ async function main() {
       } else {
         await openDashboard();
       }
+      break;
+    }
+    case "protecao": {
+      const { readGuardLog, renderGuardLog } = await import("./guard/log.js");
+      const cfg = await guardianConfig();
+      console.log(renderGuardLog(await readGuardLog(20), cfg?.ligado ? cfg.agente : undefined));
       break;
     }
     case "scrum": {
