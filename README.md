@@ -179,7 +179,7 @@ O dashboard confere `claude`, `gh`, `ai-memory` e os plugins de `deps.json`, e i
 { "plugins": ["nome@marketplace"], "aiMemory": true }
 ```
 
-O `ai-memory` vem numa versão fixa, e o arquivo só é usado se o sha256 conferir. O estado aparece no topo da aba MCP e em `deps`; `deps --instalar` instala pelo terminal.
+O `ai-memory` vem numa versão fixa, e o arquivo só é usado se o sha256 conferir. Se outro programa já ocupa a porta dele (o OpenCode usa a mesma por padrão), o `connect` escolhe a próxima livre. Para usar um servidor que já existe, escreva `server_url` e `bearer_token_file` no `config.toml` do ai-memory: o `connect` não liga outro. O estado aparece no topo da aba MCP e em `deps`; `deps --instalar` instala pelo terminal.
 
 ## Presets de times
 

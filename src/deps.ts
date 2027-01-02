@@ -4,6 +4,7 @@ import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/pro
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { AiMemoryClient, aiMemoryBinary } from "./aimemory.js";
+import { memoryDataDir } from "./connections/memory-server.js";
 import { discoverPlugins, installPlugin } from "./plugins.js";
 
 /** `deps.json` no diretório do harness: o que ele pode instalar sozinho ao abrir. Só o que está escrito aqui é instalado. */
@@ -43,7 +44,8 @@ export function verifySha(data: Uint8Array, expected: string): void {
   if (got !== expected) throw new Error(`o arquivo baixado não confere (sha256 ${got.slice(0, 12)}…): nada foi instalado`);
 }
 
-export async function installAiMemory(target = join(homedir(), ".local", "bin", "ai-memory"), hooks = join(homedir(), ".local", "share", "ai-memory", "hooks")): Promise<string> {
+/** Baixa o pacote, confere, abre numa pasta temporária e entrega o caminho do programa. */
+async function withPackage(use: (binary: string) => Promise<void>): Promise<void> {
   const build = AI_MEMORY.platforms[`${process.platform}-${process.arch}`];
   if (!build) throw new Error(`sem instalação automática para ${process.platform}-${process.arch}: baixe em github.com/akitaonrails/ai-memory/releases`);
   const res = await fetch(`https://github.com/akitaonrails/ai-memory/releases/download/v${AI_MEMORY.version}/${build.file}`, { signal: AbortSignal.timeout(120_000) });
@@ -54,16 +56,26 @@ export async function installAiMemory(target = join(homedir(), ".local", "bin", 
   try {
     await writeFile(join(dir, "pacote.tar.gz"), data);
     if (!(await succeeds("tar", ["-xzf", join(dir, "pacote.tar.gz"), "-C", dir]))) throw new Error("não consegui abrir o pacote");
-    const binary = await findBinary(dir);
+    await use(await findBinary(dir));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** O `ai-memory setup` liga os agentes com os arquivos que vêm no pacote, e os procura nesta pasta. */
+const copyHooks = (binary: string, hooks = join(memoryDataDir(), "hooks")): Promise<void> => cp(join(dirname(binary), "hooks"), hooks, { recursive: true });
+
+/** Para quem já tem o programa, mas não os arquivos dos agentes. */
+export const installAiMemoryHooks = (hooks?: string): Promise<void> => withPackage((binary) => copyHooks(binary, hooks));
+
+export async function installAiMemory(target = join(homedir(), ".local", "bin", "ai-memory"), hooks?: string): Promise<string> {
+  await withPackage(async (binary) => {
     await mkdir(dirname(target), { recursive: true });
     // Grava ao lado e troca de uma vez: quem estiver usando o atual não vê um arquivo pela metade.
     await writeFile(`${target}.novo`, await readFile(binary), { mode: 0o755 });
     await rename(`${target}.novo`, target);
-    // O `ai-memory setup` liga os agentes com os arquivos que vêm no pacote, e os procura nesta pasta.
-    await cp(join(dirname(binary), "hooks"), hooks, { recursive: true });
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+    await copyHooks(binary, hooks);
+  });
   return `versão ${AI_MEMORY.version} em ${target}`;
 }
 
