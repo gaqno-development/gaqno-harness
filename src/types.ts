@@ -27,6 +27,7 @@ export interface ProviderRunInput {
   resume?: string;
   onChild?: (kill: () => void, child?: ProcessRef) => void;
   takeover?: boolean;
+  toolless?: boolean;
   live?: import("./live.js").LiveContext;
 }
 
@@ -61,6 +62,7 @@ export interface AgentDef {
   plugins?: string[];
   mcp?: string[];
   readOnly?: boolean;
+  toolless?: boolean;
   prompt: string;
   file: string;
 }

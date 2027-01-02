@@ -88,6 +88,8 @@ async function runLive(live: LiveSession, args: string[], input: ProviderRunInpu
 
 const skippedPlugins = (): string[] => (process.env.HARNESS_CLAUDE_SKIP_PLUGINS ?? "").split(",").map((p) => p.trim()).filter(Boolean);
 
+const JUDGE_ONLY = ["--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands", "--system-prompt", "Você só lê o pedido e responde em texto. Não há ferramentas."];
+
 export const claudeCodeProvider: Provider = {
   id: "claude-code",
   resumable: true,
@@ -98,16 +100,16 @@ export const claudeCodeProvider: Provider = {
   },
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
     const started = Date.now();
-    const live = input.live && new LiveSession(input.live);
+    const live = input.live && !input.toolless ? new LiveSession(input.live) : undefined;
     const prompt = input.prompt.startsWith("-") ? ` ${input.prompt}` : input.prompt;
-    const args = [...(live ? LIVE_ARGS : ["-p", prompt, "--output-format", "stream-json", "--verbose"]), "--forward-subagent-text", "--allowedTools", [...TASK_TOOLS, ...(input.mcp?.gateway ? ["mcp__harness"] : [])].join(",")];
-    if (input.mcp) args.push("--mcp-config", claudeGatewayConfig(input.mcp.gateway), ...(input.mcp.only ? ["--strict-mcp-config"] : []));
+    const args = [...(live ? LIVE_ARGS : ["-p", prompt, "--output-format", "stream-json", "--verbose"]), "--forward-subagent-text", ...(input.toolless ? JUDGE_ONLY : ["--allowedTools", [...TASK_TOOLS, ...(input.mcp?.gateway ? ["mcp__harness"] : [])].join(",")])];
+    if (input.mcp && !input.toolless) args.push("--mcp-config", claudeGatewayConfig(input.mcp.gateway), ...(input.mcp.only ? ["--strict-mcp-config"] : []));
     if (input.resume) args.unshift("--resume", input.resume);
     if (input.model) args.push("--model", input.model);
     if (input.effort) args.push("--effort", input.effort);
     const skipped = skippedPlugins();
     const plugins = skipped.length ? { enabledPlugins: Object.fromEntries(skipped.map((p) => [p, false])) } : {};
-    args.push("--settings", JSON.stringify({ hooks: guardHooks(input.live?.agent), ...plugins }));
+    if (!input.toolless) args.push("--settings", JSON.stringify({ hooks: guardHooks(input.live?.agent), ...plugins }));
     for (const dir of input.pluginDirs ?? []) args.push("--plugin-dir", dir);
     const env = { ...agentEnv(), MAX_THINKING_TOKENS: process.env.HARNESS_THINKING_TOKENS ?? "10000" };
     const feed = streamFeed(input, claudeParser());
@@ -145,7 +147,7 @@ export const codexProvider: Provider = {
   },
   async run(input: ProviderRunInput): Promise<ProviderRunResult> {
     const started = Date.now();
-    const args = ["exec", "--skip-git-repo-check", ...(input.takeover ? await codexSandbox(input.cwd) : []), ...(input.mcp?.gateway ? codexGatewayArgs(input.mcp.gateway) : []), ...(input.model ? ["--model", input.model] : []), ...(input.effort ? ["--effort", input.effort] : [])];
+    const args = ["exec", "--skip-git-repo-check", ...(input.takeover && !input.toolless ? await codexSandbox(input.cwd) : []), ...(input.mcp?.gateway ? codexGatewayArgs(input.mcp.gateway) : []), ...(input.model ? ["--model", input.model] : []), ...(input.effort ? ["--effort", input.effort] : [])];
     if (input.resume) args.push("resume", "--json", "--", input.resume, input.prompt);
     else args.push("--json", "--", input.prompt);
     const feed = streamFeed(input, codexParser());

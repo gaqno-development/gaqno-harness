@@ -33,7 +33,8 @@ export interface TuiData {
   budgets?: import("../usage.js").Budgets;
   detail?: { loading?: boolean; children: TrackerIssue[]; v2runs: HarnessRun[]; diff?: WorkDiff; events?: TraceEvent[] };
   sessions?: SessionsData;
-  info?: Partial<Record<InfoView, string>>;
+  info?: { memoria: string };
+  guard?: import("./guard-view.js").GuardData;
   logs?: LogsData;
   hidden?: string[];
   dismissed?: string[];

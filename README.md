@@ -75,7 +75,9 @@ Duas camadas cuidam do que os agentes fazem:
 { "ligado": true, "agente": "guardiao" }
 ```
 
-`/protecao` mostra as últimas decisões e o motivo de cada uma.
+A aba **Guardião** mostra ao vivo a análise dele nos últimos julgamentos e as decisões, com o motivo de cada uma. `/protecao` mostra as decisões no terminal.
+
+`ferramentas: nao` no cabeçalho de um agente do Claude Code faz dele só um juiz: sem ferramentas, plugins nem MCP. O guardião vem assim, o que também deixa cada julgamento bem mais barato.
 
 As regras leem o texto do comando: um script que faça o mesmo por dentro não é reconhecido. Codex, OpenCode e Antigravity não passam por elas; neles vale a proteção do próprio programa.
 

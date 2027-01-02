@@ -2,6 +2,8 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentDef } from "./types.js";
 
+const isNo = (value = ""): boolean => /^n[ãa]o$/i.test(value);
+
 export function parseAgentFile(content: string, file: string): AgentDef {
   const match = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(content);
   if (!match) throw new Error(`${file}: frontmatter ausente (esperado bloco --- no topo).`);
@@ -21,7 +23,8 @@ export function parseAgentFile(content: string, file: string): AgentDef {
     skills: meta.skills ? meta.skills.split(",").map((s) => s.trim()).filter(Boolean) : [],
     plugins: meta.plugins ? meta.plugins.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
     mcp: meta.mcp ? meta.mcp.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
-    readOnly: /^n[ãa]o$/i.test(meta.escreve ?? "") || undefined,
+    readOnly: isNo(meta.escreve) || undefined,
+    toolless: isNo(meta.ferramentas) || undefined,
     prompt: match[2].trim(),
     file,
   };
