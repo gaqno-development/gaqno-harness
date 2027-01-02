@@ -161,13 +161,15 @@ Na aba Épicos, **`h`** tira o épico escolhido da lista e **`H`** mostra os ocu
 
 O harness lê os servidores MCP dos plugins do Claude Code instalados (`.mcp.json`) e os oferece a **qualquer provider**. A aba **MCP** e o comando `mcp` conectam em cada um e mostram o estado medido.
 
-No arquivo do agente, `mcp:` libera o acesso:
+**Conectar não basta: um agente só usa o servidor que você liberar para ele.** Ao conectar, o `/connect` pergunta quem pode usar; `a` muda a escolha depois. Se o servidor tiver ferramentas que não se declaram só de leitura, ele pergunta se libera também essas. A escolha fica na configuração desta máquina e sobrevive às atualizações.
+
+No arquivo do agente, `mcp:` também libera o acesso:
 
 ```
 mcp: grafana, banco/execute_sql
 ```
 
-- `servidor` libera só as ferramentas que ele declara como leitura; o resto precisa ser citado como `servidor/ferramenta`.
+- `servidor` libera só as ferramentas que ele declara como leitura; o resto precisa ser citado como `servidor/ferramenta`, ou `servidor/*` para todas.
 - Claude Code e Codex recebem um servidor único (`mcp serve`); OpenRouter e Ollama chamam as ferramentas pelo próprio harness. A linha de comando leva nomes de variável, nunca credencial. Com OpenRouter, o resultado da ferramenta é enviado ao modelo remoto.
 - **Central.** Com o harness aberto, há uma conexão por servidor, dividida por todos os agentes através de um canal local (socket só do seu usuário). Servidor parado há 15 minutos é desligado e volta no próximo uso. Sem o harness aberto, cada agente abre os servidores que declarou.
 - **Chaves e servidores novos.** O `connect` lista todos os servidores em **Ferramentas (MCP)**. `Enter` ou `m` pede as chaves do escolhido, `t` abre o servidor e testa, `x` esquece as chaves e `n` adiciona um servidor por endereço ou comando. A definição guarda só o nome da chave (`${NOME}`); o valor fica em `~/.config/gaqno-harness/config.json`, legível só por você, separado por servidor e por organização. Os servidores adicionados ali ficam em `~/.config/gaqno-harness/mcp.json`, e valem antes dos demais. Uma chave guardada tem prioridade sobre a do ambiente e a que veio escrita na definição.

@@ -13,6 +13,7 @@ export interface HarnessConfig {
   org?: string;
   marketplace?: string;
   mcpKeys?: Record<string, Record<string, string>>;
+  agentTools?: Record<string, string[]>;
   board?: { provider: string };
   budgets?: Record<string, { costUsd?: number; tokens?: number }>;
 }

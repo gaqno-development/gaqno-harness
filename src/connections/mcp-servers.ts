@@ -6,7 +6,9 @@ import { forgetKeys, removeServer, savedKeys, saveKeys, saveServer } from "../mc
 import { onPath } from "../path.js";
 import { isPublicName, maskSecrets } from "../secrets.js";
 import { install, uvInstaller } from "./install.js";
-import type { Connection, Health, Step, Terminal } from "./types.js";
+import { askUsers, usersOf, type ServerUsers } from "./server-users.js";
+import { grantServer } from "../agent-tools.js";
+import { isUsable, type Connection, type Health, type Step, type Terminal } from "./types.js";
 
 const CHECK_TIMEOUT_MS = 10_000;
 const TRY_TIMEOUT_MS = 60_000;
@@ -31,6 +33,29 @@ async function askKeys(terminal: Terminal, { fields, missing }: McpServerDef): P
   }
   return answers;
 }
+
+const choosesUsers = (harnessDir: string, name: string, label = "escolher quem usa"): Step => ({
+  label,
+  async run(terminal) {
+    terminal.say("Conectando…");
+    const status = await probe(await find(harnessDir, name), TRY_TIMEOUT_MS);
+    if (status.state !== "ok") throw new Error(status.detail);
+    terminal.say(`✓ ${describeTools(status)}`);
+    await askUsers(terminal, harnessDir, name, status);
+  },
+});
+
+const thenChooseUsers = (step: Step, harnessDir: string, name: string): Step => ({
+  ...step,
+  async run(terminal) {
+    await step.run(terminal);
+    const def = await find(harnessDir, name);
+    const ready = !def.missing.length && (!def.url || (await hasLogin(def.url)) || def.fields.length > 0);
+    const { using, available } = await usersOf(harnessDir, name);
+    if (!ready || using.length || !available.length) return;
+    await choosesUsers(harnessDir, name).run(terminal).catch((err: Error) => terminal.say(`✗ ${err.message}`));
+  },
+});
 
 const enterKeys = (harnessDir: string, name: string): Step => ({
   label: "informar as chaves",
@@ -67,13 +92,21 @@ const enterAccount = (harnessDir: string, name: string): Step => ({
   },
 });
 
-const forget = ({ name, url, keyring, fields, oauth }: McpServerDef, owned: boolean): Step => ({
-  label: owned ? "remover o servidor" : url && (oauth || !fields.length) ? "sair da conta" : "esquecer as chaves",
+const removalLabel = ({ url, fields, oauth }: McpServerDef, owned: boolean): string => {
+  if (owned) return "remover o servidor";
+  if (url && (oauth || !fields.length)) return "sair da conta";
+  return fields.length ? "esquecer as chaves" : "desligar dos agentes";
+};
+
+const forget = (def: McpServerDef, owned: boolean): Step => ({
+  label: removalLabel(def, owned),
   async run(terminal) {
+    const { name, url, keyring } = def;
     if (!(await terminal.confirm(owned ? `Remover ${name} e apagar as chaves dele` : `Apagar o acesso a ${name} guardado nesta máquina`))) return;
     if (keyring === name) await forgetKeys(name);
     if (url) await logout(url);
     if (owned) await removeServer(name);
+    await grantServer(name, [], false);
   },
 });
 
@@ -89,27 +122,35 @@ const installUv = (harnessDir: string, name: string): Step => ({
 async function healthOf(def: McpServerDef, linked: boolean): Promise<Health> {
   if (def.command === "uvx" && !(await onPath("uvx"))) return { state: "install", detail: "falta o uv, que abre este servidor", linked };
   if (def.missing.length) return { state: "setup", detail: `falta ${def.missing.join(", ")}`, linked };
-  if (!def.url) return { state: "unverified", detail: def.fields.length ? "t abre o servidor e testa" : "não pede chave; t abre e testa", linked };
+  if (!def.url) return { state: "unverified", detail: def.fields.length ? "chave guardada" : "não pede chave", linked };
   if (isFromCatalog(def) && !(await hasLogin(def.url))) return { state: "login", detail: "Enter abre o navegador para você entrar", linked };
   const status = await probe(def, CHECK_TIMEOUT_MS);
   if (status.state === "ok") return { state: "ok", detail: `${status.tools.length} ferramenta(s)`, linked };
   return { state: status.state === "auth" ? "login" : "offline", detail: status.detail, linked };
 }
 
+const usage = ({ using, available }: ServerUsers): string => (using.length ? ` · usado por ${using.join(", ")}` : available.length ? " · nenhum agente usa ainda" : "");
+
 async function serverConnection(harnessDir: string, def: McpServerDef): Promise<Connection> {
   const { name, fields } = def;
+  const { using, available } = await usersOf(harnessDir, name);
   const owned = def.source === OWN_SOURCE;
   const keys = fields.length ? enterKeys(harnessDir, name) : undefined;
-  const steps: Partial<Record<Health["state"], Step>> = { install: installUv(harnessDir, name), setup: keys, login: keys && !def.oauth ? keys : enterAccount(harnessDir, name), offline: keys };
+  const turnOn = !using.length && available.length ? choosesUsers(harnessDir, name, "ligar para os agentes") : undefined;
+  const steps: Partial<Record<Health["state"], Step>> = { install: installUv(harnessDir, name), setup: keys, login: keys && !def.oauth ? keys : enterAccount(harnessDir, name), offline: keys, ok: turnOn, unverified: turnOn };
+  const openers: Health["state"][] = ["install", "setup", "login"];
+  for (const state of openers) if (steps[state]) steps[state] = thenChooseUsers(steps[state], harnessDir, name);
   return {
     id: `mcp:${name}`,
     label: name,
-    group: isFromCatalog(def) && !(await isLinked(def)) ? "catalog" : "tools",
+    group: isFromCatalog(def) && !using.length && !(await isLinked(def)) ? "catalog" : "tools",
     configure: keys && { ...keys, label: "trocar as chaves" },
     remove: forget(def, owned),
+    share: using.length ? choosesUsers(harnessDir, name) : undefined,
     async check() {
-      const now = await find(harnessDir, name);
-      return healthOf(now, owned || (await isLinked(now)));
+      const [now, users] = await Promise.all([find(harnessDir, name), usersOf(harnessDir, name)]);
+      const health = await healthOf(now, owned || users.granted || (await isLinked(now)));
+      return isUsable(health) ? { ...health, detail: `${health.detail}${usage(users)}` } : health;
     },
     nextStep: ({ state }) => steps[state],
     async test() {
