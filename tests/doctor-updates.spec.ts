@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { harnessIsCurrent, isNewer, programsAreCurrent, type Run } from "../src/doctor/updates.js";
+import { harnessIsCurrent, isNewer, programsAreCurrent, type PendingUpdate, type Run } from "../src/doctor/updates.js";
+import { prepareRelaunch } from "../src/restart.js";
 import type { DoctorContext } from "../src/doctor/types.js";
 
 const OLD = "a".repeat(40);
@@ -82,16 +83,16 @@ describe("versão do harness", () => {
   const behind = (root: string, more: Record<string, Answer> = {}) => machine({ ...remote, [`git -C ${root} merge-base`]: { code: 1, stderr: "" }, ...more });
 
   it("pelo npx, avisa só quando há commit novo", async () => {
-    expect((await harnessIsCurrent(packaged(OLD), machine(remote))(context()))[0].next).toContain("npx gaqno-development/gaqno-harness");
-    expect(await harnessIsCurrent(packaged(NEW), machine(remote))(context())).toEqual([]);
+    expect((await harnessIsCurrent(packaged(OLD), { host: machine(remote) })(context()))[0].next).toContain("npx gaqno-development/gaqno-harness");
+    expect(await harnessIsCurrent(packaged(NEW), { host: machine(remote) })(context())).toEqual([]);
   });
 
   it("clone limpo se atualiza; em dia ou à frente, nada", async () => {
     const root = clone();
     const host = behind(root);
-    expect((await harnessIsCurrent(root, host)(context()))[0].state).toBe("fixed");
+    expect((await harnessIsCurrent(root, { host: host })(context()))[0].state).toBe("fixed");
     expect(host.ran.slice(-3)).toEqual([`git -C ${root} pull --ff-only`, "npm install --no-audit --no-fund", "npm run build"]);
-    expect(await harnessIsCurrent(root, machine(remote))(context())).toEqual([]);
+    expect(await harnessIsCurrent(root, { host: machine(remote) })(context())).toEqual([]);
   });
 
   it("não mexe em clone com mudanças, em commit fixo ou com painel aberto", async () => {
@@ -101,12 +102,31 @@ describe("versão do harness", () => {
     const cases: [ReturnType<typeof machine>, DoctorContext, string][] = [
       [behind(root, { [`git -C ${root} status`]: " M a.ts" }), context(), "mudanças suas"],
       [behind(root, { [`git -C ${root} symbolic-ref`]: { code: 1, stderr: "" } }), context(), "commit fixo"],
-      [behind(root), open, "feche os painéis"],
+      [behind(root), open, "feche os outros painéis"],
     ];
     for (const [host, where, text] of cases) {
-      expect((await harnessIsCurrent(root, host)(where))[0].next).toContain(text);
+      expect((await harnessIsCurrent(root, { host: host })(where))[0].next).toContain(text);
       expect(host.ran.join()).not.toContain("pull");
     }
+  });
+
+  it("de dentro do painel, o painel que pediu não bloqueia, e a versão nova entra no reinício", async () => {
+    const root = clone();
+    const inside = context();
+    writeFileSync(join(inside.socketsDir, `mcp-${process.pid}.sock`), "");
+    const host = behind(root);
+    expect(await harnessIsCurrent(root, { host, openPanel: process.pid })(inside)).toEqual([{ state: "fixed", title: expect.stringContaining("ao reiniciar") }]);
+    expect(host.ran.join()).not.toContain("pull");
+  });
+
+  it("o reinício atualiza antes de reabrir, e reabre mesmo se a atualização falhar", async () => {
+    const self = ["node", "cli.js"];
+    const update = (over: Partial<PendingUpdate> = {}): PendingUpdate => ({ way: "clone", apply: async () => {}, ...over });
+    expect(await prepareRelaunch(async () => undefined, self)).toEqual({ command: "node", args: ["cli.js"], note: "painel reiniciado" });
+    expect(await prepareRelaunch(async () => update(), self)).toMatchObject({ command: "node", note: "harness atualizado e reiniciado" });
+    expect(await prepareRelaunch(async () => update({ way: "npx" }), self)).toMatchObject({ command: "npx", args: ["--yes", "gaqno-development/gaqno-harness"] });
+    expect((await prepareRelaunch(async () => Promise.reject(new Error("fora do ar")), self)).note).toContain("fora do ar");
+    expect(await prepareRelaunch(async () => update({ apply: async () => Promise.reject(new Error("sem rede")) }), self)).toMatchObject({ command: "node", note: expect.stringContaining("sem rede") });
   });
 
   it("instalação de origem desconhecida não consulta nada", async () => {

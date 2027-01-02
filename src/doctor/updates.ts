@@ -1,16 +1,19 @@
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { processAlive } from "../children.js";
 import { onPath } from "../path.js";
-import { spawnCapture, type CaptureResult } from "../providers.js";
+import type { CaptureResult } from "../providers.js";
 import { RunFiles } from "../run-files.js";
 import { agentEnv } from "../secrets.js";
 import { mend, type Check, type DoctorContext, type Finding } from "./types.js";
 
-const REPOSITORY = "https://github.com/gaqno-development/gaqno-harness";
+export const PACKAGE = "gaqno-development/gaqno-harness";
+const REPOSITORY = `https://github.com/${PACKAGE}`;
 const LOOKUP_TIMEOUT_MS = 15_000;
 const UPDATE_TIMEOUT_MS = 180_000;
+const MAX_OUTPUT = 32_000_000;
 const VERSION = /\d+\.\d+\.\d+(?:-[\w.]+)?/;
 const COMMIT = /^[0-9a-f]{40}/;
 const PANEL_SOCKET = /^mcp-(\d+)\.sock$/;
@@ -22,8 +25,17 @@ export interface UpdateHost {
   installed(command: string): Promise<boolean>;
 }
 
+const runOutsideAgents: Run = (command, args, timeout = LOOKUP_TIMEOUT_MS, cwd = process.cwd()) =>
+  new Promise((resolve, reject) => {
+    const child = execFile(command, args, { cwd, timeout, maxBuffer: MAX_OUTPUT, env: { ...agentEnv(), GIT_TERMINAL_PROMPT: "0" } }, (err, stdout, stderr) => {
+      if (child.pid === undefined) reject(err);
+      else resolve({ stdout, stderr, code: child.exitCode ?? 1 });
+    });
+    child.stdin?.end();
+  });
+
 const realHost: UpdateHost = {
-  run: (command, args, timeoutMs = LOOKUP_TIMEOUT_MS, cwd = process.cwd()) => spawnCapture(command, args, cwd, timeoutMs, undefined, { ...agentEnv(), GIT_TERMINAL_PROMPT: "0" }),
+  run: runOutsideAgents,
   installed: onPath,
 };
 
@@ -92,9 +104,24 @@ async function packagedCommit(root: string): Promise<string | undefined> {
   return COMMIT.exec(packages?.[`node_modules/${basename(root)}`]?.resolved?.split("#")[1] ?? "")?.[0];
 }
 
-async function panelsOpen(socketsDir: string): Promise<boolean> {
+async function panelsOpen(socketsDir: string, ignored: number[]): Promise<boolean> {
   const files = await readdir(socketsDir).catch(() => []);
-  return files.flatMap((file) => PANEL_SOCKET.exec(file)?.[1] ?? []).some((pid) => processAlive(Number(pid)));
+  return files
+    .flatMap((file) => PANEL_SOCKET.exec(file)?.[1] ?? [])
+    .map(Number)
+    .some((pid) => !ignored.includes(pid) && processAlive(pid));
+}
+
+export interface PendingUpdate {
+  way: "npx" | "clone";
+  blocked?: string;
+  apply(): Promise<void>;
+}
+
+interface UpdateScope {
+  socketsDir: string;
+  ownPanels?: number[];
+  host?: Pick<UpdateHost, "run">;
 }
 
 async function updateClone(run: Run, root: string): Promise<void> {
@@ -103,22 +130,34 @@ async function updateClone(run: Run, root: string): Promise<void> {
   await succeed(run, "npm", ["run", "build"], UPDATE_TIMEOUT_MS, root);
 }
 
-async function cloneIsCurrent(run: Run, root: string, latest: string, context: DoctorContext): Promise<Finding[]> {
+async function pendingClone(root: string, latest: string, run: Run, { socketsDir, ownPanels = [] }: UpdateScope): Promise<PendingUpdate | undefined> {
   const git = (...args: string[]) => run("git", ["-C", root, ...args]);
-  if ((await git("merge-base", "--is-ancestor", latest, "HEAD")).code === 0) return [];
-  const title = "há uma versão nova do harness";
+  if ((await git("merge-base", "--is-ancestor", latest, "HEAD")).code === 0) return undefined;
   const [branch, changes] = [await git("symbolic-ref", "--short", "-q", "HEAD"), await git("status", "--porcelain")];
-  if (branch.code !== 0 || changes.stdout.trim()) return [{ state: "problem", title, next: `${root} tem mudanças suas ou está num commit fixo: atualize esse checkout à mão` }];
-  if (await panelsOpen(context.socketsDir)) return [{ state: "problem", title, next: "feche os painéis abertos e rode no terminal: gaqno-harness doctor" }];
-  return [await mend(context, "harness atualizado para a versão nova", title, () => updateClone(run, root))];
+  const update = { way: "clone" as const, apply: () => updateClone(run, root) };
+  if (branch.code !== 0 || changes.stdout.trim()) return { ...update, blocked: `${root} tem mudanças suas ou está num commit fixo: atualize esse checkout à mão` };
+  if (await panelsOpen(socketsDir, ownPanels)) return { ...update, blocked: "feche os outros painéis abertos e rode o doctor de novo" };
+  return update;
 }
 
-export const harnessIsCurrent = (root: string, { run }: Pick<UpdateHost, "run"> = realHost): Check => async (context) => {
+export async function pendingUpdate(root: string, scope: UpdateScope): Promise<PendingUpdate | undefined> {
+  const { run } = scope.host ?? realHost;
   const isClone = existsSync(join(root, ".git"));
   const current = isClone ? undefined : await packagedCommit(root);
-  if (!isClone && !current) return [];
+  if (!isClone && !current) return undefined;
   const latest = COMMIT.exec(await succeed(run, "git", ["ls-remote", REPOSITORY, "HEAD"]))?.[0];
   if (!latest) throw new Error("o repositório não respondeu a versão atual");
-  if (isClone) return cloneIsCurrent(run, root, latest, context);
-  return current === latest ? [] : [{ state: "problem", title: "há uma versão nova do harness", next: "feche e abra de novo com npx gaqno-development/gaqno-harness: ele baixa a nova sozinho" }];
+  if (isClone) return pendingClone(root, latest, run, scope);
+  return current === latest ? undefined : { way: "npx", apply: async () => {} };
+}
+
+const NEW_VERSION = "há uma versão nova do harness";
+
+export const harnessIsCurrent = (root: string, { host = realHost, openPanel }: { host?: Pick<UpdateHost, "run">; openPanel?: number } = {}): Check => async (context) => {
+  const update = await pendingUpdate(root, { socketsDir: context.socketsDir, host, ownPanels: openPanel ? [openPanel] : [] });
+  if (!update) return [];
+  if (update.blocked) return [{ state: "problem", title: NEW_VERSION, next: update.blocked }];
+  if (openPanel) return [{ state: context.repair ? "fixed" : "fixable", title: "versão nova do harness, que entra ao reiniciar o painel" }];
+  if (update.way === "npx") return [{ state: "problem", title: NEW_VERSION, next: `feche e abra de novo com npx ${PACKAGE}: ele baixa a nova sozinho` }];
+  return [await mend(context, "harness atualizado para a versão nova", NEW_VERSION, update.apply)];
 };
